@@ -39,6 +39,62 @@ export interface MealEntry {
   protein: number;
   carbs: number;
   fat: number;
+  /** Sólo para comidas combinadas: receta de origen e ingredientes ya escalados. */
+  recipeId?: number;
+  ingredients?: RecipeIngredient[];
+}
+
+export interface RecipeIngredient {
+  foodId: number;
+  foodName: string;
+  portionLabel: string;
+  totalGramsOrMl: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export interface SavedRecipe {
+  id?: number;
+  name: string;
+  ingredients: RecipeIngredient[];
+  totalCalories: number;
+  totalProtein: number;
+  totalCarbs: number;
+  totalFat: number;
+  totalGramsOrMl: number;
+  createdAt: number;
+}
+
+export interface WaterLog {
+  id?: number;
+  date: string;
+  time: string;
+  ml: number;
+}
+
+export interface Supplement {
+  id?: number;
+  name: string;
+  defaultAmount: number;
+  unit: string;
+  active: boolean;
+  createdAt: number;
+}
+
+export interface SupplementLog {
+  id?: number;
+  date: string;
+  supplementId: number;
+  time: string;
+  amountTaken: number;
+}
+
+export interface WeightLog {
+  id?: number;
+  date: string;
+  weightKg: number;
 }
 
 export interface UserProfile {
@@ -55,7 +111,11 @@ export interface UserProfile {
   targetFat: number;
   manualOverride: boolean;
   geminiApiKey?: string;
+  /** Meta diaria de agua en ml (por defecto 2500). */
+  waterGoalMl?: number;
 }
+
+export const DEFAULT_WATER_GOAL_ML = 2500;
 
 /** Valores nutricionales calculados para una cantidad concreta. */
 export interface Macros {

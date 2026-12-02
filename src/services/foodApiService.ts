@@ -133,3 +133,35 @@ export async function searchOnlineFoods(query: string): Promise<OnlineSearchResp
   else errors.push(`USDA no respondió (${(usda.reason as Error)?.message ?? 'error'}).`);
   return { results, errors };
 }
+
+// ---------------------------------------------------------------------------
+// Código de barras (Open Food Facts v2)
+// ---------------------------------------------------------------------------
+
+export async function lookupBarcode(rawBarcode: string): Promise<FoodDraft> {
+  const barcode = rawBarcode.replace(/\D/g, '');
+  if (barcode.length < 8) throw new Error('El código tiene que tener al menos 8 dígitos.');
+  let data: { status?: number; product?: OffProduct };
+  try {
+    data = await fetchJson(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,brands,nutriments`);
+  } catch (err) {
+    if ((err as Error).message === 'HTTP 404') throw new Error(`El código ${barcode} no está en Open Food Facts. Cargalo manualmente.`);
+    throw new Error(`Open Food Facts no respondió (${(err as Error).message}).`);
+  }
+  if (data.status !== 1 || !data.product) throw new Error(`El código ${barcode} no está en Open Food Facts. Cargalo manualmente.`);
+  const n = data.product.nutriments ?? {};
+  let kcal = num(n['energy-kcal_100g']);
+  if (!kcal && n['energy_100g'] != null) kcal = num(n['energy_100g']) / 4.184;
+  return {
+    name: data.product.product_name?.trim() || `Producto ${barcode}`,
+    brand: data.product.brands?.split(',')[0]?.trim() || undefined,
+    unitType: 'g',
+    baseAmount: 100,
+    calories: Math.round(kcal),
+    protein: round1(num(n['proteins_100g'])),
+    carbs: round1(num(n['carbohydrates_100g'])),
+    fat: round1(num(n['fat_100g'])),
+    portions: [],
+    source: 'openfoodfacts',
+  };
+}

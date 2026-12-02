@@ -1,12 +1,13 @@
 import { useEffect, type ReactNode } from 'react';
-import { BookOpen, Camera, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
+import { BookOpen, Camera, ChartLine, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
 
-export type TabId = 'diario' | 'alimentos' | 'escanear' | 'perfil';
+export type TabId = 'diario' | 'alimentos' | 'escanear' | 'progreso' | 'perfil';
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'diario', label: 'Hoy', icon: BookOpen },
   { id: 'alimentos', label: 'Base', icon: UtensilsCrossed },
   { id: 'escanear', label: 'Foto', icon: Camera },
+  { id: 'progreso', label: 'Progreso', icon: ChartLine },
   { id: 'perfil', label: 'Perfil', icon: Target },
 ];
 
@@ -25,7 +26,7 @@ export function MobileShell({ tab, onTabChange, children }: MobileShellProps) {
         aria-label="Navegación principal"
         className="fixed inset-x-0 bottom-0 z-40 bg-charcoal/95 backdrop-blur border-t border-line pb-[env(safe-area-inset-bottom)]"
       >
-        <ul className="max-w-md mx-auto grid h-16 grid-cols-4">
+        <ul className="max-w-md mx-auto grid h-16 grid-cols-5">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = id === tab;
             return (
@@ -37,7 +38,7 @@ export function MobileShell({ tab, onTabChange, children }: MobileShellProps) {
                   className="flex min-h-[48px] w-full flex-col items-center justify-center gap-0.5"
                 >
                   <span
-                    className={`flex h-8 w-14 items-center justify-center rounded-full transition ${
+                    className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
                       active ? 'bg-golden text-charcoal' : 'text-creamMuted'
                     }`}
                   >

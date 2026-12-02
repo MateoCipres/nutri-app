@@ -1,6 +1,7 @@
 import { db } from './database';
 import { calculateGoalsFromProfile } from '../services/nutritionMath';
-import type { FoodItem, UserProfile } from '../types/nutrition';
+import { buildRecipeIngredient, sumRecipeIngredients } from '../services/progressMath';
+import { DEFAULT_WATER_GOAL_ML, type FoodItem, type UserProfile } from '../types/nutrition';
 import { uid } from '../utils/helpers';
 
 type SeedFood = Omit<FoodItem, 'id' | 'createdAt' | 'portions' | 'source'> & { portions: [string, number][] };
@@ -33,12 +34,33 @@ export function resolveGeminiApiKey(profile: Pick<UserProfile, 'geminiApiKey'> |
   return profile?.geminiApiKey?.trim() || DEFAULT_GEMINI_API_KEY;
 }
 
+const SEED_V2_FLAG = 'nutri-seed-v2';
+
+/** Receta de ejemplo: se arma con los alimentos guardados para usar sus valores reales. */
+async function seedExampleRecipe() {
+  const foods = await db.foods.toArray();
+  const find = (name: string) => foods.find((f) => f.name.toLowerCase() === name.toLowerCase());
+  const parts: [string, string, number][] = [
+    ['Banana', '1 banana mediana', 120],
+    ['Leche descremada', '250 ml', 250],
+    ['Pasta de maní', '1 cucharada', 15],
+  ];
+  const ingredients = parts
+    .map(([name, label, amount]) => {
+      const food = find(name);
+      return food ? buildRecipeIngredient(food, amount, label) : null;
+    })
+    .filter((i): i is NonNullable<typeof i> => i !== null);
+  if (ingredients.length === 0) return;
+  await db.recipes.add({ name: 'Batido Energético Base', ingredients, ...sumRecipeIngredients(ingredients), createdAt: Date.now() });
+}
+
 let seeding: Promise<void> | null = null;
 
-/** Carga alimentos y perfil iniciales una sola vez (idempotente aunque StrictMode lo llame dos veces). */
+/** Carga datos iniciales una sola vez (idempotente aunque StrictMode lo llame dos veces). Nunca borra datos existentes. */
 export function seedInitialData(): Promise<void> {
   if (!seeding) {
-    seeding = db.transaction('rw', db.foods, db.profile, async () => {
+    seeding = db.transaction('rw', [db.foods, db.profile, db.recipes, db.supplements], async () => {
       if ((await db.foods.count()) === 0) {
         const now = Date.now();
         await db.foods.bulkAdd(
@@ -60,12 +82,27 @@ export function seedInitialData(): Promise<void> {
           targetCarbs: goals.targetCarbs,
           targetFat: goals.targetFat,
           manualOverride: false,
+          waterGoalMl: DEFAULT_WATER_GOAL_ML,
         });
       }
+      // Datos de ejemplo de la v2: sólo la primera vez, así no reaparecen si el usuario los borra.
+      if (localStorage.getItem(SEED_V2_FLAG) !== '1') {
+        if ((await db.recipes.count()) === 0) await seedExampleRecipe();
+        if ((await db.supplements.count()) === 0) {
+          const now = Date.now();
+          await db.supplements.bulkAdd([
+            { name: 'Creatina Monohidratada', defaultAmount: 5, unit: 'g', active: true, createdAt: now },
+            { name: 'Multivitamínico / Vitaminas', defaultAmount: 1, unit: 'cápsula', active: true, createdAt: now + 1 },
+          ]);
+        }
+      }
     });
-    seeding.catch(() => {
-      seeding = null;
-    });
+    seeding.then(
+      () => localStorage.setItem(SEED_V2_FLAG, '1'),
+      () => {
+        seeding = null;
+      },
+    );
   }
   return seeding;
 }

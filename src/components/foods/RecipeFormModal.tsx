@@ -1,0 +1,239 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Save, Trash2, X } from 'lucide-react';
+import { BottomSheet } from '../layout/MobileShell';
+import { db } from '../../db/database';
+import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '../../services/nutritionMath';
+import { buildRecipeIngredient, sumRecipeIngredients } from '../../services/progressMath';
+import type { FoodItem, RecipeIngredient, SavedRecipe } from '../../types/nutrition';
+import { fmt } from '../../utils/helpers';
+
+interface RecipeFormModalProps {
+  open: boolean;
+  initial: SavedRecipe | null;
+  foods: FoodItem[];
+  onClose: () => void;
+}
+
+const MULTIPLIERS = [0.5, 1, 1.5, 2];
+
+export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormModalProps) {
+  const [name, setName] = useState('');
+  const [ingredients, setIngredients] = useState<RecipeIngredient[]>([]);
+  const [pickFoodId, setPickFoodId] = useState<number | ''>('');
+  const [pickPortion, setPickPortion] = useState<string>('exact');
+  const [multText, setMultText] = useState('1');
+  const [exactText, setExactText] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(initial?.name ?? '');
+    setIngredients(initial?.ingredients ?? []);
+    setPickFoodId('');
+    setError(null);
+    setConfirmDelete(false);
+  }, [open, initial]);
+
+  const food = foods.find((f) => f.id === pickFoodId) ?? null;
+
+  useEffect(() => {
+    if (!food) return;
+    setPickPortion(food.portions[0]?.id ?? 'exact');
+    setMultText('1');
+    setExactText(String(food.baseAmount));
+  }, [food?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const portion = food?.portions.find((p) => p.id === pickPortion) ?? null;
+  const mult = parseLocaleNumber(multText);
+  const exact = parseLocaleNumber(exactText);
+  const pickGrams = portion ? (mult > 0 ? portion.gramsOrMl * mult : 0) : exact > 0 ? exact : 0;
+  const pickPreview = food ? calculateMacrosForGrams(food, pickGrams) : null;
+  const totals = useMemo(() => sumRecipeIngredients(ingredients), [ingredients]);
+
+  function addIngredient() {
+    if (!food || !(pickGrams > 0)) return;
+    const label = portion ? buildPortionLabel(portion.label, mult) : `${fmt(pickGrams)} ${food.unitType}`;
+    setIngredients((list) => [...list, buildRecipeIngredient(food, pickGrams, label)]);
+    setPickFoodId('');
+  }
+
+  async function handleSave() {
+    if (!name.trim()) return setError('Poné un nombre a la comida combinada.');
+    if (ingredients.length === 0) return setError('Agregá al menos un ingrediente.');
+    setSaving(true);
+    try {
+      const recipe: SavedRecipe = { name: name.trim(), ingredients, ...totals, createdAt: initial?.createdAt ?? Date.now() };
+      if (initial?.id != null) await db.recipes.put({ ...recipe, id: initial.id });
+      else await db.recipes.add(recipe);
+      onClose();
+    } catch (err) {
+      setError(`No se pudo guardar: ${(err as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (initial?.id == null) return;
+    if (!confirmDelete) return setConfirmDelete(true);
+    await db.recipes.delete(initial.id);
+    onClose();
+  }
+
+  return (
+    <BottomSheet
+      open={open}
+      title={initial?.id != null ? 'Editar comida combinada' : 'Nueva comida combinada'}
+      onClose={onClose}
+      footer={
+        <div className="flex gap-2">
+          {initial?.id != null && (
+            <button type="button" className="btn-secondary shrink-0" onClick={handleDelete} aria-label="Eliminar comida combinada">
+              <Trash2 size={18} />
+              {confirmDelete ? 'Confirmar' : ''}
+            </button>
+          )}
+          <button type="button" className="btn-primary flex-1" onClick={handleSave} disabled={saving}>
+            <Save size={18} /> {saving ? 'Guardando…' : `Guardar · ${totals.totalCalories} kcal`}
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <label className="block">
+          <span className="field-label">Nombre</span>
+          <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. Batido post-entreno" />
+        </label>
+
+        <div className="rounded-2xl border border-line bg-charcoal p-3" aria-live="polite">
+          <p className="text-xs font-semibold uppercase tracking-wide text-creamMuted">Total de la comida</p>
+          <p className="text-[28px] font-extrabold leading-tight text-cream tabular-nums">
+            {totals.totalCalories} <span className="text-base font-semibold text-creamMuted">kcal</span>
+          </p>
+          <p className="text-sm text-creamMuted tabular-nums">
+            P: {fmt(totals.totalProtein)}g · C: {fmt(totals.totalCarbs)}g · G: {fmt(totals.totalFat)}g
+          </p>
+        </div>
+
+        <div>
+          <span className="field-label">Ingredientes ({ingredients.length})</span>
+          {ingredients.length === 0 ? (
+            <p className="text-sm text-creamMuted">Todavía no agregaste ingredientes.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {ingredients.map((ing, i) => (
+                <li key={`${ing.foodId}-${i}`} className="flex items-center gap-2 py-2 pl-3 pr-1">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="truncate font-semibold text-cream">{ing.foodName}</p>
+                      <p className="shrink-0 font-bold text-golden tabular-nums">{ing.calories} kcal</p>
+                    </div>
+                    <p className="text-xs text-creamMuted tabular-nums">
+                      {ing.portionLabel} · P: {fmt(ing.protein)}g · C: {fmt(ing.carbs)}g · G: {fmt(ing.fat)}g
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Quitar ${ing.foodName}`}
+                    onClick={() => setIngredients((list) => list.filter((_, j) => j !== i))}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-creamMuted hover:bg-surfaceHover"
+                  >
+                    <X size={18} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+          <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Agregar ingrediente</legend>
+          <select
+            aria-label="Alimento"
+            className="field"
+            value={pickFoodId}
+            onChange={(e) => setPickFoodId(e.target.value ? Number(e.target.value) : '')}
+          >
+            <option value="">Elegí un alimento…</option>
+            {foods.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+
+          {food && (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {food.portions.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPickPortion(p.id)}
+                    className={`chip ${pickPortion === p.id ? 'chip-on' : 'chip-off'}`}
+                  >
+                    {p.label} ({fmt(p.gramsOrMl)}
+                    {food.unitType})
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setPickPortion('exact')}
+                  className={`chip ${pickPortion === 'exact' ? 'chip-on' : 'chip-off'}`}
+                >
+                  Cantidad exacta
+                </button>
+              </div>
+
+              {portion ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {MULTIPLIERS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMultText(String(m))}
+                      className={`chip min-w-[48px] justify-center ${mult === m ? 'chip-on' : 'chip-off'}`}
+                    >
+                      ×{m}
+                    </button>
+                  ))}
+                  <input
+                    aria-label="Multiplicador del ingrediente"
+                    inputMode="decimal"
+                    className="field w-20 text-center"
+                    value={multText}
+                    onChange={(e) => setMultText(e.target.value)}
+                  />
+                </div>
+              ) : (
+                <label className="relative block">
+                  <span className="sr-only">Cantidad en {food.unitType}</span>
+                  <input
+                    inputMode="decimal"
+                    className="field pr-12 tabular-nums"
+                    value={exactText}
+                    onChange={(e) => setExactText(e.target.value)}
+                    placeholder="Ej. 250"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-creamMuted">{food.unitType}</span>
+                </label>
+              )}
+
+              <button type="button" className="btn-primary w-full" disabled={!(pickGrams > 0)} onClick={addIngredient}>
+                <Plus size={18} strokeWidth={3} /> Agregar {fmt(pickGrams)} {food.unitType} · {pickPreview?.calories ?? 0} kcal
+              </button>
+            </>
+          )}
+        </fieldset>
+
+        {error && (
+          <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+            {error}
+          </p>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}

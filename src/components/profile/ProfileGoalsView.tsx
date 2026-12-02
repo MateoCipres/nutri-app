@@ -3,7 +3,7 @@ import { Download, Eye, EyeOff, Save, Upload } from 'lucide-react';
 import { db, exportBackup, importBackup } from '../../db/database';
 import { DEFAULT_GEMINI_API_KEY } from '../../db/seedData';
 import { calculateGoalsFromProfile, parseLocaleNumber } from '../../services/nutritionMath';
-import { ACTIVITY_LEVELS, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
+import { ACTIVITY_LEVELS, DEFAULT_WATER_GOAL_ML, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
 import { toDateKey } from '../../utils/helpers';
 
 interface ProfileGoalsViewProps {
@@ -29,6 +29,7 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
   const [tCarbs, setTCarbs] = useState(String(profile.targetCarbs));
   const [tFat, setTFat] = useState(String(profile.targetFat));
   const [apiKey, setApiKey] = useState(profile.geminiApiKey ?? '');
+  const [waterL, setWaterL] = useState(String((profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) / 1000));
   const [showKey, setShowKey] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
@@ -47,6 +48,7 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
     setTCarbs(String(profile.targetCarbs));
     setTFat(String(profile.targetFat));
     setApiKey(profile.geminiApiKey ?? '');
+    setWaterL(String((profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) / 1000));
   }, [profile]);
 
   const body = {
@@ -71,6 +73,8 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
     if (manual && Object.values(manualTargets).some((v) => !(v > 0))) {
       return setMessage('Las metas manuales tienen que ser números mayores a 0.');
     }
+    const waterGoal = parseLocaleNumber(waterL);
+    if (!(waterGoal > 0 && waterGoal <= 10)) return setMessage('La meta de agua tiene que estar entre 0.1 y 10 litros.');
     const targets = manual
       ? manualTargets
       : { targetCalories: calc.targetCalories, targetProtein: calc.targetProtein, targetCarbs: calc.targetCarbs, targetFat: calc.targetFat };
@@ -80,6 +84,7 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
       ...targets,
       manualOverride: manual,
       geminiApiKey: apiKey.trim() || undefined,
+      waterGoalMl: Math.round(waterGoal * 1000),
     });
     setMessage('Perfil guardado.');
   }
@@ -196,6 +201,7 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
           {numInput('Carbohidratos', manual ? tCarbs : String(calc?.targetCarbs ?? ''), setTCarbs, 'g', !manual)}
           {numInput('Grasas', manual ? tFat : String(calc?.targetFat ?? ''), setTFat, 'g', !manual)}
         </div>
+        {numInput('Meta de agua diaria', waterL, setWaterL, 'L')}
       </section>
 
       <section className="card space-y-2 p-4">

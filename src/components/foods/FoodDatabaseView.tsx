@@ -1,30 +1,55 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { AlertCircle, Download, Globe, Loader2, Plus, Search } from 'lucide-react';
 import { searchOnlineFoods, type OnlineFoodResult } from '../../services/foodApiService';
-import type { FoodDraft, FoodItem } from '../../types/nutrition';
+import type { FoodDraft, FoodItem, SavedRecipe } from '../../types/nutrition';
 import { fmt } from '../../utils/helpers';
 
 interface FoodDatabaseViewProps {
   foods: FoodItem[];
+  recipes: SavedRecipe[];
   onEdit: (food: FoodItem) => void;
   onCreate: (draft?: FoodDraft) => void;
+  onEditRecipe: (recipe: SavedRecipe) => void;
+  onCreateRecipe: () => void;
 }
 
-export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewProps) {
-  const [mode, setMode] = useState<'mine' | 'online'>('mine');
+type Mode = 'mine' | 'recipes' | 'online';
+
+const MODES: { id: Mode; label: string }[] = [
+  { id: 'mine', label: 'Mis Alimentos' },
+  { id: 'recipes', label: 'Comidas Combinadas' },
+  { id: 'online', label: 'Buscar Online' },
+];
+
+const blankDraft: FoodDraft = {
+  name: '',
+  unitType: 'g',
+  baseAmount: 100,
+  calories: 0,
+  protein: 0,
+  carbs: 0,
+  fat: 0,
+  portions: [],
+  source: 'manual',
+};
+
+export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecipe, onCreateRecipe }: FoodDatabaseViewProps) {
+  const [mode, setMode] = useState<Mode>('mine');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<OnlineFoodResult[] | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
 
-  const mine = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? foods.filter((f) => `${f.name} ${f.brand ?? ''}`.toLowerCase().includes(q)) : foods;
-  }, [foods, query]);
+  const q = query.trim().toLowerCase();
+  const mine = useMemo(() => (q ? foods.filter((f) => `${f.name} ${f.brand ?? ''}`.toLowerCase().includes(q)) : foods), [foods, q]);
+  const myRecipes = useMemo(
+    () => (q ? recipes.filter((r) => `${r.name} ${r.ingredients.map((i) => i.foodName).join(' ')}`.toLowerCase().includes(q)) : recipes),
+    [recipes, q],
+  );
 
   async function handleOnlineSearch(e?: FormEvent) {
     e?.preventDefault();
-    if (!query.trim() || loading) return;
+    if (mode !== 'online' || !query.trim() || loading) return;
     setLoading(true);
     setErrors([]);
     try {
@@ -43,30 +68,24 @@ export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewPr
     <div className="space-y-4">
       <header className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-extrabold text-cream">Alimentos</h1>
-        <button type="button" className="btn-primary" onClick={() => onCreate()}>
-          <Plus size={20} strokeWidth={3} /> Nuevo
+        <button type="button" className="btn-primary" onClick={() => (mode === 'recipes' ? onCreateRecipe() : onCreate())}>
+          <Plus size={20} strokeWidth={3} /> {mode === 'recipes' ? 'Nueva combinada' : 'Nuevo'}
         </button>
       </header>
 
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'mine'}
-          onClick={() => setMode('mine')}
-          className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === 'mine' ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
-        >
-          Mis Alimentos
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'online'}
-          onClick={() => setMode('online')}
-          className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === 'online' ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
-        >
-          Buscar en Internet
-        </button>
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1" role="tablist">
+        {MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="tab"
+            aria-selected={mode === m.id}
+            onClick={() => setMode(m.id)}
+            className={`min-h-[44px] rounded-lg px-1 text-xs font-bold leading-tight ${mode === m.id ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+          >
+            {m.label}
+          </button>
+        ))}
       </div>
 
       <form onSubmit={handleOnlineSearch} className="flex gap-2">
@@ -76,7 +95,7 @@ export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewPr
           <input
             className="field pl-10"
             type="search"
-            placeholder={mode === 'mine' ? 'Buscar en mis alimentos…' : 'Ej. yogur, arroz, atún…'}
+            placeholder={mode === 'online' ? 'Ej. yogur, arroz, atún…' : mode === 'recipes' ? 'Buscar comidas combinadas…' : 'Buscar en mis alimentos…'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -88,7 +107,7 @@ export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewPr
         )}
       </form>
 
-      {mode === 'mine' ? (
+      {mode === 'mine' && (
         <ul className="space-y-2">
           {mine.map((f) => (
             <li key={f.id}>
@@ -116,11 +135,41 @@ export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewPr
           ))}
           {mine.length === 0 && (
             <li className="card p-4 text-sm text-creamMuted">
-              No encontraste lo que buscás. Probá en <button type="button" className="font-bold text-golden underline" onClick={() => setMode('online')}>Buscar en Internet</button> o creá uno nuevo.
+              No encontraste lo que buscás. Probá en{' '}
+              <button type="button" className="font-bold text-golden underline" onClick={() => setMode('online')}>
+                Buscar Online
+              </button>{' '}
+              o creá uno nuevo.
             </li>
           )}
         </ul>
-      ) : (
+      )}
+
+      {mode === 'recipes' && (
+        <ul className="space-y-2">
+          {myRecipes.map((r) => (
+            <li key={r.id}>
+              <button type="button" onClick={() => onEditRecipe(r)} className="card block w-full p-3 text-left active:scale-[0.99]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="truncate font-bold text-cream">{r.name}</p>
+                  <p className="shrink-0 font-bold text-golden tabular-nums">{r.totalCalories} kcal</p>
+                </div>
+                <p className="text-xs text-creamMuted tabular-nums">
+                  P: {fmt(r.totalProtein)}g · C: {fmt(r.totalCarbs)}g · G: {fmt(r.totalFat)}g · {r.ingredients.length} ingredientes
+                </p>
+                <p className="mt-1 text-xs text-creamMuted">{r.ingredients.map((i) => `${i.portionLabel} ${i.foodName.toLowerCase()}`).join(' + ')}</p>
+              </button>
+            </li>
+          ))}
+          {myRecipes.length === 0 && (
+            <li className="card p-4 text-sm text-creamMuted">
+              Armá preparaciones con varios alimentos (un batido, un desayuno fijo) y cargalas al diario con un toque.
+            </li>
+          )}
+        </ul>
+      )}
+
+      {mode === 'online' && (
         <div className="space-y-3">
           {errors.length > 0 && (
             <div role="alert" className="card flex gap-2 p-3 text-sm text-cream">
@@ -136,9 +185,7 @@ export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewPr
             </div>
           )}
           {!results && !loading && <p className="text-sm text-creamMuted">Buscá en Open Food Facts y USDA. Los valores vienen cada 100 g.</p>}
-          {results && results.length === 0 && !loading && errors.length === 0 && (
-            <p className="text-sm text-creamMuted">Sin resultados para “{query}”.</p>
-          )}
+          {results && results.length === 0 && !loading && errors.length === 0 && <p className="text-sm text-creamMuted">Sin resultados para “{query}”.</p>}
           <ul className="space-y-2">
             {results?.map((r) => (
               <li key={r.key} className="card p-3">
@@ -162,15 +209,3 @@ export function FoodDatabaseView({ foods, onEdit, onCreate }: FoodDatabaseViewPr
     </div>
   );
 }
-
-const blankDraft: FoodDraft = {
-  name: '',
-  unitType: 'g',
-  baseAmount: 100,
-  calories: 0,
-  protein: 0,
-  carbs: 0,
-  fat: 0,
-  portions: [],
-  source: 'manual',
-};

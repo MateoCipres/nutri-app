@@ -7,7 +7,7 @@ interface DailySummaryCardProps {
   goals: GoalResult;
 }
 
-const BADGE_STYLES: Record<BalanceStatus, string> = {
+export const BADGE_STYLES: Record<BalanceStatus, string> = {
   sin_datos: 'bg-surfaceHover border-line text-creamMuted',
   deficit: 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300',
   mantenimiento: 'bg-[#F5B700]/15 border-[#F5B700]/40 text-[#F5B700]',

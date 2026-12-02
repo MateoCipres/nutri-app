@@ -1,31 +1,30 @@
 import { useState } from 'react';
-import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, CopyPlus, Plus, Trash2 } from 'lucide-react';
 import type { MealEntry, MealStage } from '../../types/nutrition';
 import { fmt } from '../../utils/helpers';
 
 interface MealStageSectionProps {
   stage: { id: MealStage; label: string; defaultTime: string };
   entries: MealEntry[];
+  yesterdayEntries: MealEntry[];
   unitByFoodId: Map<number, 'g' | 'ml'>;
   onAdd: (stage: MealStage) => void;
   onDelete: (entryId: number) => void;
+  onCopyYesterday: (stage: MealStage) => Promise<unknown> | void;
 }
 
-export function MealStageSection({ stage, entries, unitByFoodId, onAdd, onDelete }: MealStageSectionProps) {
+export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodId, onAdd, onDelete, onCopyYesterday }: MealStageSectionProps) {
   const [open, setOpen] = useState(true);
+  const [copying, setCopying] = useState(false);
   const sorted = [...entries].sort((a, b) => a.time.localeCompare(b.time));
   const totalKcal = sorted.reduce((acc, e) => acc + e.calories, 0);
   const time = sorted[0]?.time ?? stage.defaultTime;
+  const yesterdayKcal = yesterdayEntries.reduce((acc, e) => acc + e.calories, 0);
 
   return (
     <section className="card overflow-hidden" aria-label={stage.label}>
       <div className="flex items-center gap-2 py-2 pl-4 pr-2">
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left"
-        >
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left">
           <ChevronDown size={18} className={`shrink-0 text-creamMuted transition-transform ${open ? '' : '-rotate-90'}`} />
           <span className="min-w-0">
             <span className="block truncate text-base font-bold text-cream">{stage.label}</span>
@@ -48,18 +47,34 @@ export function MealStageSection({ stage, entries, unitByFoodId, onAdd, onDelete
       {open && (
         <div className="border-t border-line">
           {sorted.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => onAdd(stage.id)}
-              className="min-h-[44px] w-full px-4 py-3 text-left text-sm text-creamMuted"
-            >
-              Sin alimentos cargados. Tocá para agregar.
-            </button>
+            <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+              <button type="button" onClick={() => onAdd(stage.id)} className="min-h-[44px] flex-1 text-left text-sm text-creamMuted">
+                Sin alimentos cargados.
+              </button>
+              {yesterdayEntries.length > 0 && (
+                <button
+                  type="button"
+                  disabled={copying}
+                  onClick={async () => {
+                    setCopying(true);
+                    try {
+                      await onCopyYesterday(stage.id);
+                    } finally {
+                      setCopying(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
+                >
+                  <CopyPlus size={16} /> Copiar de ayer ({yesterdayKcal} kcal)
+                </button>
+              )}
+            </div>
           ) : (
             <ul className="divide-y divide-line">
               {sorted.map((e) => {
+                const isRecipe = !!e.ingredients?.length;
                 const unit = unitByFoodId.get(e.foodId) ?? 'g';
-                const showAmount = !e.portionLabel.trim().endsWith(unit);
+                const showAmount = !isRecipe && !e.portionLabel.trim().endsWith(unit);
                 return (
                   <li key={e.id} className="flex items-center gap-2 py-2 pl-4 pr-2">
                     <div className="min-w-0 flex-1">
@@ -67,6 +82,11 @@ export function MealStageSection({ stage, entries, unitByFoodId, onAdd, onDelete
                         <p className="truncate font-semibold text-cream">{e.foodName}</p>
                         <p className="shrink-0 font-bold text-golden tabular-nums">{e.calories} kcal</p>
                       </div>
+                      {isRecipe && (
+                        <p className="text-xs leading-snug text-creamMuted">
+                          {e.ingredients!.map((i) => `${i.foodName} ${fmt(i.totalGramsOrMl)}${unitByFoodId.get(i.foodId) ?? 'g'}`).join(' · ')}
+                        </p>
+                      )}
                       <p className="flex flex-wrap gap-x-2 text-xs text-creamMuted tabular-nums">
                         <span>
                           {e.portionLabel}
