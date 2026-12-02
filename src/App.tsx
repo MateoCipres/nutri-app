@@ -11,7 +11,7 @@ import { FoodFormModal } from './components/foods/FoodFormModal';
 import { PhotoScannerModal } from './components/foods/PhotoScannerModal';
 import { ProfileGoalsView } from './components/profile/ProfileGoalsView';
 import { db } from './db/database';
-import { seedInitialData } from './db/seedData';
+import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
 import { resolveTargets, sumMacros } from './services/nutritionMath';
 import { MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage } from './types/nutrition';
 import { relativeDayLabel, shiftDateKey, toDateKey } from './utils/helpers';
@@ -134,7 +134,7 @@ export default function App() {
               <Camera size={22} /> Escanear con la cámara
             </button>
             <p className="text-xs text-creamMuted">
-              Motor: {profile.geminiApiKey ? 'Gemini (IA) con respaldo offline' : 'Lector offline (Tesseract)'}
+              Motor: {resolveGeminiApiKey(profile) ? 'Gemini (IA) con respaldo offline' : 'Lector offline (Tesseract)'}
             </p>
           </div>
         </div>
@@ -156,7 +156,7 @@ export default function App() {
       <FoodFormModal open={foodForm !== null} initial={foodForm?.draft ?? null} notice={foodForm?.notice} onClose={closeForm} />
       <PhotoScannerModal
         open={scannerOpen}
-        apiKey={profile.geminiApiKey}
+        apiKey={resolveGeminiApiKey(profile)}
         onClose={closeScanner}
         onExtracted={(draft, notice) => {
           setScannerOpen(false);

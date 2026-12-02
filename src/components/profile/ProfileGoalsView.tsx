@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Eye, EyeOff, Save, Upload } from 'lucide-react';
 import { db, exportBackup, importBackup } from '../../db/database';
+import { DEFAULT_GEMINI_API_KEY } from '../../db/seedData';
 import { calculateGoalsFromProfile, parseLocaleNumber } from '../../services/nutritionMath';
 import { ACTIVITY_LEVELS, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
 import { toDateKey } from '../../utils/helpers';
@@ -202,6 +203,9 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
         <p className="text-sm text-creamMuted">
           Pegá tu API Key gratuita de Google AI Studio para leer etiquetas con Gemini. Se guarda sólo en este celular.
         </p>
+        {DEFAULT_GEMINI_API_KEY && !apiKey.trim() && (
+          <p className="text-sm text-golden">Gemini ya está activo con la clave de fábrica de la app. Cargá la tuya sólo si querés reemplazarla.</p>
+        )}
         <div className="flex gap-2">
           <input
             aria-label="API Key de Gemini"

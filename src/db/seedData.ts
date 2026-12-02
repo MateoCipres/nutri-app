@@ -25,6 +25,14 @@ export const DEFAULT_PROFILE_BODY = {
   goalType: 'mantenimiento',
 } as const satisfies Pick<UserProfile, 'weightKg' | 'heightCm' | 'age' | 'sex' | 'activityLevel' | 'goalType'>;
 
+/** API Key de Gemini que viene de fábrica (variable VITE_GEMINI_API_KEY en el build). */
+export const DEFAULT_GEMINI_API_KEY: string | undefined = import.meta.env.VITE_GEMINI_API_KEY?.trim() || undefined;
+
+/** La clave que cargó el usuario en su perfil tiene prioridad sobre la de fábrica. */
+export function resolveGeminiApiKey(profile: Pick<UserProfile, 'geminiApiKey'> | undefined): string | undefined {
+  return profile?.geminiApiKey?.trim() || DEFAULT_GEMINI_API_KEY;
+}
+
 let seeding: Promise<void> | null = null;
 
 /** Carga alimentos y perfil iniciales una sola vez (idempotente aunque StrictMode lo llame dos veces). */
