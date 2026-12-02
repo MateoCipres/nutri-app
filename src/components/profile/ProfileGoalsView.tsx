@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Eye, EyeOff, Save, Upload } from 'lucide-react';
 import { db, exportBackup, importBackup } from '../../db/database';
 import { DEFAULT_GEMINI_API_KEY } from '../../db/seedData';
-import { calculateGoalsFromProfile, parseLocaleNumber } from '../../services/nutritionMath';
+import { calculateGoalsFromProfile, parseLocaleNumber, type GoalResult } from '../../services/nutritionMath';
+import { useGoalData } from '../../hooks/useGoalData';
+import { GoalWeightPlannerCard } from './GoalWeightPlannerCard';
 import { ACTIVITY_LEVELS, DEFAULT_WATER_GOAL_ML, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
 import { toDateKey } from '../../utils/helpers';
 
 interface ProfileGoalsViewProps {
+  goals: GoalResult;
   profile: UserProfile;
 }
 
@@ -16,7 +19,8 @@ const GOALS: { id: GoalType; label: string }[] = [
   { id: 'superavit', label: 'Superávit' },
 ];
 
-export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
+export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
+  const goalData = useGoalData(profile, goals);
   const [weight, setWeight] = useState(String(profile.weightKg));
   const [height, setHeight] = useState(String(profile.heightCm));
   const [age, setAge] = useState(String(profile.age));
@@ -78,7 +82,9 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
     const targets = manual
       ? manualTargets
       : { targetCalories: calc.targetCalories, targetProtein: calc.targetProtein, targetCarbs: calc.targetCarbs, targetFat: calc.targetFat };
+    // Conserva los campos que este formulario no edita (peso objetivo, fecha de inicio, etc.).
     await db.profile.put({
+      ...profile,
       id: 1,
       ...body,
       ...targets,
@@ -167,6 +173,8 @@ export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
           </select>
         </label>
       </section>
+
+      <GoalWeightPlannerCard profile={profile} goals={goals} goalData={goalData} />
 
       <section className="card space-y-3 p-4">
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Objetivo</h2>

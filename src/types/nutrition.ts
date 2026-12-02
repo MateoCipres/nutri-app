@@ -42,6 +42,8 @@ export interface MealEntry {
   /** Sólo para comidas combinadas: receta de origen e ingredientes ya escalados. */
   recipeId?: number;
   ingredients?: RecipeIngredient[];
+  /** Si el registro lo creó un suplemento con macros (ej. proteína en polvo), el log que lo originó. */
+  supplementLogId?: number;
 }
 
 export interface RecipeIngredient {
@@ -74,6 +76,15 @@ export interface WaterLog {
   ml: number;
 }
 
+export type SupplementCategory = 'creatina' | 'proteina' | 'vitaminas' | 'otro';
+
+export interface SupplementIngredient {
+  name: string;
+  amount: string;
+  benefitTag?: string;
+  description?: string;
+}
+
 export interface Supplement {
   id?: number;
   name: string;
@@ -81,7 +92,18 @@ export interface Supplement {
   unit: string;
   active: boolean;
   createdAt: number;
+  // v4
+  category?: SupplementCategory;
+  servingLabel?: string;
+  ingredients?: SupplementIngredient[];
+  macrosPerServing?: Macros;
+  benefitsSummary?: string[];
+  /** Al marcarlo, sumar sus macros (por la dosis tomada) al diario. */
+  addMacrosToDiary?: boolean;
 }
+
+/** Alias pedido en la especificación. */
+export type SupplementItem = Supplement;
 
 export interface SupplementLog {
   id?: number;
@@ -113,6 +135,10 @@ export interface UserProfile {
   geminiApiKey?: string;
   /** Meta diaria de agua en ml (por defecto 2500). */
   waterGoalMl?: number;
+  // v4/v5: objetivo de peso
+  targetWeightKg?: number;
+  goalStartDate?: string;
+  goalStartWeightKg?: number;
 }
 
 export const DEFAULT_WATER_GOAL_ML = 2500;

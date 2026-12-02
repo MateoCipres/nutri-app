@@ -287,3 +287,127 @@ export function generateSmartSuggestions(
   if (picked.length === 0) return { kind: 'no_match', headline, suggestions: [] };
   return { kind: 'suggestions', headline, suggestions: picked };
 }
+
+// ---------------------------------------------------------------------------
+// 5. Peso objetivo, contextura y tiempo estimado
+// ---------------------------------------------------------------------------
+
+/** Modelo energético usado por el NIH (Hall): ~7.700 kcal por kg de cambio de peso corporal. */
+export const KCAL_PER_KG = 7700;
+
+/** Fórmula de Devine (1974): peso ideal según altura y sexo. */
+export function devineIdealWeight(heightCm: number, sex: 'M' | 'F'): number {
+  const inchesOver5ft = heightCm / 2.54 - 60;
+  return round1((sex === 'M' ? 50 : 45.5) + 2.3 * inchesOver5ft);
+}
+
+/** Peso para un IMC dado (kg = IMC × m²). */
+export const weightForBmi = (heightCm: number, bmi: number): number => round1(bmi * (heightCm / 100) ** 2);
+
+/** Peso total para un FFMI (masa libre de grasa / m²) y un % de grasa corporal. */
+export const weightForFfmi = (heightCm: number, ffmi: number, bodyFatPct: number): number =>
+  round1((ffmi * (heightCm / 100) ** 2) / (1 - bodyFatPct / 100));
+
+export type BodyTypeId = 'normal' | 'tonificado' | 'musculoso';
+
+export interface BodyTypeRange {
+  id: BodyTypeId;
+  label: string;
+  min: number;
+  max: number;
+  /** Peso sugerido al elegir este objetivo (punto medio, redondeado a 0,5 kg). */
+  suggested: number;
+  description: string;
+  basis: string;
+}
+
+export interface WeightRanges {
+  devine: number;
+  healthyBmi: { min: number; max: number };
+  ranges: BodyTypeRange[];
+}
+
+// FFMI según Kouri et al. (1995). Los % de grasa de cada perfil son supuestos de referencia de la app.
+const FFMI_PROFILES = {
+  M: { tonificado: { ffmi: [20, 21], fat: [12, 15] }, musculoso: { ffmi: [22, 23.5], fat: [13, 17] } },
+  F: { tonificado: { ffmi: [17, 18], fat: [20, 24] }, musculoso: { ffmi: [18.5, 20], fat: [21, 25] } },
+} as const;
+
+const toHalfKg = (n: number) => Math.round(n * 2) / 2;
+
+export function calculateWeightRanges(heightCm: number, sex: 'M' | 'F'): WeightRanges {
+  const p = FFMI_PROFILES[sex];
+  const make = (id: BodyTypeId, label: string, min: number, max: number, description: string, basis: string): BodyTypeRange => ({
+    id,
+    label,
+    min,
+    max,
+    suggested: toHalfKg((min + max) / 2),
+    description,
+    basis,
+  });
+  return {
+    devine: devineIdealWeight(heightCm, sex),
+    healthyBmi: { min: weightForBmi(heightCm, 18.5), max: weightForBmi(heightCm, 24.9) },
+    ranges: [
+      make('normal', 'Normal / Saludable', weightForBmi(heightCm, 21.5), weightForBmi(heightCm, 22.5), 'Peso equilibrado y liviano, en el centro del rango saludable de la OMS.', 'IMC 21,5–22,5'),
+      make(
+        'tonificado',
+        'Tonificado / Atlético',
+        weightForFfmi(heightCm, p.tonificado.ffmi[0], p.tonificado.fat[0]),
+        weightForFfmi(heightCm, p.tonificado.ffmi[1], p.tonificado.fat[1]),
+        'Buena definición muscular con poca grasa corporal.',
+        `FFMI ${p.tonificado.ffmi[0]}–${p.tonificado.ffmi[1]} · ${p.tonificado.fat[0]}–${p.tonificado.fat[1]}% grasa`,
+      ),
+      make(
+        'musculoso',
+        'Musculoso / Hipertrofia',
+        weightForFfmi(heightCm, p.musculoso.ffmi[0], p.musculoso.fat[0]),
+        weightForFfmi(heightCm, p.musculoso.ffmi[1], p.musculoso.fat[1]),
+        'Desarrollo muscular notable; requiere años de entrenamiento de fuerza.',
+        `FFMI ${p.musculoso.ffmi[0]}–${p.musculoso.ffmi[1]} · ${p.musculoso.fat[0]}–${p.musculoso.fat[1]}% grasa`,
+      ),
+    ],
+  };
+}
+
+export interface ArrivalProjection {
+  status: 'reached' | 'on_track' | 'wrong_direction' | 'no_delta';
+  weightDiffKg: number;
+  dailyDelta: number;
+  /** kg por semana (positivo = sube). */
+  kgPerWeek: number;
+  days?: number;
+  weeks?: number;
+  months?: number;
+  arrivalDate?: string;
+}
+
+/** Tiempo estimado hasta el peso objetivo con el balance diario dado (1 kg ≈ 7.700 kcal). */
+export function projectGoalArrival(params: { currentWeightKg: number; targetWeightKg: number; dailyDelta: number; today: string }): ArrivalProjection {
+  const { currentWeightKg, targetWeightKg, dailyDelta, today } = params;
+  const weightDiffKg = round1(targetWeightKg - currentWeightKg);
+  const kgPerWeek = Number(((dailyDelta * 7) / KCAL_PER_KG).toFixed(2));
+  const base = { weightDiffKg, dailyDelta: Math.round(dailyDelta), kgPerWeek };
+  if (Math.abs(weightDiffKg) < 0.1) return { ...base, status: 'reached' };
+  if (Math.abs(dailyDelta) < 50) return { ...base, status: 'no_delta' };
+  if (Math.sign(dailyDelta) !== Math.sign(weightDiffKg)) return { ...base, status: 'wrong_direction' };
+  const totalKcalNeeded = Math.abs(weightDiffKg) * KCAL_PER_KG;
+  const days = Math.ceil(totalKcalNeeded / Math.abs(dailyDelta));
+  const [y, m, d] = today.split('-').map(Number);
+  const arrival = new Date(y, m - 1, d + days);
+  const arrivalDate = `${arrival.getFullYear()}-${String(arrival.getMonth() + 1).padStart(2, '0')}-${String(arrival.getDate()).padStart(2, '0')}`;
+  return { ...base, status: 'on_track', days, weeks: round1(days / 7), months: round1(days / 30.44), arrivalDate };
+}
+
+/**
+ * Ritmo recomendado por semana. Volumen: 0,25–0,5% del peso corporal (ISSN, para minimizar grasa).
+ * Definición: 0,5–1% del peso corporal por semana (rango habitual para conservar masa muscular).
+ */
+export function recommendedWeeklyRate(currentWeightKg: number, direction: 'gain' | 'lose'): { minKg: number; maxKg: number; minPct: number; maxPct: number } {
+  const [minPct, maxPct] = direction === 'gain' ? [0.25, 0.5] : [0.5, 1];
+  return { minPct, maxPct, minKg: Number(((currentWeightKg * minPct) / 100).toFixed(2)), maxKg: Number(((currentWeightKg * maxPct) / 100).toFixed(2)) };
+}
+
+/** Balance diario necesario para un ritmo semanal (kg/sem → kcal/día). */
+export const dailyDeltaForWeeklyRate = (kgPerWeek: number): number => Math.round((kgPerWeek * KCAL_PER_KG) / 7);

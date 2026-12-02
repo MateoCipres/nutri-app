@@ -1,7 +1,7 @@
-import { db } from './database';
+import { db, fillSupplementDefaults } from './database';
 import { calculateGoalsFromProfile } from '../services/nutritionMath';
 import { buildRecipeIngredient, sumRecipeIngredients } from '../services/progressMath';
-import { DEFAULT_WATER_GOAL_ML, type FoodItem, type UserProfile } from '../types/nutrition';
+import { DEFAULT_WATER_GOAL_ML, type FoodItem, type Supplement, type UserProfile } from '../types/nutrition';
 import { uid } from '../utils/helpers';
 
 type SeedFood = Omit<FoodItem, 'id' | 'createdAt' | 'portions' | 'source'> & { portions: [string, number][] };
@@ -90,10 +90,12 @@ export function seedInitialData(): Promise<void> {
         if ((await db.recipes.count()) === 0) await seedExampleRecipe();
         if ((await db.supplements.count()) === 0) {
           const now = Date.now();
-          await db.supplements.bulkAdd([
+          const seeded: Supplement[] = [
             { name: 'Creatina Monohidratada', defaultAmount: 5, unit: 'g', active: true, createdAt: now },
             { name: 'Multivitamínico / Vitaminas', defaultAmount: 1, unit: 'cápsula', active: true, createdAt: now + 1 },
-          ]);
+          ];
+          seeded.forEach(fillSupplementDefaults);
+          await db.supplements.bulkAdd(seeded);
         }
       }
     });

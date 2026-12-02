@@ -7,6 +7,11 @@ import {
   evaluateDailyBalance,
   generateSmartSuggestions,
   parseLocaleNumber,
+  calculateWeightRanges,
+  dailyDeltaForWeeklyRate,
+  devineIdealWeight,
+  projectGoalArrival,
+  recommendedWeeklyRate,
 } from './nutritionMath';
 import { parseNutritionText } from './ocrService';
 import type { FoodItem } from '../types/nutrition';
@@ -127,5 +132,58 @@ Grasas saturadas 1,4 g`;
   it('kcal antes que kJ y porción en ml', () => {
     const r = parseNutritionText('Porción 200 ml (1 vaso)\nValor energético 92 kcal = 386 kJ\nProteínas 6,8 g\nCarbohidratos 14 g\nGrasas totales 0,8 g');
     expect(r).toMatchObject({ baseAmount: 200, unitType: 'ml', calories: 92, protein: 6.8, carbs: 14, fat: 0.8 });
+  });
+});
+
+describe('Peso objetivo y contextura', () => {
+  it('Devine', () => {
+    expect(devineIdealWeight(175, 'M')).toBe(70.5);
+    expect(devineIdealWeight(165, 'F')).toBe(56.9);
+  });
+
+  it('rangos Normal / Tonificado / Musculoso para 175 cm hombre', () => {
+    const r = calculateWeightRanges(175, 'M');
+    expect(r.healthyBmi).toEqual({ min: 56.7, max: 76.3 });
+    const [normal, tono, musc] = r.ranges;
+    expect([normal.min, normal.max]).toEqual([65.8, 68.9]);
+    expect([tono.min, tono.max]).toEqual([69.6, 75.7]);
+    expect([musc.min, musc.max]).toEqual([77.4, 86.7]);
+    expect(normal.suggested).toBe(67.5);
+    expect(tono.max).toBeLessThan(musc.min);
+  });
+
+  it('rangos para mujer 165 cm', () => {
+    const [normal, tono, musc] = calculateWeightRanges(165, 'F').ranges;
+    expect([normal.min, normal.max]).toEqual([58.5, 61.3]);
+    expect(musc.min).toBeGreaterThan(tono.min);
+  });
+});
+
+describe('Tiempo estimado (7.700 kcal/kg)', () => {
+  it('75 → 80 kg con +350 kcal/día', () => {
+    const p = projectGoalArrival({ currentWeightKg: 75, targetWeightKg: 80, dailyDelta: 350, today: '2026-12-02' });
+    expect(p.status).toBe('on_track');
+    expect(p.days).toBe(110); // 5 × 7700 / 350
+    expect(p.weeks).toBe(15.7);
+    expect(p.months).toBe(3.6);
+    expect(p.kgPerWeek).toBe(0.32);
+    expect(p.arrivalDate).toBe('2027-03-22');
+  });
+
+  it('déficit para bajar', () => {
+    const p = projectGoalArrival({ currentWeightKg: 82, targetWeightKg: 78, dailyDelta: -400, today: '2026-12-02' });
+    expect(p.days).toBe(77);
+    expect(p.kgPerWeek).toBe(-0.36);
+  });
+
+  it('sentido opuesto, mantenimiento y meta alcanzada', () => {
+    expect(projectGoalArrival({ currentWeightKg: 75, targetWeightKg: 80, dailyDelta: -400, today: '2026-12-02' }).status).toBe('wrong_direction');
+    expect(projectGoalArrival({ currentWeightKg: 75, targetWeightKg: 80, dailyDelta: 20, today: '2026-12-02' }).status).toBe('no_delta');
+    expect(projectGoalArrival({ currentWeightKg: 80, targetWeightKg: 80, dailyDelta: 350, today: '2026-12-02' }).status).toBe('reached');
+  });
+
+  it('ritmo recomendado ISSN y balance necesario', () => {
+    expect(recommendedWeeklyRate(80, 'gain')).toEqual({ minPct: 0.25, maxPct: 0.5, minKg: 0.2, maxKg: 0.4 });
+    expect(dailyDeltaForWeeklyRate(0.32)).toBe(352);
   });
 });

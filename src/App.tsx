@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Barcode, Camera, ChevronLeft, ChevronRight, Loader2, ScanLine } from 'lucide-react';
+import { Barcode, Camera, ChevronLeft, ChevronRight, Loader2, Pill, ScanLine } from 'lucide-react';
 import { MobileShell, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
 import { MealStageSection } from './components/dashboard/MealStageSection';
@@ -8,6 +8,7 @@ import { AddEntryModal } from './components/dashboard/AddEntryModal';
 import { SmartSuggestions } from './components/dashboard/SmartSuggestions';
 import { WaterTrackerCard } from './components/dashboard/WaterTrackerCard';
 import { SupplementsCard } from './components/dashboard/SupplementsCard';
+import { SupplementScannerModal } from './components/supplements/SupplementScannerModal';
 import { FoodDatabaseView } from './components/foods/FoodDatabaseView';
 import { FoodFormModal } from './components/foods/FoodFormModal';
 import { PhotoScannerModal, type ScannerMode } from './components/foods/PhotoScannerModal';
@@ -17,7 +18,7 @@ import { ProgressHistoryView } from './components/progress/ProgressHistoryView';
 import { db } from './db/database';
 import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
 import { resolveTargets, sumMacros } from './services/nutritionMath';
-import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe } from './types/nutrition';
+import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe, type Supplement } from './types/nutrition';
 import { relativeDayLabel, shiftDateKey, toDateKey } from './utils/helpers';
 
 export default function App() {
@@ -30,6 +31,7 @@ export default function App() {
   const [foodForm, setFoodForm] = useState<{ draft: FoodDraft | null; notice?: string } | null>(null);
   const [recipeForm, setRecipeForm] = useState<{ recipe: SavedRecipe | null } | null>(null);
   const [scanner, setScanner] = useState<ScannerMode | null>(null);
+  const [suppEditor, setSuppEditor] = useState<{ initial: Supplement | null; scan: boolean } | null>(null);
 
   useEffect(() => {
     seedInitialData()
@@ -60,12 +62,13 @@ export default function App() {
   const closeForm = useCallback(() => setFoodForm(null), []);
   const closeRecipe = useCallback(() => setRecipeForm(null), []);
   const closeScanner = useCallback(() => setScanner(null), []);
+  const closeSuppEditor = useCallback(() => setSuppEditor(null), []);
 
   const copyYesterday = useCallback(
     (stage: MealStage) =>
       db.entries.bulkAdd(
         yesterdayEntries
-          .filter((e) => e.stage === stage)
+          .filter((e) => e.stage === stage && !e.supplementLogId)
           .map(({ id: _id, ...rest }) => ({ ...rest, date })),
       ),
     [yesterdayEntries, date],
@@ -131,7 +134,7 @@ export default function App() {
                 key={stage.id}
                 stage={stage}
                 entries={entries.filter((e) => e.stage === stage.id)}
-                yesterdayEntries={yesterdayEntries.filter((e) => e.stage === stage.id)}
+                yesterdayEntries={yesterdayEntries.filter((e) => e.stage === stage.id && !e.supplementLogId)}
                 unitByFoodId={unitByFoodId}
                 onAdd={setAddStage}
                 onDelete={(id) => db.entries.delete(id)}
@@ -141,7 +144,13 @@ export default function App() {
           </div>
 
           <WaterTrackerCard date={date} goalMl={profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML} logs={waterRaw ?? []} />
-          <SupplementsCard date={date} supplements={supplements} logs={suppLogsRaw ?? []} />
+          <SupplementsCard
+            date={date}
+            supplements={supplements}
+            logs={suppLogsRaw ?? []}
+            sex={profile.sex}
+            onOpenEditor={(initial, scan) => setSuppEditor({ initial, scan })}
+          />
           <SmartSuggestions goals={goals} consumed={consumed} foods={foods} />
         </div>
       )}
@@ -173,6 +182,9 @@ export default function App() {
             <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setScanner('barcode')}>
               <Barcode size={22} /> Código de barras (paquete)
             </button>
+            <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setSuppEditor({ initial: null, scan: true })}>
+              <Pill size={22} /> Escanear Suplemento / Vitaminas
+            </button>
             <p className="text-xs text-creamMuted">
               Etiquetas: {resolveGeminiApiKey(profile) ? 'Gemini (IA) con respaldo offline' : 'lector offline (Tesseract)'} · Códigos: Open Food Facts
             </p>
@@ -182,7 +194,7 @@ export default function App() {
 
       {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} />}
 
-      {tab === 'perfil' && <ProfileGoalsView profile={profile} />}
+      {tab === 'perfil' && <ProfileGoalsView profile={profile} goals={goals} />}
 
       <AddEntryModal
         open={addStage !== null}
@@ -199,6 +211,14 @@ export default function App() {
       />
       <FoodFormModal open={foodForm !== null} initial={foodForm?.draft ?? null} notice={foodForm?.notice} onClose={closeForm} />
       <RecipeFormModal open={recipeForm !== null} initial={recipeForm?.recipe ?? null} foods={foods} onClose={closeRecipe} />
+      <SupplementScannerModal
+        open={suppEditor !== null}
+        initial={suppEditor?.initial ?? null}
+        startWithScan={suppEditor?.scan ?? false}
+        apiKey={resolveGeminiApiKey(profile)}
+        sex={profile.sex}
+        onClose={closeSuppEditor}
+      />
       <PhotoScannerModal
         open={scanner !== null}
         initialMode={scanner ?? 'foto'}
@@ -212,3 +232,4 @@ export default function App() {
     </MobileShell>
   );
 }
+

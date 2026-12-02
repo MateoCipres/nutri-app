@@ -154,7 +154,7 @@ class GeminiHttpError extends Error {
   }
 }
 
-async function callGeminiModel(model: string, base64: string, apiKey: string): Promise<ExtractedNutrition> {
+async function callGeminiModel(model: string, prompt: string, base64: string, apiKey: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
@@ -165,7 +165,7 @@ async function callGeminiModel(model: string, base64: string, apiKey: string): P
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ parts: [{ text: GEMINI_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] }],
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] }],
           generationConfig: { responseMimeType: 'application/json' },
         }),
       },
@@ -185,7 +185,7 @@ async function callGeminiModel(model: string, base64: string, apiKey: string): P
     const text: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) throw new Error('respuesta vacía');
     const parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
-    return normalizeExtracted(Array.isArray(parsed) ? parsed[0] : parsed);
+    return Array.isArray(parsed) ? parsed[0] : parsed;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw new Error('Gemini tardó demasiado');
     throw err;
@@ -194,12 +194,13 @@ async function callGeminiModel(model: string, base64: string, apiKey: string): P
   }
 }
 
-async function extractWithGemini(dataUrl: string, apiKey: string): Promise<ExtractedNutrition> {
+/** Llama a Gemini con un prompt + imagen y devuelve el JSON parseado, probando los modelos en orden. */
+export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: string): Promise<unknown> {
   const base64 = dataUrl.split(',')[1] ?? '';
   let lastError: Error = new Error('sin modelos disponibles');
   for (const model of GEMINI_MODELS) {
     try {
-      return await callGeminiModel(model, base64, apiKey);
+      return await callGeminiModel(model, prompt, base64, apiKey);
     } catch (err) {
       lastError = err as Error;
       const retryable = err instanceof GeminiHttpError && [404, 429, 500, 503].includes(err.status);
@@ -207,6 +208,23 @@ async function extractWithGemini(dataUrl: string, apiKey: string): Promise<Extra
     }
   }
   throw lastError;
+}
+
+async function extractWithGemini(dataUrl: string, apiKey: string): Promise<ExtractedNutrition> {
+  return normalizeExtracted((await askGeminiJson(GEMINI_PROMPT, dataUrl, apiKey)) as Partial<Record<keyof ExtractedNutrition, unknown>>);
+}
+
+/** Texto crudo de una imagen con Tesseract (español), cargado bajo demanda. */
+export async function recognizeTextOffline(dataUrl: string, onProgress?: (msg: string) => void): Promise<string> {
+  onProgress?.('Cargando lector de texto offline…');
+  const { default: Tesseract } = await import('tesseract.js');
+  const result = await Tesseract.recognize(dataUrl, 'spa', {
+    logger: (m: { status: string; progress: number }) => {
+      if (m.status === 'recognizing text') onProgress?.(`Leyendo la etiqueta… ${Math.round(m.progress * 100)}%`);
+      else if (m.status.includes('loading')) onProgress?.('Preparando el idioma español…');
+    },
+  });
+  return result.data.text;
 }
 
 async function extractWithTesseract(dataUrl: string, onProgress?: (msg: string) => void): Promise<ExtractedNutrition> {

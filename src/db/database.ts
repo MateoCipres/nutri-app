@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { analyzeSupplementIngredients } from '../services/supplementBenefitsData';
 import {
   DEFAULT_WATER_GOAL_ML,
   type FoodItem,
@@ -46,7 +47,30 @@ export class NutritionDB extends Dexie {
             if (p.waterGoalMl == null) p.waterGoalMl = DEFAULT_WATER_GOAL_ML;
           }),
       );
+    // v4: suplementos con categoría, porción, ingredientes y beneficios. Sólo completa campos faltantes.
+    this.version(4)
+      .stores({})
+      .upgrade((tx) =>
+        tx
+          .table('supplements')
+          .toCollection()
+          .modify((s: Supplement) => fillSupplementDefaults(s)),
+      );
+    // v5: perfil con fecha y peso de inicio del objetivo (campos opcionales, sin cambios de índices).
+    this.version(5).stores({});
   }
+}
+
+/** Completa los campos v4 de un suplemento viejo sin pisar lo que ya tenga. */
+export function fillSupplementDefaults(s: Supplement): void {
+  const n = s.name.toLowerCase();
+  if (!s.category) {
+    s.category = /creatin/.test(n) ? 'creatina' : /whey|prote/.test(n) ? 'proteina' : /vitamin|multi|magnes|zinc|omega|hierro/.test(n) ? 'vitaminas' : 'otro';
+  }
+  if (!s.servingLabel) s.servingLabel = `${s.defaultAmount} ${s.unit}`;
+  if (!s.ingredients) s.ingredients = s.category === 'creatina' ? [{ name: 'Creatina monohidratada', amount: `${s.defaultAmount} ${s.unit}` }] : [];
+  if (!s.benefitsSummary || s.benefitsSummary.length === 0) s.benefitsSummary = analyzeSupplementIngredients(s.ingredients).summary;
+  if (s.addMacrosToDiary == null) s.addMacrosToDiary = false;
 }
 
 export const db = new NutritionDB();

@@ -74,7 +74,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
               {sorted.map((e) => {
                 const isRecipe = !!e.ingredients?.length;
                 const unit = unitByFoodId.get(e.foodId) ?? 'g';
-                const showAmount = !isRecipe && !e.portionLabel.trim().endsWith(unit);
+                const showAmount = !isRecipe && !e.supplementLogId && !e.portionLabel.trim().endsWith(unit);
                 return (
                   <li key={e.id} className="flex items-center gap-2 py-2 pl-4 pr-2">
                     <div className="min-w-0 flex-1">
