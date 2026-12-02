@@ -142,13 +142,24 @@ const GEMINI_PROMPT = `Sos un extractor de tablas nutricionales. Leé la etiquet
 {"name": string, "unitType": "g" | "ml", "baseAmount": number, "calories": number, "protein": number, "carbs": number, "fat": number}
 Reglas: baseAmount es la porción de referencia de la tabla (ej. 30 o 100). Si hay kJ y kcal, usá kcal. "fat" son grasas totales. Usá punto decimal. Si no sabés el nombre del producto, dejá "".`;
 
-async function extractWithGemini(dataUrl: string, apiKey: string): Promise<ExtractedNutrition> {
-  const base64 = dataUrl.split(',')[1] ?? '';
+/**
+ * Modelos de visión en orden de preferencia. gemini-2.5-flash ya no está disponible para claves nuevas;
+ * si uno está saturado (503), con límite (429) o retirado (404), se prueba el siguiente.
+ */
+export const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'] as const;
+
+class GeminiHttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function callGeminiModel(model: string, base64: string, apiKey: string): Promise<ExtractedNutrition> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -160,8 +171,15 @@ async function extractWithGemini(dataUrl: string, apiKey: string): Promise<Extra
       },
     );
     if (!res.ok) {
-      const detail = res.status === 400 || res.status === 403 ? 'API Key inválida o sin permisos' : `HTTP ${res.status}`;
-      throw new Error(detail);
+      const detail =
+        res.status === 400 || res.status === 401 || res.status === 403
+          ? 'API Key inválida o sin permisos'
+          : res.status === 429
+            ? 'límite gratuito alcanzado'
+            : res.status === 503
+              ? 'servicio saturado'
+              : `HTTP ${res.status}`;
+      throw new GeminiHttpError(res.status, detail);
     }
     const json = await res.json();
     const text: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -174,6 +192,21 @@ async function extractWithGemini(dataUrl: string, apiKey: string): Promise<Extra
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function extractWithGemini(dataUrl: string, apiKey: string): Promise<ExtractedNutrition> {
+  const base64 = dataUrl.split(',')[1] ?? '';
+  let lastError: Error = new Error('sin modelos disponibles');
+  for (const model of GEMINI_MODELS) {
+    try {
+      return await callGeminiModel(model, base64, apiKey);
+    } catch (err) {
+      lastError = err as Error;
+      const retryable = err instanceof GeminiHttpError && [404, 429, 500, 503].includes(err.status);
+      if (!retryable) throw err;
+    }
+  }
+  throw lastError;
 }
 
 async function extractWithTesseract(dataUrl: string, onProgress?: (msg: string) => void): Promise<ExtractedNutrition> {
