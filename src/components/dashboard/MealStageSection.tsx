@@ -1,0 +1,98 @@
+import { useState } from 'react';
+import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import type { MealEntry, MealStage } from '../../types/nutrition';
+import { fmt } from '../../utils/helpers';
+
+interface MealStageSectionProps {
+  stage: { id: MealStage; label: string; defaultTime: string };
+  entries: MealEntry[];
+  unitByFoodId: Map<number, 'g' | 'ml'>;
+  onAdd: (stage: MealStage) => void;
+  onDelete: (entryId: number) => void;
+}
+
+export function MealStageSection({ stage, entries, unitByFoodId, onAdd, onDelete }: MealStageSectionProps) {
+  const [open, setOpen] = useState(true);
+  const sorted = [...entries].sort((a, b) => a.time.localeCompare(b.time));
+  const totalKcal = sorted.reduce((acc, e) => acc + e.calories, 0);
+  const time = sorted[0]?.time ?? stage.defaultTime;
+
+  return (
+    <section className="card overflow-hidden" aria-label={stage.label}>
+      <div className="flex items-center gap-2 py-2 pl-4 pr-2">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <ChevronDown size={18} className={`shrink-0 text-creamMuted transition-transform ${open ? '' : '-rotate-90'}`} />
+          <span className="min-w-0">
+            <span className="block truncate text-base font-bold text-cream">{stage.label}</span>
+            <span className="block text-xs text-creamMuted tabular-nums">
+              {time} · {sorted.length} {sorted.length === 1 ? 'alimento' : 'alimentos'}
+            </span>
+          </span>
+          <span className="ml-auto shrink-0 pr-1 text-sm font-bold text-cream tabular-nums">{totalKcal} kcal</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onAdd(stage.id)}
+          aria-label={`Agregar a ${stage.label}`}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-golden font-bold text-charcoal active:scale-95"
+        >
+          <Plus size={22} strokeWidth={3} />
+        </button>
+      </div>
+
+      {open && (
+        <div className="border-t border-line">
+          {sorted.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => onAdd(stage.id)}
+              className="min-h-[44px] w-full px-4 py-3 text-left text-sm text-creamMuted"
+            >
+              Sin alimentos cargados. Tocá para agregar.
+            </button>
+          ) : (
+            <ul className="divide-y divide-line">
+              {sorted.map((e) => {
+                const unit = unitByFoodId.get(e.foodId) ?? 'g';
+                const showAmount = !e.portionLabel.trim().endsWith(unit);
+                return (
+                  <li key={e.id} className="flex items-center gap-2 py-2 pl-4 pr-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="truncate font-semibold text-cream">{e.foodName}</p>
+                        <p className="shrink-0 font-bold text-golden tabular-nums">{e.calories} kcal</p>
+                      </div>
+                      <p className="flex flex-wrap gap-x-2 text-xs text-creamMuted tabular-nums">
+                        <span>
+                          {e.portionLabel}
+                          {showAmount && ` · ${fmt(e.totalGramsOrMl)}${unit}`}
+                        </span>
+                        <span>
+                          P: {fmt(e.protein)}g · C: {fmt(e.carbs)}g · G: {fmt(e.fat)}g
+                        </span>
+                        <span>{e.time}</span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => e.id != null && onDelete(e.id)}
+                      aria-label={`Eliminar ${e.foodName}`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-creamMuted hover:bg-surfaceHover hover:text-cream"
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,59 @@
+/// <reference types="vitest" />
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+
+const iconSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#1C1C1C'/><circle cx='256' cy='256' r='150' fill='none' stroke='#333333' stroke-width='40'/><path d='M256 106 A150 150 0 1 1 113 302' fill='none' stroke='#F5B700' stroke-width='40' stroke-linecap='round'/><circle cx='256' cy='256' r='56' fill='#FFF8E6'/></svg>`;
+const maskableSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' fill='#1C1C1C'/><circle cx='256' cy='256' r='120' fill='none' stroke='#333333' stroke-width='32'/><path d='M256 136 A120 120 0 1 1 142 293' fill='none' stroke='#F5B700' stroke-width='32' stroke-linecap='round'/><circle cx='256' cy='256' r='44' fill='#FFF8E6'/></svg>`;
+
+const toDataUri = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
+
+export default defineConfig({
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      injectRegister: 'auto',
+      includeManifestIcons: false,
+      manifest: {
+        name: 'Nutri — Seguimiento Nutricional',
+        short_name: 'Nutri',
+        description: 'Conteo de calorías y macros 100% gratuito y offline.',
+        lang: 'es',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        orientation: 'portrait',
+        theme_color: '#1C1C1C',
+        background_color: '#1C1C1C',
+        icons: [
+          { src: toDataUri(iconSvg), sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
+          { src: toDataUri(iconSvg), sizes: '512x512', type: 'image/svg+xml', purpose: 'any' },
+          { src: toDataUri(maskableSvg), sizes: '512x512', type: 'image/svg+xml', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        navigateFallback: '/index.html',
+        runtimeCaching: [
+          {
+            // Worker, core WASM y datos de idioma de Tesseract: se cachean tras el primer uso
+            // para que el escáner funcione sin conexión.
+            urlPattern: ({ url }) =>
+              url.origin === 'https://cdn.jsdelivr.net' || url.origin === 'https://tessdata.projectnaptha.com',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ocr-assets',
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
+      },
+    }),
+  ],
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.ts'],
+  },
+});

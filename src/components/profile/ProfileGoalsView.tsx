@@ -1,0 +1,250 @@
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { Download, Eye, EyeOff, Save, Upload } from 'lucide-react';
+import { db, exportBackup, importBackup } from '../../db/database';
+import { calculateGoalsFromProfile, parseLocaleNumber } from '../../services/nutritionMath';
+import { ACTIVITY_LEVELS, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
+import { toDateKey } from '../../utils/helpers';
+
+interface ProfileGoalsViewProps {
+  profile: UserProfile;
+}
+
+const GOALS: { id: GoalType; label: string }[] = [
+  { id: 'deficit', label: 'Déficit' },
+  { id: 'mantenimiento', label: 'Mantenimiento' },
+  { id: 'superavit', label: 'Superávit' },
+];
+
+export function ProfileGoalsView({ profile }: ProfileGoalsViewProps) {
+  const [weight, setWeight] = useState(String(profile.weightKg));
+  const [height, setHeight] = useState(String(profile.heightCm));
+  const [age, setAge] = useState(String(profile.age));
+  const [sex, setSex] = useState(profile.sex);
+  const [activity, setActivity] = useState<ActivityLevel>(profile.activityLevel);
+  const [goalType, setGoalType] = useState<GoalType>(profile.goalType);
+  const [manual, setManual] = useState(profile.manualOverride);
+  const [tKcal, setTKcal] = useState(String(profile.targetCalories));
+  const [tProt, setTProt] = useState(String(profile.targetProtein));
+  const [tCarbs, setTCarbs] = useState(String(profile.targetCarbs));
+  const [tFat, setTFat] = useState(String(profile.targetFat));
+  const [apiKey, setApiKey] = useState(profile.geminiApiKey ?? '');
+  const [showKey, setShowKey] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+
+  // Si el perfil cambia desde afuera (p. ej. al importar un respaldo), refrescar el formulario.
+  useEffect(() => {
+    setWeight(String(profile.weightKg));
+    setHeight(String(profile.heightCm));
+    setAge(String(profile.age));
+    setSex(profile.sex);
+    setActivity(profile.activityLevel);
+    setGoalType(profile.goalType);
+    setManual(profile.manualOverride);
+    setTKcal(String(profile.targetCalories));
+    setTProt(String(profile.targetProtein));
+    setTCarbs(String(profile.targetCarbs));
+    setTFat(String(profile.targetFat));
+    setApiKey(profile.geminiApiKey ?? '');
+  }, [profile]);
+
+  const body = {
+    weightKg: parseLocaleNumber(weight),
+    heightCm: parseLocaleNumber(height),
+    age: parseLocaleNumber(age),
+    sex,
+    activityLevel: activity,
+    goalType,
+  };
+  const bodyValid = body.weightKg > 0 && body.heightCm > 0 && body.age > 0;
+  const calc = bodyValid ? calculateGoalsFromProfile(body) : null;
+
+  async function handleSave() {
+    if (!calc) return setMessage('Revisá peso, altura y edad: tienen que ser mayores a 0.');
+    const manualTargets = {
+      targetCalories: Math.round(parseLocaleNumber(tKcal)),
+      targetProtein: Math.round(parseLocaleNumber(tProt)),
+      targetCarbs: Math.round(parseLocaleNumber(tCarbs)),
+      targetFat: Math.round(parseLocaleNumber(tFat)),
+    };
+    if (manual && Object.values(manualTargets).some((v) => !(v > 0))) {
+      return setMessage('Las metas manuales tienen que ser números mayores a 0.');
+    }
+    const targets = manual
+      ? manualTargets
+      : { targetCalories: calc.targetCalories, targetProtein: calc.targetProtein, targetCarbs: calc.targetCarbs, targetFat: calc.targetFat };
+    await db.profile.put({
+      id: 1,
+      ...body,
+      ...targets,
+      manualOverride: manual,
+      geminiApiKey: apiKey.trim() || undefined,
+    });
+    setMessage('Perfil guardado.');
+  }
+
+  async function handleExport() {
+    const data = await exportBackup();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nutri-respaldo-${toDateKey()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMessage(`Respaldo exportado (${data.foods.length} alimentos, ${data.entries.length} registros).`);
+  }
+
+  async function handleImport(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const res = await importBackup(await file.text());
+      setMessage(`Respaldo importado: ${res.foods} alimentos y ${res.entries} registros.`);
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+  }
+
+  const numInput = (label: string, value: string, set: (v: string) => void, suffix: string, disabled = false) => (
+    <label className="block">
+      <span className="field-label">{label}</span>
+      <span className="relative block">
+        <input
+          inputMode="decimal"
+          disabled={disabled}
+          className="field pr-12 tabular-nums disabled:opacity-60"
+          value={value}
+          onChange={(e) => set(e.target.value)}
+        />
+        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-creamMuted">{suffix}</span>
+      </span>
+    </label>
+  );
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-extrabold text-cream">Metas y perfil</h1>
+
+      <section className="card space-y-3 p-4">
+        <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Datos físicos</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {numInput('Peso', weight, setWeight, 'kg')}
+          {numInput('Altura', height, setHeight, 'cm')}
+          {numInput('Edad', age, setAge, 'años')}
+        </div>
+        <div>
+          <span className="field-label">Sexo</span>
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1">
+            {(['M', 'F'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={sex === s}
+                onClick={() => setSex(s)}
+                className={`min-h-[44px] rounded-lg text-sm font-bold ${sex === s ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              >
+                {s === 'M' ? 'Hombre' : 'Mujer'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="block">
+          <span className="field-label">Actividad</span>
+          <select className="field" value={activity} onChange={(e) => setActivity(Number(e.target.value) as ActivityLevel)}>
+            {ACTIVITY_LEVELS.map((a) => (
+              <option key={a.value} value={a.value}>
+                {a.label} — {a.hint}
+              </option>
+            ))}
+          </select>
+        </label>
+      </section>
+
+      <section className="card space-y-3 p-4">
+        <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Objetivo</h2>
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-charcoal p-1">
+          {GOALS.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              aria-pressed={goalType === g.id}
+              onClick={() => setGoalType(g.id)}
+              className={`min-h-[44px] rounded-lg text-xs font-bold sm:text-sm ${goalType === g.id ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+        {calc && (
+          <p className="text-sm text-creamMuted tabular-nums">
+            TMB: <span className="font-bold text-cream">{calc.tmb}</span> kcal · Mantenimiento:{' '}
+            <span className="font-bold text-cream">{calc.tdee}</span> kcal
+          </p>
+        )}
+
+        <label className="flex min-h-[44px] items-center justify-between gap-3">
+          <span className="text-sm font-semibold text-cream">Fijar metas a mano</span>
+          <input type="checkbox" className="h-6 w-6 accent-[#F5B700]" checked={manual} onChange={(e) => setManual(e.target.checked)} />
+        </label>
+
+        <div className="grid grid-cols-2 gap-2">
+          {numInput('Calorías', manual ? tKcal : String(calc?.targetCalories ?? ''), setTKcal, 'kcal', !manual)}
+          {numInput('Proteínas', manual ? tProt : String(calc?.targetProtein ?? ''), setTProt, 'g', !manual)}
+          {numInput('Carbohidratos', manual ? tCarbs : String(calc?.targetCarbs ?? ''), setTCarbs, 'g', !manual)}
+          {numInput('Grasas', manual ? tFat : String(calc?.targetFat ?? ''), setTFat, 'g', !manual)}
+        </div>
+      </section>
+
+      <section className="card space-y-2 p-4">
+        <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Escáner con IA (opcional)</h2>
+        <p className="text-sm text-creamMuted">
+          Pegá tu API Key gratuita de Google AI Studio para leer etiquetas con Gemini. Se guarda sólo en este celular.
+        </p>
+        <div className="flex gap-2">
+          <input
+            aria-label="API Key de Gemini"
+            type={showKey ? 'text' : 'password'}
+            autoComplete="off"
+            className="field min-w-0 flex-1"
+            placeholder="AIza…"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() => setShowKey((s) => !s)}
+            aria-label={showKey ? 'Ocultar API Key' : 'Mostrar API Key'}
+            className="btn-secondary w-11 shrink-0 px-0"
+          >
+            {showKey ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
+        </div>
+      </section>
+
+      <button type="button" className="btn-primary w-full" onClick={handleSave}>
+        <Save size={18} /> Guardar perfil
+      </button>
+      {message && (
+        <p role="status" className="text-center text-sm text-cream">
+          {message}
+        </p>
+      )}
+
+      <section className="card space-y-2 p-4">
+        <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Respaldo</h2>
+        <p className="text-sm text-creamMuted">Importar reemplaza todos los datos actuales por los del archivo.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn-secondary" onClick={handleExport}>
+            <Download size={18} /> Exportar
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => importRef.current?.click()}>
+            <Upload size={18} /> Importar
+          </button>
+        </div>
+        <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={handleImport} />
+      </section>
+    </div>
+  );
+}

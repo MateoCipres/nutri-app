@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: #1c1c1c;
+  color: #fff8e6;
+  overflow-x: hidden;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Quita las flechitas de los inputs numéricos */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}
+
+/* El ícono del reloj del input time en oscuro */
+input[type='time']::-webkit-calendar-picker-indicator {
+  filter: invert(0.85) sepia(0.3);
+}
+
+@layer components {
+  .field {
+    @apply w-full min-h-[44px] rounded-xl border border-line bg-surfaceHover px-3 text-base text-cream placeholder:text-creamMuted/60 outline-none transition focus:border-golden focus:ring-2 focus:ring-golden/30;
+  }
+  .field-label {
+    @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-creamMuted;
+  }
+  .btn-primary {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-golden px-4 font-bold text-charcoal transition active:scale-[0.98] disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-line bg-surfaceHover px-4 font-semibold text-cream transition active:scale-[0.98] disabled:opacity-50;
+  }
+  .card {
+    @apply rounded-2xl border border-line bg-surface;
+  }
+  .chip {
+    @apply inline-flex min-h-[40px] items-center rounded-full border px-3 text-sm font-semibold transition;
+  }
+  .chip-off {
+    @apply border-line bg-surfaceHover text-cream;
+  }
+  .chip-on {
+    @apply border-golden bg-golden text-charcoal;
+  }
+}

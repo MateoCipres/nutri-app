@@ -1,0 +1,63 @@
+import { db } from './database';
+import { calculateGoalsFromProfile } from '../services/nutritionMath';
+import type { FoodItem, UserProfile } from '../types/nutrition';
+import { uid } from '../utils/helpers';
+
+type SeedFood = Omit<FoodItem, 'id' | 'createdAt' | 'portions' | 'source'> & { portions: [string, number][] };
+
+const SEED_FOODS: SeedFood[] = [
+  { name: 'Pasta de maní', unitType: 'g', baseAmount: 15, calories: 89, protein: 4.1, carbs: 2.1, fat: 7.5, portions: [['1 cucharada', 15], ['1 cucharadita', 5]] },
+  { name: 'Banana', unitType: 'g', baseAmount: 100, calories: 89, protein: 1.1, carbs: 22.8, fat: 0.3, portions: [['1 banana mediana', 120], ['1 banana chica', 90]] },
+  { name: 'Avena arrollada', unitType: 'g', baseAmount: 40, calories: 152, protein: 5.2, carbs: 27.0, fat: 2.8, portions: [['1/2 taza / porción', 40], ['1 cucharada sopera', 12]] },
+  { name: 'Leche descremada', unitType: 'ml', baseAmount: 200, calories: 68, protein: 6.6, carbs: 9.6, fat: 0.2, portions: [['1 vaso', 250], ['Medio litro', 500], ['1 taza', 200]] },
+  { name: 'Proteína Whey', unitType: 'g', baseAmount: 30, calories: 120, protein: 24.0, carbs: 3.0, fat: 1.5, portions: [['1 scoop', 30], ['1 scoop y medio', 45]] },
+  { name: 'Huevo entero', unitType: 'g', baseAmount: 55, calories: 78, protein: 6.3, carbs: 0.6, fat: 5.3, portions: [['1 unidad mediana', 55]] },
+  { name: 'Yogur bebible descremado', unitType: 'ml', baseAmount: 200, calories: 92, protein: 6.8, carbs: 14.0, fat: 0.8, portions: [['1 vaso', 200], ['1 botella chica', 190]] },
+  { name: 'Miel pura', unitType: 'g', baseAmount: 20, calories: 61, protein: 0.1, carbs: 16.5, fat: 0, portions: [['1 cucharada', 20], ['1 cucharadita', 7]] },
+];
+
+export const DEFAULT_PROFILE_BODY = {
+  weightKg: 75,
+  heightCm: 175,
+  age: 25,
+  sex: 'M',
+  activityLevel: 1.55,
+  goalType: 'mantenimiento',
+} as const satisfies Pick<UserProfile, 'weightKg' | 'heightCm' | 'age' | 'sex' | 'activityLevel' | 'goalType'>;
+
+let seeding: Promise<void> | null = null;
+
+/** Carga alimentos y perfil iniciales una sola vez (idempotente aunque StrictMode lo llame dos veces). */
+export function seedInitialData(): Promise<void> {
+  if (!seeding) {
+    seeding = db.transaction('rw', db.foods, db.profile, async () => {
+      if ((await db.foods.count()) === 0) {
+        const now = Date.now();
+        await db.foods.bulkAdd(
+          SEED_FOODS.map((f, i) => ({
+            ...f,
+            portions: f.portions.map(([label, gramsOrMl]) => ({ id: uid(), label, gramsOrMl })),
+            source: 'manual' as const,
+            createdAt: now + i,
+          })),
+        );
+      }
+      if ((await db.profile.count()) === 0) {
+        const goals = calculateGoalsFromProfile(DEFAULT_PROFILE_BODY);
+        await db.profile.put({
+          id: 1,
+          ...DEFAULT_PROFILE_BODY,
+          targetCalories: goals.targetCalories,
+          targetProtein: goals.targetProtein,
+          targetCarbs: goals.targetCarbs,
+          targetFat: goals.targetFat,
+          manualOverride: false,
+        });
+      }
+    });
+    seeding.catch(() => {
+      seeding = null;
+    });
+  }
+  return seeding;
+}

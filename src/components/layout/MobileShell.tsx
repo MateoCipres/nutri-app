@@ -1,0 +1,106 @@
+import { useEffect, type ReactNode } from 'react';
+import { BookOpen, Camera, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
+
+export type TabId = 'diario' | 'alimentos' | 'escanear' | 'perfil';
+
+const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
+  { id: 'diario', label: 'Hoy', icon: BookOpen },
+  { id: 'alimentos', label: 'Base', icon: UtensilsCrossed },
+  { id: 'escanear', label: 'Foto', icon: Camera },
+  { id: 'perfil', label: 'Perfil', icon: Target },
+];
+
+interface MobileShellProps {
+  tab: TabId;
+  onTabChange: (tab: TabId) => void;
+  children: ReactNode;
+}
+
+export function MobileShell({ tab, onTabChange, children }: MobileShellProps) {
+  return (
+    <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-hidden">
+      <main className="px-4 pt-[max(1rem,env(safe-area-inset-top))]">{children}</main>
+
+      <nav
+        aria-label="Navegación principal"
+        className="fixed inset-x-0 bottom-0 z-40 bg-charcoal/95 backdrop-blur border-t border-line pb-[env(safe-area-inset-bottom)]"
+      >
+        <ul className="max-w-md mx-auto grid h-16 grid-cols-4">
+          {TABS.map(({ id, label, icon: Icon }) => {
+            const active = id === tab;
+            return (
+              <li key={id} className="flex">
+                <button
+                  type="button"
+                  onClick={() => onTabChange(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className="flex min-h-[48px] w-full flex-col items-center justify-center gap-0.5"
+                >
+                  <span
+                    className={`flex h-8 w-14 items-center justify-center rounded-full transition ${
+                      active ? 'bg-golden text-charcoal' : 'text-creamMuted'
+                    }`}
+                  >
+                    <Icon size={20} strokeWidth={active ? 2.5 : 2} />
+                  </span>
+                  <span className={`text-[11px] font-semibold ${active ? 'text-golden' : 'text-creamMuted'}`}>{label}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+    </div>
+  );
+}
+
+interface BottomSheetProps {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+}
+
+/** Modal tipo hoja inferior, pensado para uso con el pulgar. */
+export function BottomSheet({ open, title, onClose, children, footer }: BottomSheetProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92dvh] w-full max-w-md flex-col rounded-t-3xl border border-b-0 border-line bg-surface"
+      >
+        <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
+          <h2 className="truncate text-lg font-bold text-cream">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-creamMuted hover:bg-surfaceHover"
+          >
+            <X size={22} />
+          </button>
+        </header>
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4">{children}</div>
+        {footer && <footer className="border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</footer>}
+      </div>
+    </div>
+  );
+}

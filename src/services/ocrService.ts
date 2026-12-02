@@ -1,0 +1,236 @@
+import type { FoodDraft } from '../types/nutrition';
+import { parseLocaleNumber, round1 } from './nutritionMath';
+
+export { parseLocaleNumber };
+
+export interface ExtractedNutrition {
+  name: string;
+  unitType: 'g' | 'ml';
+  baseAmount: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export interface ScanResult {
+  draft: FoodDraft;
+  engine: 'gemini' | 'tesseract';
+  notice?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Imagen
+// ---------------------------------------------------------------------------
+
+/** Redimensiona a máx. 1024px de ancho y exporta JPEG calidad 0.8 como data URL. */
+export function compressImageToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, 1024 / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('No se pudo procesar la imagen.');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('No se pudo leer la imagen. Probá con otra foto.'));
+    };
+    img.src = url;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Normalización
+// ---------------------------------------------------------------------------
+
+const safe = (v: unknown, fallback = 0): number => {
+  const n = parseLocaleNumber(v as string | number | null | undefined);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+export function normalizeExtracted(raw: Partial<Record<keyof ExtractedNutrition, unknown>>): ExtractedNutrition {
+  const unit = String(raw.unitType ?? 'g').toLowerCase().includes('ml') ? 'ml' : 'g';
+  return {
+    name: typeof raw.name === 'string' ? raw.name.trim() : '',
+    unitType: unit,
+    baseAmount: safe(raw.baseAmount, 100) || 100,
+    calories: Math.round(safe(raw.calories)),
+    protein: round1(safe(raw.protein)),
+    carbs: round1(safe(raw.carbs)),
+    fat: round1(safe(raw.fat)),
+  };
+}
+
+const NUM = String.raw`(\d+(?:[.,]\d+)?)`;
+
+/**
+ * Extrae valores de una tabla nutricional en español (Argentina/Latam) a partir de texto OCR.
+ * Coma decimal → punto; si hay "kJ / kcal" se toma siempre kcal.
+ */
+export function parseNutritionText(text: string): ExtractedNutrition {
+  const t = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[|]/g, ' ')
+    .replace(/[ \t]+/g, ' ');
+
+  const first = (patterns: RegExp[]): number => {
+    for (const re of patterns) {
+      const m = t.match(re);
+      if (m) {
+        const n = parseLocaleNumber(m[1]);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+    return NaN;
+  };
+
+  // Porción de referencia
+  let baseAmount = 100;
+  let unitType: 'g' | 'ml' = 'g';
+  const portionMatch =
+    t.match(new RegExp(String.raw`porcion[^\d\n]{0,40}?${NUM}\s*(g|ml|cc)\b`)) ??
+    t.match(new RegExp(String.raw`\(\s*${NUM}\s*(g|ml|cc)\s*\)`)) ??
+    t.match(new RegExp(String.raw`(?:por|cada)\s*${NUM}\s*(g|ml|cc)\b`));
+  if (portionMatch) {
+    const n = parseLocaleNumber(portionMatch[1]);
+    if (n > 0) baseAmount = n;
+    unitType = portionMatch[2] === 'g' ? 'g' : 'ml';
+  } else if (/\b\d+\s*ml\b/.test(t)) {
+    unitType = 'ml';
+  }
+
+  // Energía: siempre kcal; sólo si no hay kcal se convierte desde kJ.
+  let calories = first([new RegExp(String.raw`${NUM}\s*k\s?cal`), new RegExp(String.raw`k\s?cal[^\d\n]{0,6}${NUM}`)]);
+  if (!Number.isFinite(calories)) {
+    const kj = first([new RegExp(String.raw`${NUM}\s*kj`)]);
+    calories = Number.isFinite(kj) ? kj / 4.184 : 0;
+  }
+
+  const protein = first([new RegExp(String.raw`proteinas?[^\d\n]{0,25}${NUM}`)]);
+  const carbs = first([
+    new RegExp(String.raw`carbohidratos?[^\d\n]{0,25}${NUM}`),
+    new RegExp(String.raw`hidratos de carbono[^\d\n]{0,25}${NUM}`),
+  ]);
+  const fat = first([
+    new RegExp(String.raw`grasas? totales?[^\d\n]{0,25}${NUM}`),
+    new RegExp(String.raw`grasas?(?! satur| trans)[^\d\n]{0,25}${NUM}`),
+  ]);
+
+  return normalizeExtracted({ name: '', unitType, baseAmount, calories, protein, carbs, fat });
+}
+
+// ---------------------------------------------------------------------------
+// Motores
+// ---------------------------------------------------------------------------
+
+const GEMINI_PROMPT = `Sos un extractor de tablas nutricionales. Leé la etiqueta de la imagen (puede estar en español con coma decimal) y devolvé SOLO un JSON con esta forma exacta:
+{"name": string, "unitType": "g" | "ml", "baseAmount": number, "calories": number, "protein": number, "carbs": number, "fat": number}
+Reglas: baseAmount es la porción de referencia de la tabla (ej. 30 o 100). Si hay kJ y kcal, usá kcal. "fat" son grasas totales. Usá punto decimal. Si no sabés el nombre del producto, dejá "".`;
+
+async function extractWithGemini(dataUrl: string, apiKey: string): Promise<ExtractedNutrition> {
+  const base64 = dataUrl.split(',')[1] ?? '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: GEMINI_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      },
+    );
+    if (!res.ok) {
+      const detail = res.status === 400 || res.status === 403 ? 'API Key inválida o sin permisos' : `HTTP ${res.status}`;
+      throw new Error(detail);
+    }
+    const json = await res.json();
+    const text: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) throw new Error('respuesta vacía');
+    const parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
+    return normalizeExtracted(Array.isArray(parsed) ? parsed[0] : parsed);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw new Error('Gemini tardó demasiado');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function extractWithTesseract(dataUrl: string, onProgress?: (msg: string) => void): Promise<ExtractedNutrition> {
+  onProgress?.('Cargando lector de texto offline…');
+  const { default: Tesseract } = await import('tesseract.js');
+  const result = await Tesseract.recognize(dataUrl, 'spa', {
+    logger: (m: { status: string; progress: number }) => {
+      if (m.status === 'recognizing text') onProgress?.(`Leyendo la etiqueta… ${Math.round(m.progress * 100)}%`);
+      else if (m.status.includes('loading')) onProgress?.('Preparando el idioma español…');
+    },
+  });
+  return parseNutritionText(result.data.text);
+}
+
+function toDraft(x: ExtractedNutrition): FoodDraft {
+  return {
+    name: x.name,
+    unitType: x.unitType,
+    baseAmount: x.baseAmount,
+    calories: x.calories,
+    protein: x.protein,
+    carbs: x.carbs,
+    fat: x.fat,
+    portions: [],
+    source: 'ocr',
+  };
+}
+
+/** Gemini si hay API Key y conexión; si no (o si falla), Tesseract local. */
+export async function scanNutritionLabel(file: File, apiKey?: string, onProgress?: (msg: string) => void): Promise<ScanResult> {
+  onProgress?.('Optimizando la foto…');
+  const dataUrl = await compressImageToBase64(file);
+  const key = apiKey?.trim();
+  let notice: string | undefined;
+
+  if (key && navigator.onLine) {
+    try {
+      onProgress?.('Analizando con Gemini…');
+      const data = await extractWithGemini(dataUrl, key);
+      return { draft: toDraft(data), engine: 'gemini' };
+    } catch (err) {
+      notice = `Gemini falló (${(err as Error).message}). Se usó el lector offline: revisá los valores.`;
+    }
+  } else if (!key) {
+    notice = 'Sin API Key de Gemini: se usó el lector offline. Revisá los valores antes de guardar.';
+  } else {
+    notice = 'Sin conexión: se usó el lector offline. Revisá los valores antes de guardar.';
+  }
+
+  try {
+    const data = await extractWithTesseract(dataUrl, onProgress);
+    const empty = !data.calories && !data.protein && !data.carbs && !data.fat;
+    if (empty) notice = 'No se pudieron leer valores en la foto. Completalos a mano o probá con una foto más nítida.';
+    return { draft: toDraft(data), engine: 'tesseract', notice };
+  } catch (err) {
+    throw new Error(
+      `No se pudo leer la etiqueta (${(err as Error).message}). La primera vez el lector offline necesita internet para descargar el idioma.`,
+    );
+  }
+}
