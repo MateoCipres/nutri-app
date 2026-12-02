@@ -4,6 +4,7 @@ import { db, exportBackup, importBackup } from '../../db/database';
 import { DEFAULT_GEMINI_API_KEY } from '../../db/seedData';
 import { calculateGoalsFromProfile, parseLocaleNumber, type GoalResult } from '../../services/nutritionMath';
 import { useGoalData } from '../../hooks/useGoalData';
+import { GoalDotsCalendar } from '../progress/GoalDotsCalendar';
 import { GoalWeightPlannerCard } from './GoalWeightPlannerCard';
 import { ACTIVITY_LEVELS, DEFAULT_WATER_GOAL_ML, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
 import { toDateKey } from '../../utils/helpers';
@@ -138,6 +139,8 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold text-cream">Metas y perfil</h1>
+
+      {profile.targetWeightKg != null && <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} />}
 
       <section className="card space-y-3 p-4">
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Datos físicos</h2>

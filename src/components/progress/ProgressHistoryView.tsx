@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronLeft, ChevronRight, Droplet, Pill, Scale, Trash2, Utensils } from 'lucide-react';
 import { BADGE_STYLES } from '../dashboard/DailySummaryCard';
+import { GoalDotsCalendar } from './GoalDotsCalendar';
+import { useGoalData } from '../../hooks/useGoalData';
 import { db } from '../../db/database';
 import { evaluateDailyBalance, parseLocaleNumber, round1, sumMacros, type GoalResult } from '../../services/nutritionMath';
 import {
@@ -22,6 +24,7 @@ interface ProgressHistoryViewProps {
   profile: UserProfile;
   goals: GoalResult;
   supplements: Supplement[];
+  onOpenProfile?: () => void;
 }
 
 const MACRO_COLORS = { protein: 'bg-golden', carbs: 'bg-cream', fat: 'bg-creamMuted' } as const;
@@ -37,7 +40,8 @@ const shortDate = (key: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
 };
 
-export function ProgressHistoryView({ profile, goals, supplements }: ProgressHistoryViewProps) {
+export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile }: ProgressHistoryViewProps) {
+  const goalData = useGoalData(profile, goals);
   const today = toDateKey();
   const [mode, setMode] = useState<'dia' | 'semana'>('dia');
   const [date, setDate] = useState(today);
@@ -54,6 +58,8 @@ export function ProgressHistoryView({ profile, goals, supplements }: ProgressHis
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold text-cream">Progreso</h1>
+
+      <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} onSetGoal={onOpenProfile} />
 
       <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist">
         {(

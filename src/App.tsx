@@ -8,7 +8,9 @@ import { AddEntryModal } from './components/dashboard/AddEntryModal';
 import { SmartSuggestions } from './components/dashboard/SmartSuggestions';
 import { WaterTrackerCard } from './components/dashboard/WaterTrackerCard';
 import { SupplementsCard } from './components/dashboard/SupplementsCard';
+import { DailyCheckInBanner } from './components/dashboard/DailyCheckInBanner';
 import { SupplementScannerModal } from './components/supplements/SupplementScannerModal';
+import { useGoalData } from './hooks/useGoalData';
 import { FoodDatabaseView } from './components/foods/FoodDatabaseView';
 import { FoodFormModal } from './components/foods/FoodFormModal';
 import { PhotoScannerModal, type ScannerMode } from './components/foods/PhotoScannerModal';
@@ -18,7 +20,8 @@ import { ProgressHistoryView } from './components/progress/ProgressHistoryView';
 import { db } from './db/database';
 import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
 import { resolveTargets, sumMacros } from './services/nutritionMath';
-import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe, type Supplement } from './types/nutrition';
+import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe, type Supplement, type UserProfile } from './types/nutrition';
+import type { GoalResult } from './services/nutritionMath';
 import { relativeDayLabel, shiftDateKey, toDateKey } from './utils/helpers';
 
 export default function App() {
@@ -126,6 +129,8 @@ export default function App() {
             </button>
           </div>
 
+          {date === toDateKey() && <TodayBriefing profile={profile} goals={goals} />}
+
           <DailySummaryCard consumed={consumed} goals={goals} />
 
           <div className="flex flex-col gap-3">
@@ -192,7 +197,7 @@ export default function App() {
         </div>
       )}
 
-      {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} />}
+      {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} onOpenProfile={() => setTab('perfil')} />}
 
       {tab === 'perfil' && <ProfileGoalsView profile={profile} goals={goals} />}
 
@@ -233,3 +238,8 @@ export default function App() {
   );
 }
 
+/** Monta el resumen de ayer sólo al ver el día de hoy (sus consultas no corren en otros días ni pestañas). */
+function TodayBriefing({ profile, goals }: { profile: UserProfile; goals: GoalResult }) {
+  const goalData = useGoalData(profile, goals);
+  return <DailyCheckInBanner profile={profile} goals={goals} goalData={goalData} />;
+}
