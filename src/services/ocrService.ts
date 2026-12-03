@@ -165,7 +165,8 @@ async function callGeminiModel(model: string, prompt: string, base64: string, ap
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] }],
+          // Sin imagen (Carga Express): sólo el texto.
+          contents: [{ parts: base64 ? [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] : [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json' },
         }),
       },
@@ -209,6 +210,9 @@ export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: str
   }
   throw lastError;
 }
+
+/** Consulta de sólo texto con la misma cadena de modelos y respaldos. */
+export const askGeminiTextJson = (prompt: string, apiKey: string): Promise<unknown> => askGeminiJson(prompt, '', apiKey);
 
 async function extractWithGemini(dataUrl: string, apiKey: string): Promise<ExtractedNutrition> {
   return normalizeExtracted((await askGeminiJson(GEMINI_PROMPT, dataUrl, apiKey)) as Partial<Record<keyof ExtractedNutrition, unknown>>);

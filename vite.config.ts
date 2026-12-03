@@ -12,8 +12,9 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // 'prompt': la app muestra "Nueva versión disponible" y el usuario decide cuándo actualizar.
+      registerType: 'prompt',
+      injectRegister: false,
       includeManifestIcons: false,
       manifest: {
         name: 'KCALA — Kilocalorías, Control, Alimentación y Logros Atléticos',
@@ -27,13 +28,21 @@ export default defineConfig({
         theme_color: '#1C1C1C',
         background_color: '#1C1C1C',
         icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           { src: toDataUri(iconSvg), sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
           { src: toDataUri(iconSvg), sizes: '512x512', type: 'image/svg+xml', purpose: 'any' },
           { src: toDataUri(maskableSvg), sizes: '512x512', type: 'image/svg+xml', purpose: 'maskable' },
         ],
+        shortcuts: [
+          { name: '+250 ml Agua', short_name: '+250 ml', url: '/?action=water-250', icons: [{ src: '/icons/shortcut-water.png', sizes: '96x96', type: 'image/png' }] },
+          { name: 'Escanear Etiqueta', short_name: 'Escanear', url: '/?action=scan', icons: [{ src: '/icons/shortcut-scan.png', sizes: '96x96', type: 'image/png' }] },
+          { name: 'Registrar Comida', short_name: 'Comida', url: '/?action=quick-add', icons: [{ src: '/icons/shortcut-add.png', sizes: '96x96', type: 'image/png' }] },
+        ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
         navigateFallback: '/index.html',
         runtimeCaching: [
           {

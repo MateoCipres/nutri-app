@@ -1,0 +1,185 @@
+import { useState } from 'react';
+import { Loader2, Mic, Plus, Sparkles } from 'lucide-react';
+import { db } from '../../db/database';
+import { askGeminiTextJson } from '../../services/ocrService';
+import { EXPRESS_PROMPT, itemsFromAi, macrosFor, parseExpressText, type ExpressItem } from '../../utils/naturalLanguageParser';
+import type { FoodItem, MealEntry, MealStage } from '../../types/nutrition';
+
+interface Row extends ExpressItem {
+  key: string;
+  checked: boolean;
+  /** Macros por gramo para recalcular ítems de la IA al cambiar los gramos. */
+  perGram: { calories: number; protein: number; carbs: number; fat: number } | null;
+}
+
+interface ExpressAddPanelProps {
+  foods: FoodItem[];
+  date: string;
+  stage: MealStage;
+  stageLabel: string;
+  time: string;
+  apiKey?: string;
+  onDone: () => void;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+function toRows(items: ExpressItem[]): Row[] {
+  return items.map((it, i) => ({
+    ...it,
+    key: `${i}-${it.raw}`,
+    checked: it.source !== 'sin-coincidencia' && it.grams > 0,
+    perGram:
+      it.source === 'ia' && it.grams > 0
+        ? { calories: it.calories / it.grams, protein: it.protein / it.grams, carbs: it.carbs / it.grams, fat: it.fat / it.grams }
+        : null,
+  }));
+}
+
+/** Carga Express: una frase → varios alimentos. Con API Key usa Gemini; sin ella, el parser local con tu base. */
+export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, onDone }: ExpressAddPanelProps) {
+  const [text, setText] = useState('');
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function analyze() {
+    const t = text.trim();
+    if (!t) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      if (apiKey) {
+        try {
+          const items = itemsFromAi(await askGeminiTextJson(EXPRESS_PROMPT(t), apiKey), foods);
+          if (items.length) {
+            setRows(toRows(items));
+            return;
+          }
+        } catch (err) {
+          setNotice(`Gemini no respondió (${(err as Error).message}). Usé el lector offline con tu base.`);
+        }
+      }
+      const items = parseExpressText(t, foods);
+      setRows(toRows(items));
+      if (!items.length) setNotice('No encontré alimentos en el texto.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function setGrams(key: string, grams: number) {
+    setRows((rs) =>
+      (rs ?? []).map((r) => {
+        if (r.key !== key) return r;
+        const g = Math.max(0, Math.round(grams));
+        const m = r.food ? macrosFor(r.food, g) : r.perGram ? { calories: Math.round(r.perGram.calories * g), protein: r1(r.perGram.protein * g), carbs: r1(r.perGram.carbs * g), fat: r1(r.perGram.fat * g) } : null;
+        return { ...r, grams: g, ...(m ?? {}) };
+      }),
+    );
+  }
+
+  const chosen = (rows ?? []).filter((r) => r.checked && r.grams > 0 && (r.food || r.source === 'ia'));
+  const total = chosen.reduce((a, r) => a + r.calories, 0);
+
+  async function save() {
+    if (!chosen.length) return;
+    setSaving(true);
+    const entries: MealEntry[] = chosen.map((r) => ({
+      date,
+      stage,
+      time,
+      foodId: r.food?.id ?? 0,
+      foodName: r.food?.name ?? r.foodText.charAt(0).toUpperCase() + r.foodText.slice(1),
+      portionLabel: `${r.portionLabel}${r.portionLabel.includes(' g') ? '' : ` (${r.grams} ${r.food?.unitType ?? 'g'})`}`,
+      quantityMultiplier: 1,
+      totalGramsOrMl: r.grams,
+      calories: r.calories,
+      protein: r.protein,
+      carbs: r.carbs,
+      fat: r.fat,
+    }));
+    try {
+      await db.entries.bulkAdd(entries);
+      onDone();
+    } catch (err) {
+      setNotice(`No se pudo guardar: ${(err as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <label className="block">
+        <span className="sr-only">Describí lo que comiste</span>
+        <textarea
+          className="field min-h-[96px] py-2 leading-snug"
+          rows={3}
+          placeholder="Ej: 2 huevos revueltos, 2 rodajas de pan lactal y un café con leche (podés usar el micrófono del teclado)"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </label>
+      <button type="button" className="btn-primary w-full" onClick={analyze} disabled={busy || !text.trim()}>
+        {busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
+        {busy ? 'Analizando…' : 'Analizar'}
+      </button>
+      <p className="flex items-center gap-1.5 text-xs text-creamMuted">
+        <Mic size={14} /> {apiKey ? 'Se interpreta con Gemini; si falla, con tu base offline.' : 'Se interpreta offline con los alimentos de tu base.'}
+      </p>
+      {notice && <p className="text-sm text-[#D97706]">{notice}</p>}
+
+      {rows && rows.length > 0 && (
+        <>
+          <ul className="space-y-2">
+            {rows.map((r) => {
+              const usable = !!r.food || r.source === 'ia';
+              return (
+                <li key={r.key} className={`rounded-xl border p-2.5 ${r.checked ? 'border-golden/60 bg-surfaceHover' : 'border-line'}`}>
+                  <div className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-5 w-5 shrink-0 accent-[#F5B700]"
+                      checked={r.checked}
+                      disabled={!usable}
+                      aria-label={`Incluir ${r.food?.name ?? r.foodText}`}
+                      onChange={(e) => setRows((rs) => (rs ?? []).map((x) => (x.key === r.key ? { ...x, checked: e.target.checked } : x)))}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-cream">{r.food?.name ?? r.foodText}</p>
+                      <p className="text-xs text-creamMuted">
+                        “{r.raw}” · {r.source === 'base' ? 'de tu base' : r.source === 'ia' ? 'estimado por IA' : 'no está en tu base'}
+                      </p>
+                      {usable && (
+                        <p className="text-xs text-creamMuted tabular-nums">
+                          {r.calories} kcal · P {r.protein} · C {r.carbs} · G {r.fat}
+                        </p>
+                      )}
+                    </div>
+                    {usable && (
+                      <label className="relative w-[84px] shrink-0">
+                        <input
+                          className="field h-10 min-h-0 pr-6 text-right tabular-nums"
+                          inputMode="numeric"
+                          aria-label={`Gramos de ${r.food?.name ?? r.foodText}`}
+                          value={r.grams}
+                          onChange={(e) => setGrams(r.key, Number(e.target.value.replace(/\D/g, '')) || 0)}
+                        />
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-creamMuted">{r.food?.unitType ?? 'g'}</span>
+                      </label>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <button type="button" className="btn-primary min-h-[52px] w-full text-base" onClick={save} disabled={!chosen.length || saving}>
+            <Plus size={20} strokeWidth={3} /> {saving ? 'Guardando…' : `Agregar todo a ${stageLabel} (${total} kcal)`}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

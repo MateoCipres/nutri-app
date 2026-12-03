@@ -1,14 +1,15 @@
+import { ReminderSettingsCard } from './ReminderSettingsCard';
+import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Eye, EyeOff, Save, Upload } from 'lucide-react';
-import { db, exportBackup, importBackup } from '../../db/database';
+import { useEffect, useState } from 'react';
+import { Eye, EyeOff, Save } from 'lucide-react';
+import { db } from '../../db/database';
 import { DEFAULT_GEMINI_API_KEY } from '../../db/seedData';
 import { calculateGoalsFromProfile, parseLocaleNumber, type GoalResult } from '../../services/nutritionMath';
 import { useGoalData } from '../../hooks/useGoalData';
 import { GoalDotsCalendar } from '../progress/GoalDotsCalendar';
 import { GoalWeightPlannerCard } from './GoalWeightPlannerCard';
 import { ACTIVITY_LEVELS, DEFAULT_WATER_GOAL_ML, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
-import { toDateKey } from '../../utils/helpers';
 
 interface ProfileGoalsViewProps {
   goals: GoalResult;
@@ -38,7 +39,6 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
   const [waterL, setWaterL] = useState(String((profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) / 1000));
   const [showKey, setShowKey] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const importRef = useRef<HTMLInputElement>(null);
 
   // Si el perfil cambia desde afuera (p. ej. al importar un respaldo), refrescar el formulario.
   useEffect(() => {
@@ -95,30 +95,6 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
       waterGoalMl: Math.round(waterGoal * 1000),
     });
     setMessage('Perfil guardado.');
-  }
-
-  async function handleExport() {
-    const data = await exportBackup();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nutri-respaldo-${toDateKey()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setMessage(`Respaldo exportado (${data.foods.length} alimentos, ${data.entries.length} registros).`);
-  }
-
-  async function handleImport(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const res = await importBackup(await file.text());
-      setMessage(`Respaldo importado: ${res.foods} alimentos y ${res.entries} registros.`);
-    } catch (err) {
-      setMessage((err as Error).message);
-    }
   }
 
   const numInput = (label: string, value: string, set: (v: string) => void, suffix: string, disabled = false) => (
@@ -254,19 +230,9 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
         </p>
       )}
 
-      <section className="card space-y-2 p-4">
-        <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Respaldo</h2>
-        <p className="text-sm text-creamMuted">Importar reemplaza todos los datos actuales por los del archivo.</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary" onClick={handleExport}>
-            <Download size={18} /> Exportar
-          </button>
-          <button type="button" className="btn-secondary" onClick={() => importRef.current?.click()}>
-            <Upload size={18} /> Importar
-          </button>
-        </div>
-        <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={handleImport} />
-      </section>
+      <ReminderSettingsCard profile={profile} />
+
+      <BackupSection />
 
       <AboutKcalaCard />
     </div>

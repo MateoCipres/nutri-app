@@ -139,7 +139,19 @@ export interface UserProfile {
   targetWeightKg?: number;
   goalStartDate?: string;
   goalStartWeightKg?: number;
+  /** Recordatorios locales (campo opcional: no cambia el esquema). */
+  reminders?: ReminderSettings;
 }
+
+export interface ReminderSettings {
+  creatine: { enabled: boolean; time: string };
+  water: { enabled: boolean; everyHours: 2 | 3; from: string; to: string };
+}
+
+export const DEFAULT_REMINDERS: ReminderSettings = {
+  creatine: { enabled: false, time: '09:00' },
+  water: { enabled: false, everyHours: 2, from: '09:00', to: '21:00' },
+};
 
 export const DEFAULT_WATER_GOAL_ML = 2500;
 

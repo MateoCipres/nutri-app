@@ -1,3 +1,4 @@
+import { searchFoods } from '../../utils/foodSearch';
 import { useMemo, useState, type FormEvent } from 'react';
 import { AlertCircle, Download, Globe, Loader2, Plus, Search } from 'lucide-react';
 import { searchOnlineFoods, type OnlineFoodResult } from '../../services/foodApiService';
@@ -41,7 +42,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
   const [errors, setErrors] = useState<string[]>([]);
 
   const q = query.trim().toLowerCase();
-  const mine = useMemo(() => (q ? foods.filter((f) => `${f.name} ${f.brand ?? ''}`.toLowerCase().includes(q)) : foods), [foods, q]);
+  const mine = useMemo(() => searchFoods(foods, query), [foods, query]);
   const myRecipes = useMemo(
     () => (q ? recipes.filter((r) => `${r.name} ${r.ingredients.map((i) => i.foodName).join(' ')}`.toLowerCase().includes(q)) : recipes),
     [recipes, q],

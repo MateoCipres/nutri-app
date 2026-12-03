@@ -6,6 +6,9 @@ import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '.
 import { recipePortionLabel, scaleRecipe } from '../../services/progressMath';
 import { MEAL_STAGES, type FoodItem, type Macros, type MealEntry, type MealStage, type SavedRecipe } from '../../types/nutrition';
 import { defaultTimeForStage, fmt } from '../../utils/helpers';
+import { searchFoods } from '../../utils/foodSearch';
+import { ExpressAddPanel } from './ExpressAddPanel';
+import { VisualPortionsPanel } from './VisualPortionsPanel';
 
 interface AddEntryModalProps {
   open: boolean;
@@ -16,14 +19,16 @@ interface AddEntryModalProps {
   onClose: () => void;
   onCreateFood: () => void;
   onCreateRecipe: () => void;
+  /** API Key de Gemini para la Carga Express (opcional). */
+  apiKey?: string;
 }
 
-type Kind = 'food' | 'recipe';
+type Kind = 'food' | 'recipe' | 'express' | 'ojo';
 
 const FOOD_MULTIPLIERS = [0.5, 1, 1.5, 2, 3];
 const RECIPE_MULTIPLIERS = [0.5, 1, 1.5, 2];
 
-export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCreateFood, onCreateRecipe }: AddEntryModalProps) {
+export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCreateFood, onCreateRecipe, apiKey }: AddEntryModalProps) {
   const [kind, setKind] = useState<Kind>('food');
   const [query, setQuery] = useState('');
   const [foodId, setFoodId] = useState<number | null>(null);
@@ -67,9 +72,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     if (recipe) setMultiplierText('1');
   }, [recipe?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const q = query.trim().toLowerCase();
-  const filteredFoods = useMemo(() => (q ? foods.filter((f) => `${f.name} ${f.brand ?? ''}`.toLowerCase().includes(q)) : foods), [foods, q]);
-  const filteredRecipes = useMemo(() => (q ? recipes.filter((r) => r.name.toLowerCase().includes(q)) : recipes), [recipes, q]);
+  const filteredFoods = useMemo(() => searchFoods(foods, query), [foods, query]);
+  const filteredRecipes = useMemo(() => searchFoods(recipes, query), [recipes, query]);
 
   const multiplier = parseLocaleNumber(multiplierText);
   const exact = parseLocaleNumber(exactText);
@@ -175,11 +179,13 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     >
       {!selected ? (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="tablist">
+          <div className="grid grid-cols-4 gap-1 rounded-xl bg-charcoal p-1" role="tablist">
             {(
               [
-                ['food', 'Alimento individual'],
-                ['recipe', 'Comida combinada'],
+                ['food', 'Alimento'],
+                ['recipe', 'Combinada'],
+                ['express', 'Express ✨'],
+                ['ojo', 'A ojo 🍽️'],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -188,12 +194,17 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                 role="tab"
                 aria-selected={kind === k}
                 onClick={() => setKind(k)}
-                className={`min-h-[44px] rounded-lg text-sm font-bold ${kind === k ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                className={`min-h-[44px] rounded-lg px-0.5 text-[12.5px] font-bold leading-tight ${kind === k ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
               >
                 {label}
               </button>
             ))}
           </div>
+          {kind === 'express' && (
+            <ExpressAddPanel foods={foods} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} />
+          )}
+          {kind === 'ojo' && <VisualPortionsPanel date={date} stage={stageSel} stageLabel={stageLabel} time={time} onDone={onClose} />}
+          {(kind === 'food' || kind === 'recipe') && (
           <label className="relative block">
             <span className="sr-only">Buscar</span>
             <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
@@ -204,8 +215,9 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
+          )}
 
-          {kind === 'food' ? (
+          {kind === 'express' || kind === 'ojo' ? null : kind === 'food' ? (
             <>
               <ul className="space-y-2">
                 {filteredFoods.map((f) => (

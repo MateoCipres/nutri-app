@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Barcode, Camera, ChevronLeft, ChevronRight, Loader2, Pill, ScanLine } from 'lucide-react';
+import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, ScanLine } from 'lucide-react';
+import { UpdateBanner } from './components/layout/UpdateBanner';
+import { useReminders } from './hooks/useReminders';
+import { syncSupplementDiaryEntry } from './services/supplementDiary';
 import { MobileShell, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
 import { MealStageSection } from './components/dashboard/MealStageSection';
@@ -23,7 +26,10 @@ import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
 import { resolveTargets, sumMacros } from './services/nutritionMath';
 import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe, type Supplement, type UserProfile } from './types/nutrition';
 import type { GoalResult } from './services/nutritionMath';
-import { relativeDayLabel, shiftDateKey, toDateKey } from './utils/helpers';
+import { currentTimeHHmm, relativeDayLabel, shiftDateKey, stageForHour, toDateKey } from './utils/helpers';
+
+// Los accesos directos (?action=…) se atienden una sola vez por carga, aunque StrictMode monte dos veces.
+let startupActionHandled = false;
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -36,6 +42,38 @@ export default function App() {
   const [recipeForm, setRecipeForm] = useState<{ recipe: SavedRecipe | null } | null>(null);
   const [scanner, setScanner] = useState<ScannerMode | null>(null);
   const [suppEditor, setSuppEditor] = useState<{ initial: Supplement | null; scan: boolean } | null>(null);
+
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Accesos directos del ícono de la app (manifest "shortcuts").
+  useEffect(() => {
+    if (!ready || startupActionHandled) return;
+    const action = new URLSearchParams(window.location.search).get('action');
+    if (!action) return;
+    startupActionHandled = true;
+    window.history.replaceState(null, '', window.location.pathname);
+    const today = toDateKey();
+    if (action === 'water-250') {
+      setTab('diario');
+      setDate(today);
+      db.waterLogs
+        .add({ date: today, time: currentTimeHHmm(), ml: 250 })
+        .then(() => setToast('💧 +250 ml sumados al agua de hoy'))
+        .catch(() => setToast('No se pudo sumar el agua.'));
+    } else if (action === 'scan') {
+      setTab('escanear');
+      setScanner('foto');
+    } else if (action === 'quick-add') {
+      setTab('diario');
+      setDate(today);
+      setAddStage(stageForHour());
+    }
+  }, [ready]);
 
   useEffect(() => {
     seedInitialData()
@@ -132,6 +170,7 @@ export default function App() {
           </div>
 
           {date === toDateKey() && <TodayBriefing profile={profile} goals={goals} />}
+          {date === toDateKey() && <CreatinePill profile={profile} supplements={supplements} onTaken={() => setToast('💊 Creatina marcada como tomada')} />}
 
           <DailySummaryCard consumed={consumed} goals={goals} />
 
@@ -219,6 +258,7 @@ export default function App() {
           setFoodForm({ draft: null });
         }}
         onCreateRecipe={openRecipeCreator}
+        apiKey={resolveGeminiApiKey(profile)}
       />
       <FoodFormModal open={foodForm !== null} initial={foodForm?.draft ?? null} notice={foodForm?.notice} onClose={closeForm} />
       <RecipeFormModal open={recipeForm !== null} initial={recipeForm?.recipe ?? null} foods={foods} onClose={closeRecipe} />
@@ -240,7 +280,42 @@ export default function App() {
           setFoodForm({ draft, notice });
         }}
       />
+      <UpdateBanner />
+      <ReminderRunner profile={profile} supplements={supplements} />
+      {toast && (
+        <div className="fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+          <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-black/40">{toast}</p>
+        </div>
+      )}
     </MobileShell>
+  );
+}
+
+/** Siempre montado: revisa cada minuto si corresponde una notificación de creatina o agua. */
+function ReminderRunner({ profile, supplements }: { profile: UserProfile; supplements: Supplement[] }) {
+  useReminders(profile, supplements, true);
+  return null;
+}
+
+/** Píldora en Hoy: la creatina ya pasó su hora y todavía no se marcó. */
+function CreatinePill({ profile, supplements, onTaken }: { profile: UserProfile; supplements: Supplement[]; onTaken: () => void }) {
+  const { creatine, creatinePending, creatineTime } = useReminders(profile, supplements);
+  if (!creatinePending || !creatine) return null;
+  const take = async () => {
+    const today = toDateKey();
+    const log = { date: today, supplementId: creatine.id!, time: currentTimeHHmm(), amountTaken: creatine.defaultAmount };
+    const id = (await db.supplementLogs.add(log)) as number;
+    await syncSupplementDiaryEntry(creatine, { ...log, id }, today);
+    onTaken();
+  };
+  return (
+    <div className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
+      <Pill size={16} className="shrink-0 text-golden" />
+      <span className="min-w-0 flex-1 truncate text-cream">Creatina pendiente ({creatineTime})</span>
+      <button type="button" className="btn-primary min-h-[36px] shrink-0 rounded-full px-3 text-sm" onClick={take}>
+        <Check size={16} /> Tomada
+      </button>
+    </div>
   );
 }
 

@@ -240,6 +240,9 @@ async function searchUsda(query: string): Promise<OnlineFoodResult[]> {
 export async function searchOnlineFoods(query: string): Promise<OnlineSearchResponse> {
   const q = query.trim();
   if (!q) return { results: [], errors: [] };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { results: [], errors: ['Estás sin señal. Buscá en "Mis alimentos" o usá "A ojo" en el diario; cuando vuelva la conexión, probá de nuevo.'] };
+  }
   const [off, usda] = await Promise.allSettled([searchOpenFoodFacts(q), searchUsda(q)]);
   const results: OnlineFoodResult[] = [];
   const errors: string[] = [];

@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { analyzeSupplementIngredients } from '../services/supplementBenefitsData';
+import { BACKUP_TABLES, buildBackup, type BackupTable, type KcalaBackup, type Row } from '../services/backupService';
 import {
   DEFAULT_WATER_GOAL_ML,
   type FoodItem,
@@ -80,69 +81,48 @@ export function fillSupplementDefaults(s: Supplement): void {
 export const db = new NutritionDB();
 
 // ---------------------------------------------------------------------------
-// Respaldo JSON
+// Respaldo JSON (formato en services/backupService.ts)
 // ---------------------------------------------------------------------------
 
-export interface BackupFile {
-  app: 'nutri-app';
-  version: 1 | 2;
-  exportedAt: string;
-  foods: FoodItem[];
-  entries: MealEntry[];
-  profile: UserProfile[];
-  recipes?: SavedRecipe[];
-  waterLogs?: WaterLog[];
-  supplements?: Supplement[];
-  supplementLogs?: SupplementLog[];
-  weightLogs?: WeightLog[];
-  workoutLogs?: WorkoutLog[];
+/** Lee todas las tablas de respaldo tal como están en el dispositivo. */
+export async function exportAllTables(): Promise<Partial<Record<BackupTable, Row[]>>> {
+  const out: Partial<Record<BackupTable, Row[]>> = {};
+  for (const name of BACKUP_TABLES) {
+    const table = db.tables.find((t) => t.name === name);
+    if (table) out[name] = (await table.toArray()) as Row[];
+  }
+  return out;
 }
 
-const ALL_TABLES = () => [db.foods, db.entries, db.profile, db.recipes, db.waterLogs, db.supplements, db.supplementLogs, db.weightLogs, db.workoutLogs];
-
-export async function exportBackup(): Promise<BackupFile> {
-  const [foods, entries, profile, recipes, waterLogs, supplements, supplementLogs, weightLogs, workoutLogs] = await Promise.all(
-    ALL_TABLES().map((t) => t.toArray()),
-  );
-  return {
-    app: 'nutri-app',
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    foods: foods as FoodItem[],
-    entries: entries as MealEntry[],
-    profile: profile as UserProfile[],
-    recipes: recipes as SavedRecipe[],
-    waterLogs: waterLogs as WaterLog[],
-    supplements: supplements as Supplement[],
-    supplementLogs: supplementLogs as SupplementLog[],
-    weightLogs: weightLogs as WeightLog[],
-    workoutLogs: workoutLogs as WorkoutLog[],
-  };
+export async function createBackup(): Promise<KcalaBackup> {
+  return buildBackup(await exportAllTables(), db.verno);
 }
 
-export async function importBackup(raw: string): Promise<{ foods: number; entries: number }> {
-  let data: Partial<BackupFile>;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error('El archivo no es un JSON válido.');
-  }
-  if (data.app !== 'nutri-app' || !Array.isArray(data.foods) || !Array.isArray(data.entries) || !Array.isArray(data.profile)) {
-    throw new Error('El archivo no es un respaldo de esta app.');
-  }
-  const d = data as BackupFile;
-  await db.transaction('rw', ALL_TABLES(), async () => {
-    // Un respaldo anterior a v6 no trae entrenos: en ese caso se conservan los que ya hay.
-    await Promise.all(ALL_TABLES().filter((t) => t !== db.workoutLogs || d.workoutLogs).map((t) => t.clear()));
-    await db.foods.bulkPut(d.foods);
-    await db.entries.bulkPut(d.entries);
-    await db.profile.bulkPut(d.profile.map((p) => ({ ...p, waterGoalMl: p.waterGoalMl ?? DEFAULT_WATER_GOAL_ML })));
-    if (d.recipes) await db.recipes.bulkPut(d.recipes);
-    if (d.waterLogs) await db.waterLogs.bulkPut(d.waterLogs);
-    if (d.supplements) await db.supplements.bulkPut(d.supplements);
-    if (d.supplementLogs) await db.supplementLogs.bulkPut(d.supplementLogs);
-    if (d.weightLogs) await db.weightLogs.bulkPut(d.weightLogs);
-    if (d.workoutLogs) await db.workoutLogs.bulkPut(d.workoutLogs);
+/**
+ * Restaura un respaldo ya validado, todo en una sola transacción (si algo falla, no cambia nada).
+ * Reemplaza las tablas que trae el archivo; las que no trae (ej. entrenos en un respaldo viejo) quedan como están.
+ * La API Key guardada en este celular se conserva.
+ */
+export async function restoreBackup(backup: KcalaBackup): Promise<void> {
+  const tables = BACKUP_TABLES.filter((t) => backup.data[t]).map((t) => db.table(t));
+  await db.transaction('rw', tables, async () => {
+    const currentKey = (await db.profile.get(1))?.geminiApiKey;
+    for (const name of BACKUP_TABLES) {
+      const rows = backup.data[name];
+      if (!rows) continue;
+      const table = db.table(name);
+      await table.clear();
+      if (name === 'profile') {
+        await table.bulkPut(
+          (rows as unknown as UserProfile[]).map((p) => ({
+            ...p,
+            waterGoalMl: p.waterGoalMl ?? DEFAULT_WATER_GOAL_ML,
+            ...(p.id === 1 && currentKey ? { geminiApiKey: currentKey } : {}),
+          })),
+        );
+      } else {
+        await table.bulkPut(rows);
+      }
+    }
   });
-  return { foods: d.foods.length, entries: d.entries.length };
 }

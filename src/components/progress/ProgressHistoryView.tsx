@@ -1,3 +1,4 @@
+import { WeeklyShareButton } from './WeeklyShareButton';
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronLeft, ChevronRight, Droplet, Pill, Scale, Trash2, Utensils } from 'lucide-react';
@@ -59,6 +60,7 @@ export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold text-cream">Progreso</h1>
 
+      <WeeklyShareButton />
       <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} onSetGoal={onOpenProfile} />
 
       <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist">

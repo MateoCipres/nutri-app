@@ -63,3 +63,12 @@ export function defaultTimeForStage(
   if (own && /^\d{2}:\d{2}$/.test(own)) return own;
   return DEFAULT_STAGE_TIMES[stage];
 }
+
+/** Etapa más probable según la hora (para "Registrar comida" desde el acceso directo). */
+export function stageForHour(now: Date = new Date()): 'desayuno' | 'almuerzo' | 'merienda' | 'cena' {
+  const h = now.getHours() + now.getMinutes() / 60;
+  if (h >= 5 && h < 11) return 'desayuno';
+  if (h >= 11 && h < 16) return 'almuerzo';
+  if (h >= 16 && h < 20) return 'merienda';
+  return 'cena';
+}
