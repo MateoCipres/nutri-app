@@ -72,6 +72,10 @@ export interface SavedRecipe {
   totalFat: number;
   totalGramsOrMl: number;
   createdAt: number;
+  /** v8 (batch cooking): cuántas porciones rinde la tanda. Sin valor = 1 porción (recetas viejas). */
+  servings?: number;
+  /** v8: peso total terminado en gramos (después de cocinar), para servir por gramos. */
+  cookedWeightG?: number;
 }
 
 export interface WaterLog {
@@ -105,6 +109,17 @@ export interface Supplement {
   benefitsSummary?: string[];
   /** Al marcarlo, sumar sus macros (por la dosis tomada) al diario. */
   addMacrosToDiary?: boolean;
+  /** v8: tomas que quedan en el envase (sin valor = no se lleva stock). */
+  stockServings?: number;
+}
+
+/** v8: lista de compras (reposición de suplementos u otros ítems). */
+export interface ShoppingItem {
+  id?: number;
+  name: string;
+  note?: string;
+  supplementId?: number;
+  createdAt: number;
 }
 
 /** Alias pedido en la especificación. */

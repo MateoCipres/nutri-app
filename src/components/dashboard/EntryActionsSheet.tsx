@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { CalendarPlus, CopyPlus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CalendarPlus, Copy, CopyPlus, Save, Trash2 } from 'lucide-react';
+import { scaleEntryToAmount } from '../../utils/entryEdit';
+import { parseLocaleNumber } from '../../services/nutritionMath';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { cloneEntries } from '../../utils/habitSuggestions';
@@ -12,17 +14,30 @@ export interface EntryActionsTarget {
   title: string;
   /** Día que se está mirando. */
   date: string;
+  /** Unidad del alimento (para editar la cantidad). */
+  unit?: 'g' | 'ml';
+  /** Abierto con el gesto "deslizar a la derecha": la edición va primero. */
+  focusEdit?: boolean;
 }
 
 interface EntryActionsSheetProps {
   target: EntryActionsTarget | null;
   onClose: () => void;
   onDone: (message: string) => void;
+  /** Eliminar con opción de "Deshacer". */
+  onDelete: (entries: MealEntry[]) => void;
 }
 
 /** Acciones rápidas de un registro (o de toda una etapa): copiar a hoy en otra etapa, copiar al día siguiente, eliminar. */
-export function EntryActionsSheet({ target, onClose, onDone }: EntryActionsSheetProps) {
+export function EntryActionsSheet({ target, onClose, onDone, onDelete }: EntryActionsSheetProps) {
   const [busy, setBusy] = useState(false);
+  const [amountText, setAmountText] = useState('');
+  const entry = target?.entries.length === 1 ? target.entries[0] : null;
+  const editable = !!entry && !entry.supplementLogId && entry.totalGramsOrMl > 0;
+  const unit = target?.unit ?? 'g';
+  useEffect(() => setAmountText(entry ? String(entry.totalGramsOrMl) : ''), [entry]);
+  const newAmount = parseLocaleNumber(amountText);
+  const preview = editable && newAmount > 0 ? scaleEntryToAmount(entry!, newAmount, unit) : null;
   const today = toDateKey();
   const stage = target?.entries[0]?.stage ?? 'desayuno';
   const next = target ? shiftDateKey(target.date, 1) : today;
@@ -46,7 +61,44 @@ export function EntryActionsSheet({ target, onClose, onDone }: EntryActionsSheet
   return (
     <BottomSheet open={!!target} title={target?.title ?? ''} onClose={onClose}>
       {target && (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4">
+          {editable && (
+            <div className={`space-y-2 rounded-xl border border-golden/40 p-3 ${target.focusEdit ? 'order-first' : 'order-last'}`}>
+              <label className="block">
+                <span className="field-label">Cantidad ({unit})</span>
+                <span className="flex gap-2">
+                  <input
+                    className="field min-w-0 flex-1 text-lg font-bold tabular-nums"
+                    inputMode="decimal"
+                    value={amountText}
+                    autoFocus={target.focusEdit}
+                    onChange={(e) => setAmountText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary shrink-0"
+                    disabled={busy || !preview || newAmount === entry!.totalGramsOrMl}
+                    onClick={() => run(() => db.entries.put(preview!), `Cantidad actualizada: ${preview!.calories} kcal`)}
+                  >
+                    <Save size={16} /> Guardar
+                  </button>
+                </span>
+              </label>
+              {preview && (
+                <p className="text-xs text-creamMuted tabular-nums">
+                  {preview.calories} kcal · P {preview.protein} · C {preview.carbs} · G {preview.fat}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                className="btn-secondary w-full"
+                onClick={() => run(() => db.entries.bulkAdd(cloneEntries([entry!], entry!.date, entry!.stage)), 'Duplicado')}
+              >
+                <Copy size={16} /> Duplicar
+              </button>
+            </div>
+          )}
           <div>
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-cream">
               <CopyPlus size={18} className="text-golden" /> Copiar a hoy (otra etapa)
@@ -66,7 +118,10 @@ export function EntryActionsSheet({ target, onClose, onDone }: EntryActionsSheet
             type="button"
             disabled={busy}
             className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-red-500/40 text-sm font-bold text-red-300"
-            onClick={() => run(() => db.entries.bulkDelete(target.entries.map((e) => e.id!).filter((id) => id != null)), single ? 'Alimento eliminado' : 'Comida eliminada')}
+            onClick={() => {
+              onDelete(target.entries);
+              onClose();
+            }}
           >
             <Trash2 size={18} /> {single ? 'Eliminar' : 'Eliminar toda la comida'}
           </button>

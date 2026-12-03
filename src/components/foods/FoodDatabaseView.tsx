@@ -156,9 +156,12 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
               <button type="button" onClick={() => onEditRecipe(r)} className="card block w-full p-3 text-left active:scale-[0.99]">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="truncate font-bold text-cream">{r.name}</p>
-                  <p className="shrink-0 font-bold text-golden tabular-nums">{r.totalCalories} kcal</p>
+                  <p className="shrink-0 font-bold text-golden tabular-nums">
+                    {r.servings && r.servings > 1 ? `${Math.round(r.totalCalories / r.servings)} kcal/porción` : `${r.totalCalories} kcal`}
+                  </p>
                 </div>
                 <p className="text-xs text-creamMuted tabular-nums">
+                  {r.servings && r.servings > 1 ? `Tanda: ${r.totalCalories} kcal, rinde ${fmt(r.servings)} porciones${r.cookedWeightG ? ` (${fmt(r.cookedWeightG)} g)` : ''} · ` : ''}
                   P: {fmt(r.totalProtein)}g · C: {fmt(r.totalCarbs)}g · G: {fmt(r.totalFat)}g · {r.ingredients.length} ingredientes
                 </p>
                 <p className="mt-1 text-xs text-creamMuted">{r.ingredients.map((i) => `${i.portionLabel} ${i.foodName.toLowerCase()}`).join(' + ')}</p>

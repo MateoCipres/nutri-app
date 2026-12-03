@@ -1,3 +1,5 @@
+import { readSharedContent } from './services/sharedContent';
+import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils } from 'lucide-react';
@@ -9,7 +11,7 @@ import { cloneEntries, findHabitualMeal, HABIT_WINDOW_DAYS } from './utils/habit
 import { decodeFoodShare } from './utils/foodShare';
 import { useReminders } from './hooks/useReminders';
 import { useWeeklyCheckIn } from './hooks/useWeeklyCheckIn';
-import { syncSupplementDiaryEntry } from './services/supplementDiary';
+import { markSupplementTaken } from './services/supplementStock';
 import { MobileShell, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
 import { MealStageSection } from './components/dashboard/MealStageSection';
@@ -30,7 +32,7 @@ import { WorkoutsView } from './components/workouts/WorkoutsView';
 import { db } from './db/database';
 import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
 import { applyCalorieCycling, cyclingExtra, resolveTargets, sumMacros } from './services/nutritionMath';
-import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe, type Supplement, type UserProfile } from './types/nutrition';
+import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealEntry, type MealStage, type SavedRecipe, type Supplement, type UserProfile } from './types/nutrition';
 import type { GoalResult } from './services/nutritionMath';
 import { currentTimeHHmm, defaultTimeForStage, relativeDayLabel, shiftDateKey, stageForHour, toDateKey } from './utils/helpers';
 
@@ -51,7 +53,25 @@ export default function App() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [entryActions, setEntryActions] = useState<EntryActionsTarget | null>(null);
+  // Eliminar con "Deshacer" (4 s): se guardan los registros borrados para reponerlos con el mismo id.
+  const [undo, setUndo] = useState<{ entries: MealEntry[]; message: string } | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 4000);
+    return () => clearTimeout(t);
+  }, [undo]);
+  const deleteWithUndo = async (list: MealEntry[]) => {
+    const ids = list.map((e) => e.id!).filter((id) => id != null);
+    if (!ids.length) return;
+    await db.entries.bulkDelete(ids);
+    setToast(null);
+    setUndo({ entries: list, message: list.length === 1 ? `Eliminado: ${list[0].foodName}` : 'Comida eliminada' });
+  };
   const [importDraft, setImportDraft] = useState<FoodDraft | null>(null);
+  // Contenido compartido desde otra app (Web Share Target).
+  const [sharedInput, setSharedInput] = useState<{ text?: string; photo?: File | null } | null>(null);
+  const [sharedImage, setSharedImage] = useState<File | null>(null);
+  const [sharedLabel, setSharedLabel] = useState<File | null>(null);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
@@ -64,10 +84,25 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const action = params.get('action');
     const importFood = params.get('importFood');
-    if (!action && !importFood) return;
+    const shared = params.get('shared');
+    if (!action && !importFood && !shared) return;
     startupActionHandled = true;
     window.history.replaceState(null, '', window.location.pathname);
     const today = toDateKey();
+    if (shared) {
+      // Web Share Target: el service worker dejó la imagen/texto en Cache Storage; se lee una vez y se borra.
+      readSharedContent().then((content) => {
+        if (!content) return setToast('No llegó contenido para cargar.');
+        setTab('diario');
+        setDate(today);
+        if (content.image) setSharedImage(content.image);
+        else {
+          setSharedInput({ text: content.text });
+          setAddStage(stageForHour());
+        }
+      });
+      return;
+    }
     if (importFood) {
       // Producto compartido por otro usuario: se valida y se pide confirmación antes de guardarlo.
       try {
@@ -135,10 +170,16 @@ export default function App() {
     document.documentElement.style.fontSize = profile?.textSize === 'grande' ? '112.5%' : '';
   }, [profile?.textSize]);
 
-  const closeAdd = useCallback(() => setAddStage(null), []);
+  const closeAdd = useCallback(() => {
+    setAddStage(null);
+    setSharedInput(null);
+  }, []);
   const closeForm = useCallback(() => setFoodForm(null), []);
   const closeRecipe = useCallback(() => setRecipeForm(null), []);
-  const closeScanner = useCallback(() => setScanner(null), []);
+  const closeScanner = useCallback(() => {
+    setScanner(null);
+    setSharedLabel(null);
+  }, []);
   const closeSuppEditor = useCallback(() => setSuppEditor(null), []);
 
   const copyYesterday = useCallback(
@@ -223,7 +264,10 @@ export default function App() {
                 unitByFoodId={unitByFoodId}
                 onAdd={setAddStage}
                 onCopyYesterday={copyYesterday}
-                onActions={(list, title) => setEntryActions({ entries: list, title, date })}
+                onActions={(list, title, focusEdit) =>
+                  setEntryActions({ entries: list, title, date, focusEdit, unit: list.length === 1 ? unitByFoodId.get(list[0].foodId) : undefined })
+                }
+                onDelete={deleteWithUndo}
                 habit={habits.get(stage.id)}
                 onAddHabit={async (h) => {
                   await db.entries.bulkAdd(cloneEntries(h.entries, date, h.stage, defaultTimeForStage(h.stage)));
@@ -304,6 +348,21 @@ export default function App() {
         }}
         onCreateRecipe={openRecipeCreator}
         apiKey={resolveGeminiApiKey(profile)}
+        shared={sharedInput}
+      />
+      <SharedImageSheet
+        file={sharedImage}
+        onClose={() => setSharedImage(null)}
+        onPlate={(file) => {
+          setSharedImage(null);
+          setSharedInput({ photo: file });
+          setAddStage(stageForHour());
+        }}
+        onLabel={(file) => {
+          setSharedImage(null);
+          setSharedLabel(file);
+          setScanner('foto');
+        }}
       />
       <FoodFormModal open={foodForm !== null} initial={foodForm?.draft ?? null} notice={foodForm?.notice} onClose={closeForm} />
       <RecipeFormModal open={recipeForm !== null} initial={recipeForm?.recipe ?? null} foods={foods} onClose={closeRecipe} />
@@ -318,20 +377,40 @@ export default function App() {
       <PhotoScannerModal
         open={scanner !== null}
         initialMode={scanner ?? 'foto'}
+        initialFile={sharedLabel}
         apiKey={resolveGeminiApiKey(profile)}
         onClose={closeScanner}
         onExtracted={(draft, notice) => {
           setScanner(null);
+          setSharedLabel(null);
           setFoodForm({ draft, notice });
         }}
       />
-      <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} />
+      <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} onDelete={deleteWithUndo} />
       <ImportFoodSheet draft={importDraft} onClose={() => setImportDraft(null)} onDone={setToast} />
       <UpdateBanner />
       <ReminderRunner profile={profile} supplements={supplements} />
       {toast && (
         <div className="fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
           <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-black/40">{toast}</p>
+        </div>
+      )}
+      {undo && (
+        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+          <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
+            <span className="max-w-[180px] truncate">{undo.message}</span>
+            <button
+              type="button"
+              className="min-h-[40px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
+              onClick={async () => {
+                const list = undo.entries;
+                setUndo(null);
+                await db.entries.bulkPut(list);
+              }}
+            >
+              Deshacer
+            </button>
+          </div>
         </div>
       )}
     </MobileShell>
@@ -373,10 +452,8 @@ function ReminderPills({
   if (!mealsPending.length && !(creatinePending && creatine)) return null;
   const take = async () => {
     if (!creatine) return;
-    const today = toDateKey();
-    const log = { date: today, supplementId: creatine.id!, time: currentTimeHHmm(), amountTaken: creatine.defaultAmount };
-    const id = (await db.supplementLogs.add(log)) as number;
-    await syncSupplementDiaryEntry(creatine, { ...log, id }, today);
+    // Mismo camino que Suplementación: registra la toma y descuenta 1 del stock.
+    await markSupplementTaken(creatine, toDateKey(), currentTimeHHmm(), creatine.defaultAmount);
     onTaken();
   };
   return (

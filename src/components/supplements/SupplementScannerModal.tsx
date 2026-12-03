@@ -1,3 +1,4 @@
+import { servingsFromPackage, STOCK_ALERT_SERVINGS } from '../../services/supplementStock';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Camera, ImageUp, Loader2, PencilLine, Plus, Save, Trash2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
@@ -40,6 +41,9 @@ interface FormState {
   fat: string;
   ingredients: SupplementIngredient[];
   addMacrosToDiary: boolean;
+  /** Stock: contenido total del envase (en la unidad de la dosis) y tomas disponibles. */
+  packageAmount: string;
+  stock: string;
 }
 
 const blankForm: FormState = {
@@ -54,6 +58,8 @@ const blankForm: FormState = {
   fat: '',
   ingredients: [],
   addMacrosToDiary: false,
+  packageAmount: '',
+  stock: '',
 };
 
 const str = (n?: number) => (n ? String(n).replace('.', ',') : '');
@@ -72,6 +78,8 @@ function formFrom(s: Supplement | SupplementDraft, addMacros?: boolean): FormSta
     fat: str(m?.fat),
     ingredients: (s.ingredients ?? []).map((i) => ({ name: i.name, amount: i.amount })),
     addMacrosToDiary: addMacros ?? ('addMacrosToDiary' in s ? !!s.addMacrosToDiary : !!m && s.category === 'proteina'),
+    packageAmount: '',
+    stock: 'stockServings' in s && s.stockServings != null ? String(s.stockServings) : '',
   };
 }
 
@@ -143,6 +151,8 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
       macrosPerServing: hasMacros ? macros : undefined,
       benefitsSummary: analysis.summary,
       addMacrosToDiary: hasMacros && form.addMacrosToDiary,
+      // Vacío = no se lleva stock.
+      stockServings: form.stock.trim() ? Math.max(0, Math.floor(parseLocaleNumber(form.stock) || 0)) : undefined,
     };
     if (initial?.id != null) await db.supplements.update(initial.id, data);
     else await db.supplements.add({ ...data, active: true, createdAt: Date.now() });
@@ -249,6 +259,39 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
               </select>
             </label>
           </div>
+
+          <fieldset className="rounded-2xl border border-line p-3">
+            <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Stock del envase (opcional)</legend>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="min-w-0">
+                <span className="field-label">Contenido total</span>
+                <span className="relative block">
+                  <input
+                    className="field pr-16 tabular-nums"
+                    inputMode="decimal"
+                    placeholder="Ej. 300"
+                    value={form.packageAmount}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      set('packageAmount', v);
+                      const n = servingsFromPackage(parseLocaleNumber(v), amount);
+                      if (n > 0) set('stock', String(n));
+                    }}
+                  />
+                  <span className="pointer-events-none absolute right-2 top-1/2 max-w-[56px] -translate-y-1/2 truncate text-xs text-creamMuted">{form.unit}</span>
+                </span>
+              </label>
+              <label className="min-w-0">
+                <span className="field-label">Tomas disponibles</span>
+                <input className="field tabular-nums" inputMode="numeric" placeholder="Ej. 60" value={form.stock} onChange={(e) => set('stock', e.target.value.replace(/[^\d]/g, ''))} />
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-creamMuted">
+              {form.stock.trim()
+                ? `Cada toma marcada descuenta 1. Te avisamos cuando queden ${STOCK_ALERT_SERVINGS} o menos.`
+                : 'Cargá el contenido del envase (se divide por la dosis) o directamente las tomas que te quedan.'}
+            </p>
+          </fieldset>
 
           <fieldset className="rounded-2xl border border-line p-3">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Macros por dosis (opcional)</legend>

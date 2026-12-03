@@ -14,6 +14,8 @@ interface PhotoScannerModalProps {
   apiKey?: string;
   onClose: () => void;
   onExtracted: (draft: FoodDraft, notice?: string) => void;
+  /** Imagen recibida desde "Compartir" (Web Share Target): se procesa al abrir. */
+  initialFile?: File | null;
 }
 
 const manualDraft: FoodDraft = {
@@ -42,7 +44,7 @@ async function createFileReader() {
 
 const FILE_READER_ID = 'barcode-file-reader';
 
-export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose, onExtracted }: PhotoScannerModalProps) {
+export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose, onExtracted, initialFile }: PhotoScannerModalProps) {
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const barcodeFileRef = useRef<HTMLInputElement>(null);
@@ -131,7 +133,18 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
   async function handleLabelFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (file) await processLabelFile(file);
+  }
+
+  const sharedDone = useRef<File | null>(null);
+  useEffect(() => {
+    if (open && initialFile && sharedDone.current !== initialFile) {
+      sharedDone.current = initialFile;
+      void processLabelFile(initialFile);
+    }
+  }, [open, initialFile]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function processLabelFile(file: File) {
     if (!file.type.startsWith('image/')) {
       setError('El archivo elegido no es una imagen.');
       return;

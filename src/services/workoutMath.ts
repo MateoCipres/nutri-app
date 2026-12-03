@@ -1,5 +1,6 @@
 import type { DayTotals } from './goalProgressMath';
 import type { FoodItem, SavedRecipe, Supplement, WorkoutActivityId, WorkoutLog } from '../types/nutrition';
+import { asSingleServing } from './progressMath';
 
 // ---------------------------------------------------------------------------
 // Actividades con su MET (Compendium of Physical Activities, Ainsworth et al. 2011)
@@ -260,7 +261,8 @@ export const SWEETENER_MAX_G = 20;
  * 1) recetas guardadas que ya aportan buena parte (licuados, platos), 2) alimentos con carbohidratos
  * complejos o fruta en cantidades razonables y 3) como mucho un endulzante, tope 20 g, como complemento.
  */
-export function carbFoodSuggestions(foods: FoodItem[], carbsG: number, limit = 3, recipes: SavedRecipe[] = []): FoodSuggestion[] {
+export function carbFoodSuggestions(foods: FoodItem[], carbsG: number, limit = 3, allRecipes: SavedRecipe[] = []): FoodSuggestion[] {
+  const recipes = allRecipes.map(asSingleServing);
   const fromRecipes: FoodSuggestion[] = recipes
     .filter((r) => r.totalCarbs >= carbsG * 0.4 && r.totalCarbs <= carbsG * 1.6)
     .sort((a, b) => Math.abs(a.totalCarbs - carbsG) - Math.abs(b.totalCarbs - carbsG))
@@ -298,7 +300,8 @@ export function carbFoodSuggestions(foods: FoodItem[], carbsG: number, limit = 3
 }
 
 /** Recetas guardadas y suplementos con macros que se acercan a la meta post-entreno. */
-export function recipeAndSupplementSuggestions(recipes: SavedRecipe[], supplements: Supplement[], proteinG: number, carbsG: number, limit = 3): FoodSuggestion[] {
+export function recipeAndSupplementSuggestions(allRecipes: SavedRecipe[], supplements: Supplement[], proteinG: number, carbsG: number, limit = 3): FoodSuggestion[] {
+  const recipes = allRecipes.map(asSingleServing);
   const fromRecipes = recipes
     .filter((r) => r.totalProtein >= proteinG * 0.6)
     .map((r) => ({

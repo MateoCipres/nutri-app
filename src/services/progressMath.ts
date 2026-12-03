@@ -60,6 +60,57 @@ export function recipePortionLabel(multiplier: number): string {
 }
 
 // ---------------------------------------------------------------------------
+// Batch cooking: porciones de una tanda y servir por gramos del peso cocido
+// ---------------------------------------------------------------------------
+
+export type RecipeServing = { by: 'porcion'; portions: number } | { by: 'gramos'; grams: number };
+
+/** Porciones que rinde la tanda (recetas viejas = 1). */
+export const recipeServings = (r: Pick<SavedRecipe, 'servings'>): number => (r.servings && r.servings > 0 ? r.servings : 1);
+
+/** La receta vista como 1 porción de la tanda (para sugerencias que comparan contra una comida). */
+export function asSingleServing(r: SavedRecipe): SavedRecipe {
+  const n = recipeServings(r);
+  if (n === 1) return r;
+  return {
+    ...r,
+    totalCalories: Math.round(r.totalCalories / n),
+    totalProtein: round1(r.totalProtein / n),
+    totalCarbs: round1(r.totalCarbs / n),
+    totalFat: round1(r.totalFat / n),
+    totalGramsOrMl: round1((r.cookedWeightG ?? r.totalGramsOrMl) / n),
+    ingredients: scaleRecipe(r, 1 / n).ingredients,
+    servings: 1,
+    cookedWeightG: undefined,
+  };
+}
+
+/** Macros de 1 porción de la tanda. */
+export const recipePerServing = (r: SavedRecipe): Macros => scaleRecipe(r, 1 / recipeServings(r)).macros;
+
+const fmtN = (n: number) => String(round1(n)).replace('.', ',');
+
+/**
+ * Lo que se sirve de una receta: por porción (fracción de la tanda) o por gramos del peso cocido total.
+ * Factor = porciones / rinde, o gramos / peso cocido.
+ */
+export function serveRecipe(recipe: SavedRecipe, sel: RecipeServing): ReturnType<typeof scaleRecipe> & { factor: number; label: string } {
+  const servings = recipeServings(recipe);
+  if (sel.by === 'gramos') {
+    const cooked = recipe.cookedWeightG ?? 0;
+    const factor = cooked > 0 && sel.grams > 0 ? sel.grams / cooked : 0;
+    const s = scaleRecipe(recipe, factor);
+    return { ...s, totalGramsOrMl: factor > 0 ? round1(sel.grams) : 0, factor, label: `${fmtN(sel.grams)} g (de ${fmtN(cooked)} g cocidos)` };
+  }
+  const factor = sel.portions > 0 ? sel.portions / servings : 0;
+  const s = scaleRecipe(recipe, factor);
+  const label =
+    servings === 1 ? recipePortionLabel(sel.portions) : `${fmtN(sel.portions)} ${sel.portions === 1 ? 'porción' : 'porciones'} (tanda de ${fmtN(servings)})`;
+  // Con peso cocido cargado, los gramos servidos son los del plato terminado.
+  return { ...s, totalGramsOrMl: recipe.cookedWeightG && factor > 0 ? round1(recipe.cookedWeightG * factor) : s.totalGramsOrMl, factor, label };
+}
+
+// ---------------------------------------------------------------------------
 // Agua
 // ---------------------------------------------------------------------------
 

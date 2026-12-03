@@ -3,7 +3,7 @@ import { ArrowLeft, Plus, Search } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '../../services/nutritionMath';
-import { recipePortionLabel, scaleRecipe } from '../../services/progressMath';
+import { recipePerServing, recipeServings, serveRecipe } from '../../services/progressMath';
 import { MEAL_STAGES, type FoodItem, type Macros, type MealEntry, type MealStage, type SavedRecipe } from '../../types/nutrition';
 import { defaultTimeForStage, fmt } from '../../utils/helpers';
 import { searchFoods } from '../../utils/foodSearch';
@@ -21,6 +21,8 @@ interface AddEntryModalProps {
   onCreateRecipe: () => void;
   /** API Key de Gemini para la Carga Express (opcional). */
   apiKey?: string;
+  /** Contenido compartido desde otra app: abre directo en Carga Express. */
+  shared?: { text?: string; photo?: File | null } | null;
 }
 
 type Kind = 'food' | 'recipe' | 'express' | 'ojo';
@@ -28,7 +30,7 @@ type Kind = 'food' | 'recipe' | 'express' | 'ojo';
 const FOOD_MULTIPLIERS = [0.5, 1, 1.5, 2, 3];
 const RECIPE_MULTIPLIERS = [0.5, 1, 1.5, 2];
 
-export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCreateFood, onCreateRecipe, apiKey }: AddEntryModalProps) {
+export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCreateFood, onCreateRecipe, apiKey, shared }: AddEntryModalProps) {
   const [kind, setKind] = useState<Kind>('food');
   const [query, setQuery] = useState('');
   const [foodId, setFoodId] = useState<number | null>(null);
@@ -46,7 +48,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
 
   useEffect(() => {
     if (!open) return;
-    setKind('food');
+    setKind(shared ? 'express' : 'food');
     setQuery('');
     setFoodId(null);
     setRecipeId(null);
@@ -54,7 +56,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     setTimeTouched(false);
     setStageSel(stage);
     setError(null);
-  }, [open, stage]);
+  }, [open, stage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const food = kind === 'food' ? (foods.find((f) => f.id === foodId) ?? null) : null;
   const recipe = kind === 'recipe' ? (recipes.find((r) => r.id === recipeId) ?? null) : null;
@@ -69,7 +71,10 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   }, [food?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (recipe) setMultiplierText('1');
+    if (!recipe) return;
+    setMultiplierText('1');
+    setMode('porcion');
+    setExactText(recipe.cookedWeightG ? String(Math.round(recipe.cookedWeightG / recipeServings(recipe))) : '');
   }, [recipe?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredFoods = useMemo(() => searchFoods(foods, query), [foods, query]);
@@ -81,12 +86,13 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
 
   let macros: Macros | null = null;
   let totalGramsOrMl = 0;
-  let scaled: ReturnType<typeof scaleRecipe> | null = null;
+  let scaled: ReturnType<typeof serveRecipe> | null = null;
   if (food) {
     totalGramsOrMl = mode === 'porcion' ? (portion && multiplier > 0 ? portion.gramsOrMl * multiplier : 0) : exact > 0 ? exact : 0;
     macros = calculateMacrosForGrams(food, totalGramsOrMl);
   } else if (recipe) {
-    scaled = scaleRecipe(recipe, multiplier);
+    // Por porción de la tanda, o "Servir por gramos" si la receta tiene peso cocido total.
+    scaled = serveRecipe(recipe, mode === 'exacta' && recipe.cookedWeightG ? { by: 'gramos', grams: exact } : { by: 'porcion', portions: multiplier });
     macros = scaled.macros;
     totalGramsOrMl = scaled.totalGramsOrMl;
   }
@@ -116,8 +122,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
         foodId: 0,
         recipeId: recipe.id,
         foodName: recipe.name,
-        portionLabel: recipePortionLabel(multiplier),
-        quantityMultiplier: multiplier,
+        portionLabel: scaled.label,
+        quantityMultiplier: Number(scaled.factor.toFixed(3)),
         totalGramsOrMl,
         ingredients: scaled.ingredients,
         ...macros,
@@ -201,7 +207,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
             ))}
           </div>
           {kind === 'express' && (
-            <ExpressAddPanel foods={foods} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} />
+            <ExpressAddPanel foods={foods} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={shared?.text} initialPhoto={shared?.photo ?? null} />
           )}
           {kind === 'ojo' && <VisualPortionsPanel date={date} stage={stageSel} stageLabel={stageLabel} time={time} onDone={onClose} />}
           {(kind === 'food' || kind === 'recipe') && (
@@ -257,7 +263,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-cream">{r.name}</span>
                         <span className="block truncate text-xs text-creamMuted tabular-nums">
-                          {r.totalCalories} kcal · {r.ingredients.map((i) => i.foodName).join(' + ')}
+                          {recipeServings(r) > 1 ? `${recipePerServing(r).calories} kcal/porción · rinde ${recipeServings(r)}` : `${r.totalCalories} kcal`} ·{' '}
+                          {r.ingredients.map((i) => i.foodName).join(' + ')}
                         </span>
                       </span>
                       <Plus size={18} className="shrink-0 text-golden" />
@@ -326,7 +333,29 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
             </>
           )}
 
-          {recipe && multiplierPicker}
+          {recipe && recipe.cookedWeightG ? (
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-charcoal p-1" role="tablist">
+              {(['porcion', 'exacta'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === m}
+                  onClick={() => setMode(m)}
+                  className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                >
+                  {m === 'porcion' ? 'Por porción' : 'Servir por gramos'}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {recipe && (mode === 'porcion' || !recipe.cookedWeightG) && multiplierPicker}
+          {recipe && recipe.cookedWeightG && mode === 'exacta' ? (
+            <label className="block">
+              <span className="field-label">Gramos servidos (la tanda pesa {fmt(recipe.cookedWeightG)} g)</span>
+              <input inputMode="decimal" className="field text-lg font-bold" value={exactText} onChange={(e) => setExactText(e.target.value)} placeholder="Ej. 280" />
+            </label>
+          ) : null}
 
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
@@ -354,7 +383,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
 
           <div className="rounded-2xl border border-line bg-charcoal p-3" aria-live="polite">
             <p className="text-xs text-creamMuted tabular-nums">
-              {recipe ? recipePortionLabel(multiplier > 0 ? multiplier : 0) : `Total: ${fmt(totalGramsOrMl)} ${food?.unitType ?? ''}`}
+              {recipe && scaled ? scaled.label : `Total: ${fmt(totalGramsOrMl)} ${food?.unitType ?? ''}`}
             </p>
             <p className="text-[28px] font-extrabold leading-tight text-cream tabular-nums">
               {macros?.calories ?? 0} <span className="text-base font-semibold text-creamMuted">kcal</span>

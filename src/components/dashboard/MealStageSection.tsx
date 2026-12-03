@@ -1,3 +1,4 @@
+import { SwipeableFoodRow } from './SwipeableFoodRow';
 import { useState } from 'react';
 import { ChevronDown, CopyPlus, MoreVertical, Plus, Repeat } from 'lucide-react';
 import type { HabitualMeal } from '../../utils/habitSuggestions';
@@ -12,13 +13,15 @@ interface MealStageSectionProps {
   onAdd: (stage: MealStage) => void;
   onCopyYesterday: (stage: MealStage) => Promise<unknown> | void;
   /** Abre el menú de acciones (copiar / eliminar) para un alimento o toda la etapa. */
-  onActions: (entries: MealEntry[], title: string) => void;
+  onActions: (entries: MealEntry[], title: string, focusEdit?: boolean) => void;
+  /** Deslizar a la izquierda: eliminar con "Deshacer". */
+  onDelete: (entries: MealEntry[]) => void;
   /** Combinación habitual de esta etapa (sólo se muestra si la etapa está vacía). */
   habit?: HabitualMeal | null;
   onAddHabit?: (habit: HabitualMeal) => Promise<unknown> | void;
 }
 
-export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodId, onAdd, onCopyYesterday, onActions, habit, onAddHabit }: MealStageSectionProps) {
+export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodId, onAdd, onCopyYesterday, onActions, onDelete, habit, onAddHabit }: MealStageSectionProps) {
   const [open, setOpen] = useState(true);
   const [copying, setCopying] = useState(false);
   const sorted = [...entries].sort((a, b) => a.time.localeCompare(b.time));
@@ -110,7 +113,13 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                 const unit = unitByFoodId.get(e.foodId) ?? 'g';
                 const showAmount = !isRecipe && !e.supplementLogId && !e.portionLabel.trim().endsWith(unit);
                 return (
-                  <li key={e.id} className="flex items-center gap-2 py-2 pl-4 pr-2">
+                  <li key={e.id}>
+                  <SwipeableFoodRow
+                    label={e.foodName}
+                    onSwipeLeft={() => onDelete([e])}
+                    onSwipeRight={() => onActions([e], e.foodName, true)}
+                  >
+                  <div className="flex items-center gap-2 py-2 pl-4 pr-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
                         <p className="truncate font-semibold text-cream">{e.foodName}</p>
@@ -140,6 +149,8 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                     >
                       <MoreVertical size={18} />
                     </button>
+                  </div>
+                  </SwipeableFoodRow>
                   </li>
                 );
               })}

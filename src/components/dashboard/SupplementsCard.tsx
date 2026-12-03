@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, Pill, Settings2, Trash2 } from 'lucide-react';
+import { Check, Pill, Settings2, ShoppingCart, Trash2 } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { addSupplementToShopping, markSupplementTaken, needsRestock, unmarkSupplementTaken } from '../../services/supplementStock';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { parseLocaleNumber, round1 } from '../../services/nutritionMath';
@@ -27,17 +29,13 @@ function SupplementRow({ supplement, log, date }: { supplement: Supplement; log?
     setFreeText(log ? String(log.amountTaken) : '');
   }, [log?.amountTaken]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function logTaken(amountTaken: number) {
-    const newLog: SupplementLog = { date, supplementId: supplement.id!, time: currentTimeHHmm(), amountTaken };
-    newLog.id = (await db.supplementLogs.add(newLog)) as number;
-    await syncSupplementDiaryEntry(supplement, newLog, date);
-  }
+  // Marcar descuenta 1 toma del stock; desmarcar la devuelve.
+  const logTaken = (amountTaken: number) => markSupplementTaken(supplement, date, currentTimeHHmm(), amountTaken);
+  const [shopMsg, setShopMsg] = useState<string | null>(null);
 
   async function toggle() {
-    if (log?.id != null) {
-      await db.supplementLogs.delete(log.id);
-      await syncSupplementDiaryEntry(supplement, null, date, log.id);
-    } else await logTaken(supplement.defaultAmount);
+    if (log?.id != null) await unmarkSupplementTaken(supplement, log, date);
+    else await logTaken(supplement.defaultAmount);
   }
 
   async function setAmount(amount: number) {
@@ -75,8 +73,30 @@ function SupplementRow({ supplement, log, date }: { supplement: Supplement; log?
             {taken ? `${formatSupplementAmount(log!.amountTaken, supplement.unit)} · ${log!.time} ✓` : `Dosis: ${formatSupplementAmount(supplement.defaultAmount, supplement.unit)}`}
             {supplement.addMacrosToDiary && supplement.macrosPerServing && ' · suma al diario'}
           </p>
+          {supplement.stockServings != null && !needsRestock(supplement) && (
+            <p className="text-xs text-creamMuted tabular-nums">Stock: {supplement.stockServings} tomas</p>
+          )}
         </div>
       </div>
+      {needsRestock(supplement) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 pl-[60px]">
+          <span className="rounded-full border border-[#D97706]/60 bg-[#D97706]/15 px-2.5 py-1 text-xs font-bold text-amber-300 tabular-nums">
+            {supplement.stockServings === 0 ? 'Sin stock' : `Quedan ${supplement.stockServings} ${supplement.stockServings === 1 ? 'toma' : 'tomas'}`}
+          </span>
+          <button
+            type="button"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-golden/50 px-2.5 text-xs font-bold text-golden"
+            onClick={async () => setShopMsg((await addSupplementToShopping(supplement)) ? 'Agregado a la lista de compras' : 'Ya está en la lista de compras')}
+          >
+            <ShoppingCart size={14} /> Agregar a Lista de Compras
+          </button>
+          {shopMsg && (
+            <span role="status" className="text-xs text-creamMuted">
+              {shopMsg}
+            </span>
+          )}
+        </div>
+      )}
 
       {taken && (
         <div className="mt-2 flex flex-wrap items-center gap-2 pl-[60px]">
@@ -157,6 +177,8 @@ export function SupplementsCard({ date, supplements, logs, sex, onOpenEditor }: 
         </ul>
       )}
 
+      <ShoppingList />
+
       <BottomSheet open={manageOpen} title="Mis suplementos" onClose={() => setManageOpen(false)}>
         <SupplementsView
           supplements={supplements}
@@ -167,5 +189,31 @@ export function SupplementsCard({ date, supplements, logs, sex, onOpenEditor }: 
         />
       </BottomSheet>
     </section>
+  );
+}
+
+/** Lista de compras (reposición): tocar "Comprado" la saca de la lista. */
+function ShoppingList() {
+  const items = useLiveQuery(() => db.shoppingItems.orderBy('createdAt').toArray(), []);
+  if (!items?.length) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-line p-3">
+      <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-cream">
+        <ShoppingCart size={16} className="text-golden" /> Lista de compras ({items.length})
+      </p>
+      <ul className="divide-y divide-line">
+        {items.map((it) => (
+          <li key={it.id} className="flex items-center gap-2 py-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm text-cream">
+              {it.name}
+              {it.note ? <span className="text-creamMuted"> · {it.note}</span> : null}
+            </span>
+            <button type="button" className="chip chip-off min-h-[36px] shrink-0 text-xs" onClick={() => db.shoppingItems.delete(it.id!)}>
+              <Check size={14} /> Comprado
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

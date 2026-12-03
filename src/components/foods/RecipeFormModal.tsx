@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Save, Trash2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
-import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '../../services/nutritionMath';
+import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber, round1 } from '../../services/nutritionMath';
 import { buildRecipeIngredient, sumRecipeIngredients } from '../../services/progressMath';
 import type { FoodItem, RecipeIngredient, SavedRecipe } from '../../types/nutrition';
 import { fmt } from '../../utils/helpers';
@@ -26,11 +26,15 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [servingsText, setServingsText] = useState('1');
+  const [cookedText, setCookedText] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setName(initial?.name ?? '');
     setIngredients(initial?.ingredients ?? []);
+    setServingsText(String(initial?.servings ?? 1));
+    setCookedText(initial?.cookedWeightG ? String(initial.cookedWeightG) : '');
     setPickFoodId('');
     setError(null);
     setConfirmDelete(false);
@@ -51,6 +55,9 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
   const pickGrams = portion ? (mult > 0 ? portion.gramsOrMl * mult : 0) : exact > 0 ? exact : 0;
   const pickPreview = food ? calculateMacrosForGrams(food, pickGrams) : null;
   const totals = useMemo(() => sumRecipeIngredients(ingredients), [ingredients]);
+  const servings = parseLocaleNumber(servingsText || '1');
+  const cooked = cookedText.trim() ? parseLocaleNumber(cookedText) : 0;
+  const perServing = servings > 0 ? Math.round(totals.totalCalories / servings) : 0;
 
   function addIngredient() {
     if (!food || !(pickGrams > 0)) return;
@@ -62,9 +69,18 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
   async function handleSave() {
     if (!name.trim()) return setError('Poné un nombre a la comida combinada.');
     if (ingredients.length === 0) return setError('Agregá al menos un ingrediente.');
+    if (!(servings >= 0.5 && servings <= 50)) return setError('Las porciones de la tanda tienen que estar entre 0,5 y 50.');
+    if (cookedText.trim() && !(cooked > 0 && cooked <= 50000)) return setError('Revisá el peso total terminado (en gramos).');
     setSaving(true);
     try {
-      const recipe: SavedRecipe = { name: name.trim(), ingredients, ...totals, createdAt: initial?.createdAt ?? Date.now() };
+      const recipe: SavedRecipe = {
+        name: name.trim(),
+        ingredients,
+        ...totals,
+        createdAt: initial?.createdAt ?? Date.now(),
+        servings: round1(servings),
+        ...(cooked > 0 ? { cookedWeightG: Math.round(cooked) } : {}),
+      };
       if (initial?.id != null) await db.recipes.put({ ...recipe, id: initial.id });
       else await db.recipes.add(recipe);
       onClose();
@@ -115,7 +131,25 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
           <p className="text-sm text-creamMuted tabular-nums">
             P: {fmt(totals.totalProtein)}g · C: {fmt(totals.totalCarbs)}g · G: {fmt(totals.totalFat)}g
           </p>
+          {servings > 1 && (
+            <p className="mt-1 text-sm font-semibold text-golden tabular-nums">
+              1 porción: {perServing} kcal{cooked > 0 ? ` · ${Math.round(cooked / servings)} g` : ''}
+            </p>
+          )}
         </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block min-w-0">
+            <span className="field-label">Rinde (porciones)</span>
+            <input inputMode="decimal" className="field tabular-nums" value={servingsText} onChange={(e) => setServingsText(e.target.value)} placeholder="1" />
+          </label>
+          <label className="relative block min-w-0">
+            <span className="field-label">Peso terminado (opc.)</span>
+            <input inputMode="numeric" className="field pr-8 tabular-nums" value={cookedText} onChange={(e) => setCookedText(e.target.value)} placeholder="Ej. 1200" />
+            <span className="pointer-events-none absolute bottom-3 right-3 text-sm text-creamMuted">g</span>
+          </label>
+        </div>
+        <p className="-mt-2 text-xs text-creamMuted">Para tandas (guiso, pastel de papa): pesá todo lo cocinado en el tupper y vas a poder servir por gramos.</p>
 
         <div>
           <span className="field-label">Ingredientes ({ingredients.length})</span>

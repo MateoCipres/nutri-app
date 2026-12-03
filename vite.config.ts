@@ -35,6 +35,13 @@ export default defineConfig({
           { src: toDataUri(iconSvg), sizes: '512x512', type: 'image/svg+xml', purpose: 'any' },
           { src: toDataUri(maskableSvg), sizes: '512x512', type: 'image/svg+xml', purpose: 'maskable' },
         ],
+        // Compartir a KCALA desde la galería, WhatsApp o el navegador (lo atiende public/share-target.js).
+        share_target: {
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: { title: 'title', text: 'text', url: 'url', files: [{ name: 'image', accept: ['image/*'] }] },
+        },
         shortcuts: [
           { name: '+250 ml Agua', short_name: '+250 ml', url: '/?action=water-250', icons: [{ src: '/icons/shortcut-water.png', sizes: '96x96', type: 'image/png' }] },
           { name: 'Escanear Etiqueta', short_name: 'Escanear', url: '/?action=scan', icons: [{ src: '/icons/shortcut-scan.png', sizes: '96x96', type: 'image/png' }] },
@@ -43,6 +50,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+        importScripts: ['/share-target.js'],
         navigateFallback: '/index.html',
         runtimeCaching: [
           {
