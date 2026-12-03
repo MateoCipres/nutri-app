@@ -1,4 +1,6 @@
-import type { ReminderSettings } from '../types/nutrition';
+import { DEFAULT_MEAL_REMINDERS, type MainMealStage, type ReminderSettings } from '../types/nutrition';
+
+export const MAIN_MEAL_LABELS: Record<MainMealStage, string> = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', merienda: 'Merienda', cena: 'Cena' };
 
 const toMin = (hhmm: string) => {
   const [h, m] = hhmm.split(':').map(Number);
@@ -21,7 +23,7 @@ export interface ReminderState {
 }
 
 export interface DueReminder {
-  id: 'creatina' | 'agua';
+  id: 'creatina' | 'agua' | `comida-${MainMealStage}`;
   title: string;
   body: string;
 }
@@ -31,6 +33,15 @@ export function creatinePending(s: Pick<ReminderState, 'now' | 'settings' | 'has
   const c = s.settings.creatine;
   const nowMin = s.now.getHours() * 60 + s.now.getMinutes();
   return c.enabled && s.hasCreatine && !s.creatineTakenToday && nowMin >= toMin(c.time);
+}
+
+/** Comidas con recordatorio activo cuya hora ya pasó hoy y que siguen con 0 alimentos cargados. */
+export function pendingMeals(p: { now: Date; settings: ReminderSettings; stagesWithFood: ReadonlySet<string> }): { stage: MainMealStage; label: string; time: string }[] {
+  const nowMin = p.now.getHours() * 60 + p.now.getMinutes();
+  const meals = { ...DEFAULT_MEAL_REMINDERS, ...p.settings.meals };
+  return (Object.keys(MAIN_MEAL_LABELS) as MainMealStage[])
+    .filter((st) => meals[st].enabled && nowMin >= toMin(meals[st].time) && !p.stagesWithFood.has(st))
+    .map((st) => ({ stage: st, label: MAIN_MEAL_LABELS[st], time: meals[st].time }));
 }
 
 /** Qué recordatorios corresponde avisar ahora (sin repetir el de creatina en el día, agua cada N horas). */

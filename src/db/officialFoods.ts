@@ -43,6 +43,17 @@ export const OFFICIAL_AR_FOODS: OfficialFood[] = [
   { name: 'Aceite de oliva / girasol (para condimentar)', ref: 'ARGENFOODS', unitType: 'ml', baseAmount: 10, calories: 88, protein: 0, carbs: 0, fat: 10.0, portions: [['1 cucharada sopera', 10], ['1 cucharadita', 5]] },
 ];
 
+/**
+ * Ampliación v2 (desayunos y meriendas cotidianos que faltaban para la Carga Express offline).
+ * Valores típicos por 100 g / 100 ml; kcal coherentes con 4-4-9.
+ * Café con leche = mitad café de filtro + mitad leche parcialmente descremada (1,5 %), sin azúcar.
+ */
+export const OFFICIAL_AR_FOODS_V2: OfficialFood[] = [
+  { name: 'Pan lactal blanco', ref: 'ARGENFOODS / SARA', unitType: 'g', baseAmount: 100, calories: 258, protein: 8.5, carbs: 48.0, fat: 3.5, portions: [['1 rodaja', 25], ['2 rodajas', 50], ['1 sándwich (2 rodajas)', 50]] },
+  { name: 'Pan lactal integral', ref: 'ARGENFOODS / SARA', unitType: 'g', baseAmount: 100, calories: 248, protein: 11.0, carbs: 43.0, fat: 3.6, portions: [['1 rodaja', 25], ['2 rodajas', 50]] },
+  { name: 'Café con leche (taza mediana)', ref: 'ARGENFOODS / SARA', unitType: 'ml', baseAmount: 100, calories: 23, protein: 1.6, carbs: 2.4, fat: 0.8, portions: [['1 taza mediana', 200], ['1 taza grande / jarrito', 300]] },
+];
+
 /** Nombre comparable: minúsculas, sin acentos ni espacios repetidos. */
 export const normalizeFoodName = (name: string): string =>
   name

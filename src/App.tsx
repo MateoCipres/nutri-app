@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, ScanLine } from 'lucide-react';
+import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils } from 'lucide-react';
 import { UpdateBanner } from './components/layout/UpdateBanner';
 import { useReminders } from './hooks/useReminders';
 import { syncSupplementDiaryEntry } from './services/supplementDiary';
@@ -170,7 +170,7 @@ export default function App() {
           </div>
 
           {date === toDateKey() && <TodayBriefing profile={profile} goals={goals} />}
-          {date === toDateKey() && <CreatinePill profile={profile} supplements={supplements} onTaken={() => setToast('💊 Creatina marcada como tomada')} />}
+          {date === toDateKey() && <ReminderPills profile={profile} supplements={supplements} onTaken={() => setToast('💊 Creatina marcada como tomada')} onLoadStage={setAddStage} />}
 
           <DailySummaryCard consumed={consumed} goals={goals} />
 
@@ -297,11 +297,22 @@ function ReminderRunner({ profile, supplements }: { profile: UserProfile; supple
   return null;
 }
 
-/** Píldora en Hoy: la creatina ya pasó su hora y todavía no se marcó. */
-function CreatinePill({ profile, supplements, onTaken }: { profile: UserProfile; supplements: Supplement[]; onTaken: () => void }) {
-  const { creatine, creatinePending, creatineTime } = useReminders(profile, supplements);
-  if (!creatinePending || !creatine) return null;
+/** Píldoras en Hoy: comidas sin cargar después de su hora y creatina pendiente. */
+function ReminderPills({
+  profile,
+  supplements,
+  onTaken,
+  onLoadStage,
+}: {
+  profile: UserProfile;
+  supplements: Supplement[];
+  onTaken: () => void;
+  onLoadStage: (stage: MealStage) => void;
+}) {
+  const { creatine, creatinePending, creatineTime, mealsPending } = useReminders(profile, supplements);
+  if (!mealsPending.length && !(creatinePending && creatine)) return null;
   const take = async () => {
+    if (!creatine) return;
     const today = toDateKey();
     const log = { date: today, supplementId: creatine.id!, time: currentTimeHHmm(), amountTaken: creatine.defaultAmount };
     const id = (await db.supplementLogs.add(log)) as number;
@@ -309,12 +320,27 @@ function CreatinePill({ profile, supplements, onTaken }: { profile: UserProfile;
     onTaken();
   };
   return (
-    <div className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
-      <Pill size={16} className="shrink-0 text-golden" />
-      <span className="min-w-0 flex-1 truncate text-cream">Creatina pendiente ({creatineTime})</span>
-      <button type="button" className="btn-primary min-h-[36px] shrink-0 rounded-full px-3 text-sm" onClick={take}>
-        <Check size={16} /> Tomada
-      </button>
+    <div className="space-y-2">
+      {mealsPending.map((m) => (
+        <div key={m.stage} className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
+          <Utensils size={16} className="shrink-0 text-golden" />
+          <span className="min-w-0 flex-1 truncate text-cream">
+            {m.label} sin cargar ({m.time})
+          </span>
+          <button type="button" className="btn-primary min-h-[36px] shrink-0 rounded-full px-3 text-sm" onClick={() => onLoadStage(m.stage)}>
+            <Plus size={16} strokeWidth={3} /> Cargar
+          </button>
+        </div>
+      ))}
+      {creatinePending && creatine && (
+        <div className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
+          <Pill size={16} className="shrink-0 text-golden" />
+          <span className="min-w-0 flex-1 truncate text-cream">Creatina pendiente ({creatineTime})</span>
+          <button type="button" className="btn-primary min-h-[36px] shrink-0 rounded-full px-3 text-sm" onClick={take}>
+            <Check size={16} /> Tomada
+          </button>
+        </div>
+      )}
     </div>
   );
 }

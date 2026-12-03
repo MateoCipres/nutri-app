@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, Github, Link2, Mail, Smartphone } from 'lucide-react';
 
 export const APP_URL = 'https://nutri-app-nine-phi.vercel.app';
-const CONTACT_EMAIL = 'mateocipres@gmail.com';
+const CONTACT_EMAIL = 'mateocipres7@gmail.com';
 const GITHUB_URL = 'https://github.com/MateoCipres';
 
 const SHARE_TEXT =

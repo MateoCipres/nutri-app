@@ -1,5 +1,5 @@
 import { db, fillSupplementDefaults } from './database';
-import { missingOfficialFoods } from './officialFoods';
+import { missingOfficialFoods, OFFICIAL_AR_FOODS, OFFICIAL_AR_FOODS_V2, type OfficialFood } from './officialFoods';
 import { calculateGoalsFromProfile } from '../services/nutritionMath';
 import { buildRecipeIngredient, sumRecipeIngredients } from '../services/progressMath';
 import { DEFAULT_WATER_GOAL_ML, type FoodItem, type Supplement, type UserProfile } from '../types/nutrition';
@@ -63,10 +63,22 @@ const OFFICIAL_FOODS_FLAG = 'nutri-official-ar-foods-v1';
  * e inserta sólo los que faltan: nunca modifica ni borra alimentos existentes.
  * Corre una vez por versión del catálogo, así no reaparecen los que el usuario borre a propósito.
  */
+/** Cada ampliación del catálogo tiene su propia marca: se agrega una sola vez y sin tocar lo existente. */
+const OFFICIAL_CATALOGS: { flag: string; foods: OfficialFood[] }[] = [
+  { flag: OFFICIAL_FOODS_FLAG, foods: OFFICIAL_AR_FOODS },
+  { flag: 'nutri-official-ar-foods-v2', foods: OFFICIAL_AR_FOODS_V2 },
+];
+
 export async function ensureOfficialArgentineFoods(): Promise<number> {
-  if (localStorage.getItem(OFFICIAL_FOODS_FLAG) === '1') return 0;
+  let total = 0;
+  for (const c of OFFICIAL_CATALOGS) total += await addOfficialCatalog(c.flag, c.foods);
+  return total;
+}
+
+async function addOfficialCatalog(flag: string, catalog: OfficialFood[]): Promise<number> {
+  if (localStorage.getItem(flag) === '1') return 0;
   const added = await db.transaction('rw', db.foods, async () => {
-    const missing = missingOfficialFoods(await db.foods.toArray());
+    const missing = missingOfficialFoods(await db.foods.toArray(), catalog);
     const now = Date.now();
     await db.foods.bulkAdd(
       missing.map((f, i) => ({
@@ -85,7 +97,7 @@ export async function ensureOfficialArgentineFoods(): Promise<number> {
     );
     return missing.length;
   });
-  localStorage.setItem(OFFICIAL_FOODS_FLAG, '1');
+  localStorage.setItem(flag, '1');
   return added;
 }
 

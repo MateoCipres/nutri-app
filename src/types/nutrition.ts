@@ -146,11 +146,24 @@ export interface UserProfile {
 export interface ReminderSettings {
   creatine: { enabled: boolean; time: string };
   water: { enabled: boolean; everyHours: 2 | 3; from: string; to: string };
+  /** Opcional: perfiles anteriores no lo tienen (se completa con DEFAULT_MEAL_REMINDERS). */
+  meals?: MealReminders;
 }
+
+export type MainMealStage = 'desayuno' | 'almuerzo' | 'merienda' | 'cena';
+export type MealReminders = Record<MainMealStage, { enabled: boolean; time: string }>;
+
+export const DEFAULT_MEAL_REMINDERS: MealReminders = {
+  desayuno: { enabled: false, time: '08:00' },
+  almuerzo: { enabled: false, time: '12:00' },
+  merienda: { enabled: false, time: '17:00' },
+  cena: { enabled: false, time: '21:00' },
+};
 
 export const DEFAULT_REMINDERS: ReminderSettings = {
   creatine: { enabled: false, time: '09:00' },
   water: { enabled: false, everyHours: 2, from: '09:00', to: '21:00' },
+  meals: DEFAULT_MEAL_REMINDERS,
 };
 
 export const DEFAULT_WATER_GOAL_ML = 2500;
