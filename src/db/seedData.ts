@@ -1,4 +1,5 @@
 import { db, fillSupplementDefaults } from './database';
+import { missingOfficialFoods } from './officialFoods';
 import { calculateGoalsFromProfile } from '../services/nutritionMath';
 import { buildRecipeIngredient, sumRecipeIngredients } from '../services/progressMath';
 import { DEFAULT_WATER_GOAL_ML, type FoodItem, type Supplement, type UserProfile } from '../types/nutrition';
@@ -55,6 +56,39 @@ async function seedExampleRecipe() {
   await db.recipes.add({ name: 'Batido Energético Base', ingredients, ...sumRecipeIngredients(ingredients), createdAt: Date.now() });
 }
 
+const OFFICIAL_FOODS_FLAG = 'nutri-official-ar-foods-v1';
+
+/**
+ * Agrega el catálogo de comidas argentinas y frescos. Compara uno por uno por nombre normalizado
+ * e inserta sólo los que faltan: nunca modifica ni borra alimentos existentes.
+ * Corre una vez por versión del catálogo, así no reaparecen los que el usuario borre a propósito.
+ */
+export async function ensureOfficialArgentineFoods(): Promise<number> {
+  if (localStorage.getItem(OFFICIAL_FOODS_FLAG) === '1') return 0;
+  const added = await db.transaction('rw', db.foods, async () => {
+    const missing = missingOfficialFoods(await db.foods.toArray());
+    const now = Date.now();
+    await db.foods.bulkAdd(
+      missing.map((f, i) => ({
+        name: f.name,
+        brand: `Ref: ${f.ref}`,
+        unitType: f.unitType,
+        baseAmount: f.baseAmount,
+        calories: f.calories,
+        protein: f.protein,
+        carbs: f.carbs,
+        fat: f.fat,
+        portions: f.portions.map(([label, gramsOrMl]) => ({ id: uid(), label, gramsOrMl })),
+        source: f.ref.startsWith('USDA') ? ('usda' as const) : ('manual' as const),
+        createdAt: now + i,
+      })),
+    );
+    return missing.length;
+  });
+  localStorage.setItem(OFFICIAL_FOODS_FLAG, '1');
+  return added;
+}
+
 let seeding: Promise<void> | null = null;
 
 /** Carga datos iniciales una sola vez (idempotente aunque StrictMode lo llame dos veces). Nunca borra datos existentes. */
@@ -99,8 +133,12 @@ export function seedInitialData(): Promise<void> {
         }
       }
     });
+    seeding = seeding.then(async () => {
+      localStorage.setItem(SEED_V2_FLAG, '1');
+      await ensureOfficialArgentineFoods();
+    });
     seeding.then(
-      () => localStorage.setItem(SEED_V2_FLAG, '1'),
+      () => undefined,
       () => {
         seeding = null;
       },

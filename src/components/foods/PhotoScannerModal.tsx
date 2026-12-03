@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Barcode, Camera, CameraOff, ImageUp, Loader2, PencilLine, Search } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Barcode, Camera, CameraOff, ImageUp, Loader2, PencilLine, RotateCcw, Search } from 'lucide-react';
+import { useBarcodeCamera } from '../../hooks/useBarcodeCamera';
 import { BottomSheet } from '../layout/MobileShell';
 import { lookupBarcode } from '../../services/foodApiService';
 import { scanNutritionLabel } from '../../services/ocrService';
@@ -29,42 +30,34 @@ const manualDraft: FoodDraft = {
 
 const READER_ID = 'barcode-reader';
 
-type Html5QrcodeInstance = import('html5-qrcode').Html5Qrcode;
-
-async function createReader(): Promise<Html5QrcodeInstance> {
+/** Lector temporal sólo para decodificar una foto (no abre la cámara). */
+async function createFileReader() {
   const { Html5Qrcode, Html5QrcodeSupportedFormats: F } = await import('html5-qrcode');
-  return new Html5Qrcode(READER_ID, {
+  return new Html5Qrcode(FILE_READER_ID, {
     verbose: false,
     formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128],
     experimentalFeatures: { useBarCodeDetectorIfSupported: true },
   });
 }
 
+const FILE_READER_ID = 'barcode-file-reader';
+
 export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose, onExtracted }: PhotoScannerModalProps) {
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const barcodeFileRef = useRef<HTMLInputElement>(null);
-  const readerRef = useRef<Html5QrcodeInstance | null>(null);
   const [mode, setMode] = useState<ScannerMode>(initialMode);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [cameraOn, setCameraOn] = useState(false);
   const [code, setCode] = useState('');
-
-  const stopCamera = useCallback(async () => {
-    const reader = readerRef.current;
-    readerRef.current = null;
-    setCameraOn(false);
-    if (!reader) return;
-    try {
-      if (reader.isScanning) await reader.stop();
-      reader.clear();
-    } catch {
-      /* la cámara ya estaba detenida */
-    }
-  }, []);
+  const camera = useBarcodeCamera(READER_ID, (decoded) => {
+    setCode(decoded);
+    findBarcode(decoded);
+  });
+  const { stop: stopCamera } = camera;
+  const cameraOn = camera.status !== 'off';
 
   useEffect(() => {
     if (open) {
@@ -86,7 +79,6 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
     if (mode !== 'barcode') stopCamera();
   }, [mode, stopCamera]);
 
-  useEffect(() => () => void stopCamera(), [stopCamera]);
 
   async function findBarcode(raw: string) {
     setError(null);
@@ -102,34 +94,18 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
     }
   }
 
-  async function startCamera() {
+  function startCamera(restart = false) {
     setError(null);
-    try {
-      await stopCamera();
-      const reader = await createReader();
-      readerRef.current = reader;
-      await reader.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: (w: number) => ({ width: Math.round(w * 0.85), height: Math.round(w * 0.4) }) },
-        (decoded) => {
-          setCode(decoded);
-          stopCamera();
-          findBarcode(decoded);
-        },
-        () => {
-          /* frame sin código: se sigue intentando */
-        },
-      );
-      setCameraOn(true);
-    } catch (err) {
-      await stopCamera();
+    (restart ? camera.restart() : camera.start()).catch((err) => {
       const msg = String((err as Error)?.message ?? err);
       setError(
-        /permission|notallowed/i.test(msg)
+        /permission|notallowed|denied/i.test(msg)
           ? 'No hay permiso para usar la cámara. Habilitalo en el navegador o escribí el código a mano.'
-          : 'No se pudo abrir la cámara. Probá con una foto del código o escribilo a mano.',
+          : /notreadable|in use|could not start/i.test(msg)
+            ? 'La cámara está ocupada por otra app. Cerrala y tocá "Reiniciar cámara", o escribí el código a mano.'
+            : 'No se pudo abrir la cámara. Tocá "Reiniciar cámara", probá con una foto del código o escribilo a mano.',
       );
-    }
+    });
   }
 
   async function handleBarcodeFile(e: ChangeEvent<HTMLInputElement>) {
@@ -141,7 +117,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
     setProgress('Leyendo el código de la foto…');
     try {
       await stopCamera();
-      const reader = await createReader();
+      const reader = await createFileReader();
       const decoded = await reader.scanFile(file, false);
       reader.clear();
       setCode(decoded);
@@ -220,7 +196,11 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
             )}
             {!busy && (
               <div className="grid gap-2">
-                <button type="button" className="btn-primary min-h-[56px] text-base" onClick={() => cameraRef.current?.click()}>
+                <button type="button" className="btn-primary min-h-[56px] text-base" onClick={() => {
+                    void stopCamera();
+                    cameraRef.current?.click();
+                  }}
+                >
                   <Camera size={22} /> Sacar foto
                 </button>
                 <button type="button" className="btn-secondary" onClick={() => galleryRef.current?.click()}>
@@ -233,20 +213,34 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
           <>
             <p className="text-sm text-creamMuted">Apuntá al código de barras del paquete. Los datos se buscan en Open Food Facts (cada 100 g).</p>
             <div id={READER_ID} className={`overflow-hidden rounded-2xl border border-line bg-charcoal ${cameraOn ? '' : 'hidden'}`} />
+            {camera.status === 'starting' && (
+              <p className="flex items-center gap-2 text-sm text-creamMuted" aria-live="polite">
+                <Loader2 size={16} className="animate-spin text-golden" /> Abriendo la cámara trasera…
+              </p>
+            )}
             {!busy && (
               <div className="grid gap-2">
                 {cameraOn ? (
-                  <button type="button" className="btn-secondary" onClick={stopCamera}>
-                    <CameraOff size={20} /> Apagar cámara
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" className="btn-secondary" onClick={() => startCamera(true)}>
+                      <RotateCcw size={18} /> Reiniciar cámara
+                    </button>
+                    <button type="button" className="btn-secondary" onClick={() => void stopCamera()}>
+                      <CameraOff size={18} /> Apagar
+                    </button>
+                  </div>
                 ) : (
-                  <button type="button" className="btn-primary min-h-[56px] text-base" onClick={startCamera}>
-                    <Barcode size={22} /> Escanear con la cámara
-                  </button>
+                  <>
+                    <button type="button" className="btn-primary min-h-[56px] text-base" onClick={() => startCamera()}>
+                      <Barcode size={22} /> Escanear con la cámara
+                    </button>
+                    {error && (
+                      <button type="button" className="btn-secondary" onClick={() => startCamera(true)}>
+                        <RotateCcw size={18} /> Reiniciar cámara
+                      </button>
+                    )}
+                  </>
                 )}
-                <button type="button" className="btn-secondary" onClick={() => barcodeFileRef.current?.click()}>
-                  <ImageUp size={20} /> Leer código desde una foto
-                </button>
               </div>
             )}
             <form onSubmit={submitCode} className="flex gap-2">
@@ -255,7 +249,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
                 <input
                   inputMode="numeric"
                   className="field tabular-nums"
-                  placeholder="O escribí el número (ej. 7790…)"
+                  placeholder="O escribí el EAN (ej. 7790…)"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                 />
@@ -264,6 +258,12 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
                 <Search size={20} />
               </button>
             </form>
+            {!busy && (
+              <button type="button" className="btn-secondary w-full" onClick={() => barcodeFileRef.current?.click()}>
+                <ImageUp size={20} /> Leer código desde una foto
+              </button>
+            )}
+            <div id={FILE_READER_ID} className="hidden" />
           </>
         )}
 

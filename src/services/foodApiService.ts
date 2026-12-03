@@ -41,15 +41,30 @@ const num = (v: unknown): number => {
 
 interface OffProduct {
   product_name?: string;
+  product_name_es?: string;
   brands?: string;
+  lang?: string;
+  countries_tags?: string[];
   nutriments?: Record<string, unknown>;
 }
 
+/** 2 = vendido en Argentina, 1 = ficha en español, 0 = resto. */
+export function offPriority(p: Pick<OffProduct, 'lang' | 'countries_tags' | 'product_name_es'>): number {
+  if (p.countries_tags?.includes('en:argentina')) return 2;
+  if (p.lang === 'es' || p.product_name_es) return 1;
+  return 0;
+}
+
 async function searchOpenFoodFacts(query: string): Promise<OnlineFoodResult[]> {
-  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=12&fields=product_name,brands,nutriments`;
+  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&lc=es&page_size=24&fields=product_name,product_name_es,brands,lang,countries_tags,nutriments`;
   const data = await fetchJson<{ products?: OffProduct[] }>(url);
   return (data.products ?? [])
+    .map((p) => ({ ...p, product_name: p.product_name_es?.trim() || p.product_name }))
     .filter((p) => p.product_name && p.nutriments)
+    .map((p, i) => ({ p, i, prio: offPriority(p) }))
+    .sort((a, b) => b.prio - a.prio || a.i - b.i)
+    .slice(0, 12)
+    .map(({ p }) => p)
     .map((p, i) => {
       const n = p.nutriments!;
       let kcal = num(n['energy-kcal_100g']);
@@ -85,8 +100,109 @@ interface UsdaFood {
   foodNutrients?: { nutrientId: number; value: number; unitName?: string }[];
 }
 
+// Traducción rápida español → inglés para USDA (que sólo entiende inglés).
+const ES_EN_PHRASES: [string, string][] = [
+  ['pechuga de pollo', 'chicken breast'],
+  ['muslo de pollo', 'chicken thigh'],
+  ['carne picada', 'ground beef'],
+  ['dulce de leche', 'dulce de leche'],
+  ['a la plancha', 'grilled'],
+  ['al horno', 'roasted'],
+  ['clara de huevo', 'egg white'],
+  ['yema de huevo', 'egg yolk'],
+  ['batata', 'sweet potato'],
+];
+
+const ES_EN_WORDS: Record<string, string> = {
+  pollo: 'chicken',
+  arroz: 'rice cooked',
+  fideos: 'pasta cooked',
+  pasta: 'pasta cooked',
+  carne: 'beef',
+  vacuna: 'beef',
+  cerdo: 'pork',
+  papa: 'potato',
+  papas: 'potato',
+  lechuga: 'lettuce',
+  tomate: 'tomato',
+  atun: 'tuna',
+  queso: 'cheese',
+  pan: 'bread',
+  huevo: 'egg',
+  huevos: 'egg',
+  leche: 'milk',
+  yogur: 'yogurt',
+  manteca: 'butter',
+  aceite: 'oil',
+  oliva: 'olive',
+  avena: 'oats',
+  lentejas: 'lentils cooked',
+  garbanzos: 'chickpeas cooked',
+  porotos: 'beans cooked',
+  manzana: 'apple',
+  naranja: 'orange',
+  pera: 'pear',
+  durazno: 'peach',
+  frutilla: 'strawberry',
+  frutillas: 'strawberry',
+  uva: 'grapes',
+  uvas: 'grapes',
+  palta: 'avocado',
+  zanahoria: 'carrot',
+  cebolla: 'onion',
+  zapallo: 'squash',
+  zapallito: 'zucchini',
+  brocoli: 'broccoli',
+  espinaca: 'spinach',
+  pepino: 'cucumber',
+  morron: 'pepper',
+  choclo: 'corn',
+  mani: 'peanuts',
+  nueces: 'walnuts',
+  almendras: 'almonds',
+  jamon: 'ham',
+  salmon: 'salmon',
+  pescado: 'fish',
+  merluza: 'fish',
+  cocido: 'cooked',
+  cocida: 'cooked',
+  cocidos: 'cooked',
+  hervido: 'boiled',
+  hervida: 'boiled',
+  crudo: 'raw',
+  cruda: 'raw',
+  asado: 'roasted',
+  frito: 'fried',
+  frita: 'fried',
+  integral: 'whole wheat',
+  descremada: 'nonfat',
+  descremado: 'nonfat',
+  entero: 'whole',
+  entera: 'whole',
+};
+
+const STOPWORDS = new Set(['de', 'del', 'con', 'sin', 'la', 'el', 'los', 'las', 'y', 'a', 'al', 'en']);
+
+/** Traduce la búsqueda al inglés para USDA. Lo que no está en el diccionario se deja como está. */
+export function translateQueryForUsda(query: string): string {
+  let q = ` ${query
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()} `;
+  for (const [es, en] of ES_EN_PHRASES) q = q.replace(` ${es} `, ` ${en} `);
+  const words: string[] = [];
+  for (const w of q.trim().split(' ')) {
+    if (!w || STOPWORDS.has(w)) continue;
+    for (const t of (ES_EN_WORDS[w] ?? w).split(' ')) if (!words.includes(t)) words.push(t);
+  }
+  return words.join(' ') || query.trim();
+}
+
 async function searchUsda(query: string): Promise<OnlineFoodResult[]> {
-  const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=DEMO_KEY&query=${encodeURIComponent(query)}&pageSize=10&dataType=Foundation,SR%20Legacy`;
+  const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=DEMO_KEY&query=${encodeURIComponent(translateQueryForUsda(query))}&pageSize=10&dataType=Foundation,SR%20Legacy`;
   const data = await fetchJson<{ foods?: UsdaFood[] }>(url);
   return (data.foods ?? []).map((f) => {
     const get = (...ids: number[]) => {
