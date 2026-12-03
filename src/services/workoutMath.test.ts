@@ -20,6 +20,8 @@ import {
 } from './workoutMath';
 import { averageRealDelta, buildGoalDots, computeGoalJourney, generateYesterdayFeedback, isDayOnTarget, type DayTotals } from './goalProgressMath';
 import type { FoodItem, SavedRecipe, Supplement } from '../types/nutrition';
+import { SWEETENER_MAX_G } from './workoutMath';
+import { DEFAULT_STAGE_TIMES, defaultTimeForStage } from '../utils/helpers';
 
 const food = (id: number, name: string, calories: number, protein: number, carbs: number, fat: number): FoodItem => ({
   id,
@@ -115,9 +117,9 @@ describe('Nutrición post y pre entreno', () => {
     expect(prot.map((p) => p.name)).toEqual(['Pechuga de pollo']);
     expect(prot[0].amountLabel).toBe('100 g');
     const carbs = carbFoodSuggestions(foods, 56);
-    expect(carbs.map((c) => c.name)).toEqual(['Banana', 'Arroz blanco cocido']);
-    expect(carbs[1].amountLabel).toBe('200 g');
-    expect(carbs[1].carbs).toBe(56);
+    expect(carbs.map((c) => c.name)).toEqual(['Arroz blanco cocido', 'Banana']);
+    expect(carbs[0].amountLabel).toBe('200 g');
+    expect(carbs[0].carbs).toBe(56);
   });
   it('incluye proteína en polvo activa y recetas cercanas a la meta', () => {
     const whey = { id: 1, name: 'Whey', defaultAmount: 30, unit: 'g', active: true, createdAt: 0, macrosPerServing: { calories: 120, protein: 24, carbs: 3, fat: 1 } } as Supplement;
@@ -212,5 +214,46 @@ describe('Integración con el balance (aislamiento)', () => {
     expect(f.scenario).toBe('A');
     expect(f.pills).toContain('Entreno: −450 kcal');
     expect(f.pills.at(-1)).toBe('+1 día ganado');
+  });
+});
+
+describe('Endulzantes en sugerencias de carbohidratos', () => {
+  const foods = [
+    food(1, 'Miel pura', 305, 0.5, 82.5, 0),
+    food(2, 'Avena arrollada', 380, 13, 67.5, 7),
+    food(3, 'Banana', 89, 1.1, 23, 0.3),
+    food(4, 'Azúcar', 387, 0, 100, 0),
+  ];
+  it('la miel nunca pasa de 1 porción (20 g) y va como complemento, al final', () => {
+    const list = carbFoodSuggestions(foods, 74);
+    const miel = list.find((f) => /miel|azúcar/i.test(f.name))!;
+    expect(miel.amountLabel).toBe(`${SWEETENER_MAX_G} g (complemento)`);
+    expect(list.at(-1)).toBe(miel);
+    expect(list.filter((f) => /miel|azúcar/i.test(f.name))).toHaveLength(1);
+    expect(list[0].name).toBe('Avena arrollada');
+  });
+  it('si sólo hay endulzantes, igual respeta el tope', () => {
+    const list = carbFoodSuggestions([foods[0]], 90);
+    expect(list).toHaveLength(1);
+    expect(list[0].carbs).toBeLessThanOrEqual(17);
+  });
+  it('prioriza un licuado o receta guardada que cubra los carbohidratos', () => {
+    const batido = { id: 9, name: 'Batido Energético Base', ingredients: [], totalCalories: 300, totalProtein: 12, totalCarbs: 45, totalFat: 9, totalGramsOrMl: 385, createdAt: 0 } as SavedRecipe;
+    expect(carbFoodSuggestions(foods, 60, 3, [batido])[0].name).toBe('Batido Energético Base');
+  });
+});
+
+describe('Hora por defecto según la etapa', () => {
+  const late = new Date(2026, 11, 2, 23, 40);
+  it('desayuno 08:00, almuerzo 12:00, merienda 17:00, cena 21:00 aunque se cargue a las 23:40', () => {
+    expect(['desayuno', 'almuerzo', 'merienda', 'cena'].map((s) => defaultTimeForStage(s as 'cena', late))).toEqual(['08:00', '12:00', '17:00', '21:00']);
+    expect(DEFAULT_STAGE_TIMES.merienda).toBe('17:00');
+  });
+  it('snack usa la hora actual', () => {
+    expect(defaultTimeForStage('snack', late)).toBe('23:40');
+  });
+  it('si el usuario configuró horarios propios, se usan', () => {
+    expect(defaultTimeForStage('almuerzo', late, { almuerzo: '13:30' })).toBe('13:30');
+    expect(defaultTimeForStage('cena', late, { cena: 'mal' })).toBe('21:00');
   });
 });

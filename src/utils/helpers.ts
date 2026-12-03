@@ -40,3 +40,26 @@ export function fmt(value: number, decimals = 1): string {
   if (!Number.isFinite(value)) return '0';
   return String(Number(value.toFixed(decimals)));
 }
+
+/** Hora sugerida para cada etapa, así no queda todo grabado a la hora en que se carga (ej. 23:40). */
+export const DEFAULT_STAGE_TIMES: Record<'desayuno' | 'almuerzo' | 'merienda' | 'cena', string> = {
+  desayuno: '08:00',
+  almuerzo: '12:00',
+  merienda: '17:00',
+  cena: '21:00',
+};
+
+/**
+ * Hora por defecto al cargar una comida: la configurada por el usuario (si existe), si no la de la tabla.
+ * Los snacks usan la hora actual del reloj.
+ */
+export function defaultTimeForStage(
+  stage: 'desayuno' | 'almuerzo' | 'merienda' | 'cena' | 'snack',
+  now: Date = new Date(),
+  custom?: Partial<Record<string, string>>,
+): string {
+  if (stage === 'snack') return currentTimeHHmm(now);
+  const own = custom?.[stage];
+  if (own && /^\d{2}:\d{2}$/.test(own)) return own;
+  return DEFAULT_STAGE_TIMES[stage];
+}

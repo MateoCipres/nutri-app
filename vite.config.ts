@@ -16,9 +16,9 @@ export default defineConfig({
       injectRegister: 'auto',
       includeManifestIcons: false,
       manifest: {
-        name: 'Nutri — Seguimiento Nutricional',
-        short_name: 'Nutri',
-        description: 'Conteo de calorías y macros 100% gratuito y offline.',
+        name: 'KCALA — Kilocalorías, Control, Alimentación y Logros Atléticos',
+        short_name: 'KCALA',
+        description: 'Kilocalorías, Control, Alimentación y Logros Atléticos. Conteo de calorías, macros y entrenos, gratis y offline.',
         lang: 'es',
         start_url: '/',
         scope: '/',

@@ -5,7 +5,7 @@ import { db } from '../../db/database';
 import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '../../services/nutritionMath';
 import { recipePortionLabel, scaleRecipe } from '../../services/progressMath';
 import { MEAL_STAGES, type FoodItem, type Macros, type MealEntry, type MealStage, type SavedRecipe } from '../../types/nutrition';
-import { currentTimeHHmm, fmt } from '../../utils/helpers';
+import { defaultTimeForStage, fmt } from '../../utils/helpers';
 
 interface AddEntryModalProps {
   open: boolean;
@@ -32,7 +32,9 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   const [portionId, setPortionId] = useState<string | null>(null);
   const [multiplierText, setMultiplierText] = useState('1');
   const [exactText, setExactText] = useState('');
-  const [time, setTime] = useState(currentTimeHHmm());
+  const [time, setTime] = useState(() => defaultTimeForStage(stage));
+  // Si el usuario escribió la hora a mano, no se la pisa al cambiar de etapa.
+  const [timeTouched, setTimeTouched] = useState(false);
   const [stageSel, setStageSel] = useState<MealStage>(stage);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +45,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     setQuery('');
     setFoodId(null);
     setRecipeId(null);
-    setTime(currentTimeHHmm());
+    setTime(defaultTimeForStage(stage));
+    setTimeTouched(false);
     setStageSel(stage);
     setError(null);
   }, [open, stage]);
@@ -316,7 +319,11 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="field-label">Comida</span>
-              <select className="field" value={stageSel} onChange={(e) => setStageSel(e.target.value as MealStage)}>
+              <select className="field" value={stageSel} onChange={(e) => {
+                  const next = e.target.value as MealStage;
+                  setStageSel(next);
+                  if (!timeTouched) setTime(defaultTimeForStage(next));
+                }}>
                 {MEAL_STAGES.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.label}
@@ -326,7 +333,10 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
             </label>
             <label className="block">
               <span className="field-label">Hora</span>
-              <input type="time" className="field" value={time} onChange={(e) => setTime(e.target.value)} />
+              <input type="time" className="field" value={time} onChange={(e) => {
+                  setTime(e.target.value);
+                  setTimeTouched(true);
+                }} />
             </label>
           </div>
 

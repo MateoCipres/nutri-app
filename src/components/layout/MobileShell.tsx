@@ -21,7 +21,13 @@ interface MobileShellProps {
 export function MobileShell({ tab, onTabChange, children }: MobileShellProps) {
   return (
     <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-hidden">
-      <main className="px-4 pt-[max(1rem,env(safe-area-inset-top))]">{children}</main>
+      <header className="px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <p className="flex items-baseline gap-2 leading-none">
+          <span className="text-base font-black tracking-[0.18em] text-golden">KCALA</span>
+          <span className="min-w-0 truncate text-[11px] font-medium text-creamMuted">Kilocalorías, Control, Alimentación y Logros Atléticos</span>
+        </p>
+      </header>
+      <main className="px-4 pt-3">{children}</main>
 
       <nav
         aria-label="Navegación principal"

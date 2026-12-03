@@ -1,3 +1,4 @@
+import { AboutKcalaCard } from './AboutKcalaCard';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Eye, EyeOff, Save, Upload } from 'lucide-react';
 import { db, exportBackup, importBackup } from '../../db/database';
@@ -266,6 +267,8 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
         </div>
         <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={handleImport} />
       </section>
+
+      <AboutKcalaCard />
     </div>
   );
 }

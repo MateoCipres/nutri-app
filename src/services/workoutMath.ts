@@ -250,15 +250,51 @@ export function proteinFoodSuggestions(foods: FoodItem[], proteinG: number, limi
     .map((x) => sizedFood(x.f, x.grams, 'proteina'));
 }
 
-/** Alimentos ricos en carbohidratos y bajos en grasa (fáciles de digerir). Cantidad para cubrir `carbsG`. */
-export function carbFoodSuggestions(foods: FoodItem[], carbsG: number, limit = 3): FoodSuggestion[] {
-  return foods
-    .filter((f) => f.calories > 0 && f.carbs > 0 && f.baseAmount > 0 && (f.carbs * 4) / f.calories >= 0.55 && (f.fat * 9) / f.calories <= 0.3)
-    .map((f) => ({ f, grams: roundTo((carbsG * f.baseAmount) / f.carbs, 10), density: (f.carbs * 4) / f.calories }))
+/** Endulzantes y azúcares puros: sólo como complemento, nunca como fuente principal. */
+export const SWEETENER_RE = /\b(miel|az[uú]car|mermelada|dulce de leche|jarabe|syrup|glucosa|dextrosa|maltodextrina|edulcorante)\b/i;
+/** Tope de porción para endulzantes (1 cucharada colmada). */
+export const SWEETENER_MAX_G = 20;
+
+/**
+ * Carbohidratos para cubrir `carbsG`, priorizando comida real:
+ * 1) recetas guardadas que ya aportan buena parte (licuados, platos), 2) alimentos con carbohidratos
+ * complejos o fruta en cantidades razonables y 3) como mucho un endulzante, tope 20 g, como complemento.
+ */
+export function carbFoodSuggestions(foods: FoodItem[], carbsG: number, limit = 3, recipes: SavedRecipe[] = []): FoodSuggestion[] {
+  const fromRecipes: FoodSuggestion[] = recipes
+    .filter((r) => r.totalCarbs >= carbsG * 0.4 && r.totalCarbs <= carbsG * 1.6)
+    .sort((a, b) => Math.abs(a.totalCarbs - carbsG) - Math.abs(b.totalCarbs - carbsG))
+    .slice(0, 1)
+    .map((r) => ({
+      key: `r${r.id ?? r.name}`,
+      name: r.name,
+      amountLabel: '1 porción',
+      calories: Math.round(r.totalCalories),
+      protein: Math.round(r.totalProtein),
+      carbs: Math.round(r.totalCarbs),
+      kind: 'receta' as const,
+    }));
+
+  const candidates = foods.filter(
+    (f) => f.calories > 0 && f.carbs > 0 && f.baseAmount > 0 && (f.carbs * 4) / f.calories >= 0.55 && (f.fat * 9) / f.calories <= 0.3,
+  );
+  const real = candidates
+    .filter((f) => !SWEETENER_RE.test(f.name))
+    .map((f) => ({ f, grams: roundTo((carbsG * f.baseAmount) / f.carbs, 10) }))
     .filter((x) => x.grams >= 20 && x.grams <= 500)
-    .sort((a, b) => b.density - a.density)
-    .slice(0, limit)
+    // Primero las cantidades que se comen de una vez (40–350 g), después el resto.
+    .sort((a, b) => Number(b.grams >= 40 && b.grams <= 350) - Number(a.grams >= 40 && a.grams <= 350) || a.grams - b.grams)
     .map((x) => sizedFood(x.f, x.grams, 'carbohidrato'));
+
+  const sweetener = candidates.find((f) => SWEETENER_RE.test(f.name));
+  const extra: FoodSuggestion[] = [];
+  if (sweetener) {
+    const grams = Math.min(SWEETENER_MAX_G, roundTo((carbsG * sweetener.baseAmount) / sweetener.carbs, 5));
+    if (grams >= 5) extra.push({ ...sizedFood(sweetener, grams, 'carbohidrato'), amountLabel: `${grams} ${sweetener.unitType} (complemento)` });
+  }
+
+  const main = [...fromRecipes, ...real].slice(0, Math.max(1, limit - (extra.length && limit > 1 ? 1 : 0)));
+  return [...main, ...extra].slice(0, limit);
 }
 
 /** Recetas guardadas y suplementos con macros que se acercan a la meta post-entreno. */

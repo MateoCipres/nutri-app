@@ -65,13 +65,16 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
   const waterAdded = waterLog != null;
 
   const proteinFoods = useMemo(() => proteinFoodSuggestions(foods, a.post.suggestedProtein), [foods, a.post.suggestedProtein]);
-  const carbFoods = useMemo(
-    () => carbFoodSuggestions(foods, a.post.suggestedCarbs).filter((c) => !proteinFoods.some((p) => p.key === c.key)),
-    [foods, a.post.suggestedCarbs, proteinFoods],
-  );
   const combos = useMemo(
     () => recipeAndSupplementSuggestions(recipes, supplements, a.post.suggestedProtein, a.post.suggestedCarbs),
     [recipes, supplements, a.post.suggestedProtein, a.post.suggestedCarbs],
+  );
+  const carbFoods = useMemo(
+    () =>
+      carbFoodSuggestions(foods, a.post.suggestedCarbs, 3, recipes).filter(
+        (c) => !proteinFoods.some((p) => p.key === c.key) && !combos.some((p) => p.key === c.key),
+      ),
+    [foods, recipes, a.post.suggestedCarbs, proteinFoods, combos],
   );
 
   async function addWater() {

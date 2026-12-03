@@ -156,7 +156,7 @@ export type FoodDraft = Omit<FoodItem, 'createdAt'> & { createdAt?: number };
 
 export const MEAL_STAGES: { id: MealStage; label: string; defaultTime: string }[] = [
   { id: 'desayuno', label: 'Desayuno', defaultTime: '08:00' },
-  { id: 'almuerzo', label: 'Almuerzo', defaultTime: '13:00' },
+  { id: 'almuerzo', label: 'Almuerzo', defaultTime: '12:00' },
   { id: 'merienda', label: 'Merienda', defaultTime: '17:00' },
   { id: 'cena', label: 'Cena', defaultTime: '21:00' },
   { id: 'snack', label: 'Snacks', defaultTime: '11:00' },
