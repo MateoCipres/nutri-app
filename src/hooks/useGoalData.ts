@@ -5,6 +5,7 @@ import { averageRealDelta, computeGoalJourney, type DayTotals, type Journey } fr
 import { sumMacros, type GoalResult } from '../services/nutritionMath';
 import type { UserProfile, WorkoutLog } from '../types/nutrition';
 import { mergeWorkoutBurn } from '../services/workoutMath';
+import { neatForDay } from '../utils/activitySleep';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 export interface GoalData {
@@ -37,6 +38,7 @@ export function useGoalData(profile: UserProfile, goals: GoalResult): GoalData {
   const entries = useLiveQuery(() => db.entries.where('date').between(from, today, true, true).toArray(), [from, today]);
   const hasHistoryBefore = useLiveQuery(async () => (await db.entries.where('date').below(today).count()) > 0, [today]);
   const workouts = useLiveQuery(() => db.workoutLogs.where('date').between(from, today, true, true).toArray(), [from, today]);
+  const dailySteps = useLiveQuery(() => db.dailySteps.where('date').between(from, today, true, true).toArray(), [from, today]);
   const yesterdayWater = useLiveQuery(() => db.waterLogs.where('date').equals(yesterday).toArray(), [yesterday]);
 
   return useMemo(() => {
@@ -49,6 +51,14 @@ export function useGoalData(profile: UserProfile, goals: GoalResult): GoalData {
     }
     // Lo quemado en entrenos se suma sólo a días con comidas: los días sin entreno quedan igual.
     const byDate = mergeWorkoutBurn(mealTotals, workouts ?? []);
+    // v11: pasos por encima del nivel de actividad (sin los de entrenos ya cargados) suman al gasto real.
+    const weightForNeat = lastWeight?.weightKg ?? profile.weightKg;
+    for (const s of dailySteps ?? []) {
+      const t = byDate.get(s.date);
+      if (!t) continue;
+      const extra = neatForDay(s.steps, weightForNeat, (workouts ?? []).filter((w) => w.date === s.date), profile.activityLevel).extraKcal;
+      if (extra > 0) byDate.set(s.date, { ...t, burned: (t.burned ?? 0) + extra });
+    }
 
     const lastSeven = Array.from({ length: 7 }, (_, i) => shiftDateKey(today, -(i + 1)))
       .map((d) => byDate.get(d))
@@ -84,5 +94,5 @@ export function useGoalData(profile: UserProfile, goals: GoalResult): GoalData {
       workouts: workouts ?? [],
       loaded: entries !== undefined && workouts !== undefined && hasHistoryBefore !== undefined && lastWeight !== undefined,
     };
-  }, [entries, workouts, hasHistoryBefore, yesterdayWater, lastWeight, profile, goals, today]);
+  }, [entries, workouts, dailySteps, hasHistoryBefore, yesterdayWater, lastWeight, profile, goals, today]);
 }

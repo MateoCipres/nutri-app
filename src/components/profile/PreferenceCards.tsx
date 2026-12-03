@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Backpack, Dumbbell, Type } from 'lucide-react';
+import { Backpack, Dumbbell, Footprints, Type } from 'lucide-react';
 import { db } from '../../db/database';
 import { cyclingExtra, parseLocaleNumber } from '../../services/nutritionMath';
 import { DEFAULT_CALORIE_CYCLING, type CalorieCycling, type UserProfile } from '../../types/nutrition';
@@ -170,6 +170,42 @@ export function OutOfHomeDaysCard({ profile }: { profile: UserProfile }) {
           Fuera de casa los {WEEK.filter((w) => days.includes(w.d)).map((w) => w.plural).join(', ')}.
         </p>
       )}
+    </section>
+  );
+}
+
+/** Metas de pasos y sueño (Actividad y sueño ⌚). Se guardan al salir del campo. */
+export function ActivityGoalsCard({ profile }: { profile: UserProfile }) {
+  const [steps, setSteps] = useState(String(profile.stepsGoal ?? 8000));
+  const [sleep, setSleep] = useState(String(profile.sleepGoalHours ?? 7.5).replace('.', ','));
+  useEffect(() => setSteps(String(profile.stepsGoal ?? 8000)), [profile.stepsGoal]);
+  useEffect(() => setSleep(String(profile.sleepGoalHours ?? 7.5).replace('.', ',')), [profile.sleepGoalHours]);
+  const saveSteps = () => {
+    const n = parseInt(steps.replace(/\D/g, ''), 10);
+    if (n >= 1000 && n <= 40000) patchProfile(() => ({ stepsGoal: n }));
+    else setSteps(String(profile.stepsGoal ?? 8000));
+  };
+  const saveSleep = () => {
+    const h = parseLocaleNumber(sleep);
+    if (h != null && h >= 5 && h <= 10) patchProfile(() => ({ sleepGoalHours: Math.round(h * 4) / 4 }));
+    else setSleep(String(profile.sleepGoalHours ?? 7.5).replace('.', ','));
+  };
+  return (
+    <section className="card space-y-3 p-4" aria-label="Metas de pasos y sueño">
+      <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
+        <Footprints size={16} className="text-golden" /> Pasos y sueño
+      </h2>
+      <div className="grid grid-cols-2 gap-2">
+        <label>
+          <span className="field-label">Pasos por día</span>
+          <input className="field w-full" inputMode="numeric" value={steps} onChange={(e) => setSteps(e.target.value)} onBlur={saveSteps} />
+        </label>
+        <label>
+          <span className="field-label">Horas de sueño</span>
+          <input className="field w-full" inputMode="decimal" value={sleep} onChange={(e) => setSleep(e.target.value)} onBlur={saveSleep} />
+        </label>
+      </div>
+      <p className="text-xs text-creamMuted">Recomendado: 7.000–10.000 pasos y 7,5–8 h de sueño para recuperar bien entre entrenos.</p>
     </section>
   );
 }

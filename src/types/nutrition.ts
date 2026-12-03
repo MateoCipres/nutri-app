@@ -169,6 +169,10 @@ export interface UserProfile {
   appMode?: AppMode;
   /** v10: días habituales fuera de casa (0 = domingo … 6 = sábado). */
   outOfHomeDays?: number[];
+  /** v11: meta diaria de pasos (por defecto 8.000). */
+  stepsGoal?: number;
+  /** v11: meta de sueño en horas (por defecto 7,5). */
+  sleepGoalHours?: number;
 }
 
 export interface CalorieCycling {
@@ -285,6 +289,8 @@ export interface WorkoutLog {
   notes?: string;
   /** Registro de agua creado desde la tarjeta de recuperación (evita sumarla dos veces). */
   waterLogId?: number;
+  /** v11: sesión registrada desde un día de la rutina (evita duplicarla). */
+  routineDayId?: string;
   createdAt: number;
 }
 
@@ -409,4 +415,66 @@ export interface DayFlag {
   ladderPaused?: boolean;
   /** "Hoy estoy fuera de casa 🎒" (además de los días habituales del perfil). */
   outOfHome?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// v11 · Rutina de gimnasio, cargas, pasos y sueño
+// ---------------------------------------------------------------------------
+
+export interface RoutineExercise {
+  id: string;
+  /** Orden original de la hoja (0, 1, 2…). */
+  orderIndex: number;
+  name: string;
+  sets: number;
+  /** Repeticiones tal como figuran ("10", "8-12", "al fallo"). */
+  reps: string;
+  restSeconds?: number;
+  notes?: string;
+}
+
+export interface RoutineDay {
+  id: string;
+  /** Ej. "Día 1 - Lunes: Pecho y Tríceps". */
+  dayName: string;
+  exercises: RoutineExercise[];
+}
+
+export interface WorkoutRoutine {
+  id?: number;
+  name: string;
+  days: RoutineDay[];
+  source: 'pdf' | 'fotos' | 'manual';
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Marca de un ejercicio en una fecha (una por ejercicio y día; se actualiza si se vuelve a guardar). */
+export interface ExerciseLog {
+  id?: number;
+  date: string;
+  /** Nombre normalizado: el historial sobrevive si se vuelve a cargar la rutina. */
+  exerciseKey: string;
+  exerciseName: string;
+  weightKg: number;
+  reps: number;
+  routineDayId?: string;
+  createdAt: number;
+}
+
+export interface DailySteps {
+  id?: number;
+  date: string;
+  steps: number;
+  source: 'manual' | 'reloj';
+  updatedAt: number;
+}
+
+/** Sueño de la noche que termina en `date` (el día en que te despertás). */
+export interface DailySleep {
+  id?: number;
+  date: string;
+  hours: number;
+  source: 'manual' | 'reloj';
+  updatedAt: number;
 }

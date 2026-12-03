@@ -20,6 +20,10 @@ import {
   type MedicationLog,
   type WellbeingLog,
   type DayFlag,
+  type WorkoutRoutine,
+  type ExerciseLog,
+  type DailySteps,
+  type DailySleep,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -40,6 +44,10 @@ export class NutritionDB extends Dexie {
   medicationLogs!: Table<MedicationLog, number>;
   wellbeingLogs!: Table<WellbeingLog, number>;
   dayFlags!: Table<DayFlag, number>;
+  workoutRoutines!: Table<WorkoutRoutine, number>;
+  exerciseLogs!: Table<ExerciseLog, number>;
+  dailySteps!: Table<DailySteps, number>;
+  dailySleep!: Table<DailySleep, number>;
 
   constructor() {
     super('nutri-app');
@@ -95,6 +103,13 @@ export class NutritionDB extends Dexie {
     });
     // v10: marcas por día (pausa del Sistema Escalera, fuera de casa). Sólo una tabla nueva.
     this.version(10).stores({ dayFlags: '++id, &date' });
+    // v11: rutina de gimnasio, marcas por ejercicio, pasos y sueño. Sólo tablas nuevas.
+    this.version(11).stores({
+      workoutRoutines: '++id, createdAt',
+      exerciseLogs: '++id, date, exerciseKey, &[exerciseKey+date]',
+      dailySteps: '++id, &date',
+      dailySleep: '++id, &date',
+    });
   }
 }
 

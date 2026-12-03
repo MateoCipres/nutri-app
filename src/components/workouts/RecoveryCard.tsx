@@ -14,6 +14,8 @@ import {
 } from '../../services/workoutMath';
 import type { FoodItem, SavedRecipe, Supplement, UserProfile, WorkoutLog } from '../../types/nutrition';
 import { currentTimeHHmm, relativeDayLabel, shiftDateKey } from '../../utils/helpers';
+import { adjustRestForSleep, sleepImpact } from '../../utils/sleepRecoveryImpact';
+import { formatSleep } from '../../utils/activitySleep';
 
 interface RecoveryCardProps {
   workout: WorkoutLog;
@@ -63,6 +65,13 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
   const a = useMemo(() => analyzeWorkout(workout, { age: profile.age, weightKg }), [workout, profile.age, weightKg]);
   const waterLog = useLiveQuery(async () => (workout.waterLogId != null ? (await db.waterLogs.get(workout.waterLogId)) ?? null : null), [workout.waterLogId]);
   const waterAdded = waterLog != null;
+  // Sueño: la noche siguiente al entreno si ya está cargada; si no, la anterior.
+  const sleep = useLiveQuery(
+    async () => (await db.dailySleep.where('date').between(workout.date, shiftDateKey(workout.date, 1), true, true).toArray()).sort((x, y) => y.date.localeCompare(x.date))[0] ?? null,
+    [workout.date],
+  );
+  const impact = sleep ? sleepImpact(sleep.hours) : null;
+  const rest = adjustRestForSleep(a.rest, impact);
 
   const proteinFoods = useMemo(() => proteinFoodSuggestions(foods, a.post.suggestedProtein), [foods, a.post.suggestedProtein]);
   const combos = useMemo(
@@ -120,8 +129,8 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-creamMuted">
             <BedDouble size={14} /> Descanso
           </p>
-          <p className="text-2xl font-extrabold text-golden tabular-nums">{a.rest.label}</p>
-          <p className="text-xs text-creamMuted">Listo desde: {hoursFrom(workout, a.rest.minHours)}</p>
+          <p className="text-2xl font-extrabold text-golden tabular-nums">{rest.label}</p>
+          <p className="text-xs text-creamMuted">Listo desde: {hoursFrom(workout, rest.minHours)}</p>
         </div>
         <div className="rounded-xl border border-line p-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-creamMuted">
@@ -132,6 +141,12 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
         </div>
       </div>
       <p className="-mt-2 text-xs leading-snug text-creamMuted">{a.rest.reason}</p>
+      {impact && impact.level !== 'optima' && (
+        <p className={`-mt-2 rounded-xl border bg-charcoal p-2 text-xs leading-snug text-cream ${impact.level === 'insuficiente' ? 'border-amber-600' : 'border-golden/60'}`}>
+          {impact.emoji} {impact.label}: dormiste {formatSleep(impact.hours)}.{' '}
+          {rest.extra ? `Sumamos ${impact.extraRestHours[0]}–${impact.extraRestHours[1]} h de recuperación a los músculos trabajados.` : impact.training}
+        </p>
+      )}
 
       <button type="button" className={`${waterAdded ? 'btn-secondary' : 'btn-primary'} w-full`} onClick={addWater} disabled={waterAdded || a.waterMl <= 0}>
         {waterAdded ? <Check size={18} /> : <Droplet size={18} />}

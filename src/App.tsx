@@ -1,3 +1,7 @@
+import { ActivitySleepCard } from './components/activity/ActivitySleepCard';
+import { ShortNightCard } from './components/activity/ShortNightCard';
+import { useDayActivity } from './hooks/useActivitySleep';
+import { shortNightTips } from './utils/sleepRecoveryImpact';
 import { LadderCard } from './components/dashboard/LadderCard';
 import { OnTheGoCard } from './components/dashboard/OnTheGoCard';
 import { useDayFlag, useWeeklyLadder } from './hooks/useWeeklyLadder';
@@ -190,6 +194,10 @@ export default function App() {
     [goals, trainingExtra, ladderKcal, ladderProtein],
   );
   const todayFlag = useDayFlag(toDateKey());
+  // v11: sueño del día (la noche que terminó esa mañana): una noche corta suma agua a la meta.
+  const dayActivity = useDayActivity(date);
+  const sleepHours = dayActivity?.sleep?.hours ?? null;
+  const extraWaterForSleep = shortNightTips(sleepHours)?.extraWaterMl ?? 0;
   const habits = useMemo(
     () => new Map(MEAL_STAGES.map((s) => [s.id, habitRaw ? findHabitualMeal(habitRaw, s.id, date) : null])),
     [habitRaw, date],
@@ -300,6 +308,7 @@ export default function App() {
           {date === toDateKey() && <ReminderPills profile={profile} supplements={supplements} onTaken={() => setToast('💊 Creatina marcada como tomada')} onLoadStage={setAddStage} />}
 
           {isToday && ladder && <LadderCard ladder={ladder} today={date} />}
+          {isToday && <ShortNightCard hours={sleepHours} />}
 
           <DailySummaryCard consumed={consumed} goals={dayGoals} trainingExtra={trainingExtra} />
 
@@ -336,7 +345,8 @@ export default function App() {
             ))}
           </div>
 
-          <WaterTrackerCard date={date} goalMl={profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML} logs={waterRaw ?? []} />
+          <WaterTrackerCard date={date} goalMl={(profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) + extraWaterForSleep} logs={waterRaw ?? []} />
+          <ActivitySleepCard date={date} profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} apiKey={resolveGeminiApiKey(profile)} onToast={setToast} />
           <SupplementsCard
             date={date}
             supplements={supplements}
@@ -387,7 +397,15 @@ export default function App() {
       )}
 
       {tab === 'entrenos' && (
-        <WorkoutsView profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} foods={foods} recipes={recipes} supplements={supplements} />
+        <WorkoutsView
+          profile={profile}
+          weightKg={lastWeight?.weightKg ?? profile.weightKg}
+          foods={foods}
+          recipes={recipes}
+          supplements={supplements}
+          apiKey={resolveGeminiApiKey(profile)}
+          onToast={setToast}
+        />
       )}
 
       {tab === 'progreso' && clinical && <ClinicalProgressView plan={activePlan ?? null} onToast={setToast} />}

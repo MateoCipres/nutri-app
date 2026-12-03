@@ -8,6 +8,8 @@ import { relativeDayLabel, shiftDateKey, toDateKey } from '../../utils/helpers';
 import { RecoveryCard } from './RecoveryCard';
 import { PrePostGuideCard, SchedulePlannerCard } from './WorkoutGuides';
 import { WorkoutFormModal } from './WorkoutFormModal';
+import { RoutineSection } from './RoutineSection';
+import { ActivitySleepCard } from '../activity/ActivitySleepCard';
 
 const SOURCES = [
   { label: 'Tanaka H, Monahan KD, Seals DR (2001). Age-predicted maximal heart rate revisited. J Am Coll Cardiol 37:153–156 — FCmáx = 208 − 0,7 × edad.', url: 'https://doi.org/10.1016/S0735-1097(00)01054-8' },
@@ -25,10 +27,12 @@ interface WorkoutsViewProps {
   foods: FoodItem[];
   recipes: SavedRecipe[];
   supplements: Supplement[];
+  apiKey?: string;
+  onToast: (message: string) => void;
 }
 
 /** Apartado Entrenos: registro, recuperación, guía pre/post y planificador. No toca el diario de comidas. */
-export function WorkoutsView({ profile, weightKg, foods, recipes, supplements }: WorkoutsViewProps) {
+export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, apiKey, onToast }: WorkoutsViewProps) {
   const [form, setForm] = useState<{ initial: WorkoutLog | null } | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
@@ -76,6 +80,9 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements }:
           <p className="text-lg font-bold text-golden">{weekKcal.toLocaleString('es-AR')}</p>
         </div>
       </div>
+
+      <RoutineSection apiKey={apiKey} weightKg={weightKg} onToast={onToast} />
+      <ActivitySleepCard date={toDateKey()} profile={profile} weightKg={weightKg} apiKey={apiKey} onToast={onToast} />
 
       {selected ? (
         confirmDelete === selected.id ? (
