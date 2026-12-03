@@ -1,3 +1,4 @@
+import { CalorieCyclingCard, ReadingSizeCard } from './PreferenceCards';
 import { ReminderSettingsCard } from './ReminderSettingsCard';
 import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
@@ -192,6 +193,8 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
         {numInput('Meta de agua diaria', waterL, setWaterL, 'L')}
       </section>
 
+      <CalorieCyclingCard profile={profile} targetCalories={goals.targetCalories} />
+
       <section className="card space-y-2 p-4">
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Escáner con IA (opcional)</h2>
         <p className="text-sm text-creamMuted">
@@ -229,6 +232,8 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
           {message}
         </p>
       )}
+
+      <ReadingSizeCard profile={profile} />
 
       <ReminderSettingsCard profile={profile} />
 

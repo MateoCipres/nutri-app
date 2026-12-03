@@ -11,6 +11,8 @@ export interface ExtractedNutrition {
   protein: number;
   carbs: number;
   fat: number;
+  /** Fibra alimentaria (si la etiqueta la informa). */
+  fiber?: number;
 }
 
 export interface ScanResult {
@@ -23,14 +25,17 @@ export interface ScanResult {
 // Imagen
 // ---------------------------------------------------------------------------
 
-/** Redimensiona a máx. 1024px de ancho y exporta JPEG calidad 0.8 como data URL. */
-export function compressImageToBase64(file: File): Promise<string> {
+/**
+ * Redimensiona y exporta JPEG calidad 0.8 como data URL.
+ * Etiquetas: máx. 1024 px de ancho (conserva el alto para leer letra chica). Platos: máx. 1024 px por lado.
+ */
+export function compressImageToBase64(file: File, fit: 'width' | 'longest' = 'width'): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       try {
-        const scale = Math.min(1, 1024 / img.width);
+        const scale = Math.min(1, 1024 / (fit === 'longest' ? Math.max(img.width, img.height) : img.width));
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
@@ -71,6 +76,7 @@ export function normalizeExtracted(raw: Partial<Record<keyof ExtractedNutrition,
     protein: round1(safe(raw.protein)),
     carbs: round1(safe(raw.carbs)),
     fat: round1(safe(raw.fat)),
+    ...(raw.fiber != null && raw.fiber !== '' && Number.isFinite(parseLocaleNumber(raw.fiber as string | number)) ? { fiber: round1(safe(raw.fiber)) } : {}),
   };
 }
 
@@ -131,7 +137,9 @@ export function parseNutritionText(text: string): ExtractedNutrition {
     new RegExp(String.raw`grasas?(?! satur| trans)[^\d\n]{0,25}${NUM}`),
   ]);
 
-  return normalizeExtracted({ name: '', unitType, baseAmount, calories, protein, carbs, fat });
+  const fiber = first([new RegExp(String.raw`fibra(?: alimentaria| dietaria| dietetica)?[^\d\n]{0,25}${NUM}`)]);
+
+  return normalizeExtracted({ name: '', unitType, baseAmount, calories, protein, carbs, fat, ...(Number.isFinite(fiber) ? { fiber } : {}) });
 }
 
 // ---------------------------------------------------------------------------
@@ -139,8 +147,8 @@ export function parseNutritionText(text: string): ExtractedNutrition {
 // ---------------------------------------------------------------------------
 
 const GEMINI_PROMPT = `Sos un extractor de tablas nutricionales. Leé la etiqueta de la imagen (puede estar en español con coma decimal) y devolvé SOLO un JSON con esta forma exacta:
-{"name": string, "unitType": "g" | "ml", "baseAmount": number, "calories": number, "protein": number, "carbs": number, "fat": number}
-Reglas: baseAmount es la porción de referencia de la tabla (ej. 30 o 100). Si hay kJ y kcal, usá kcal. "fat" son grasas totales. Usá punto decimal. Si no sabés el nombre del producto, dejá "".`;
+{"name": string, "unitType": "g" | "ml", "baseAmount": number, "calories": number, "protein": number, "carbs": number, "fat": number, "fiber": number | null}
+Reglas: baseAmount es la porción de referencia de la tabla (ej. 30 o 100). Si hay kJ y kcal, usá kcal. "fat" son grasas totales. "fiber" es la fibra alimentaria; si la tabla no la informa, null. Usá punto decimal. Si no sabés el nombre del producto, dejá "".`;
 
 /**
  * Modelos de visión en orden de preferencia. gemini-2.5-flash ya no está disponible para claves nuevas;
@@ -252,6 +260,7 @@ function toDraft(x: ExtractedNutrition): FoodDraft {
     protein: x.protein,
     carbs: x.carbs,
     fat: x.fat,
+    ...(x.fiber != null ? { fiber: x.fiber } : {}),
     portions: [],
     source: 'ocr',
   };

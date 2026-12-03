@@ -12,6 +12,7 @@ import {
   type WaterLog,
   type WeightLog,
   type WorkoutLog,
+  type CheckInRecord,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -24,6 +25,7 @@ export class NutritionDB extends Dexie {
   supplementLogs!: Table<SupplementLog, number>;
   weightLogs!: Table<WeightLog, number>;
   workoutLogs!: Table<WorkoutLog, number>;
+  checkIns!: Table<CheckInRecord, number>;
 
   constructor() {
     super('nutri-app');
@@ -63,6 +65,9 @@ export class NutritionDB extends Dexie {
     this.version(5).stores({});
     // v6: tabla nueva de entrenamientos. No modifica ninguna tabla existente.
     this.version(6).stores({ workoutLogs: '++id, date, activity' });
+    // v7: tabla nueva de check-ins semanales. Fibra, ciclado calórico y tamaño de lectura son campos
+    // opcionales (sin índices): los alimentos, registros y el perfil existentes quedan intactos.
+    this.version(7).stores({ checkIns: '++id, date' });
   }
 }
 

@@ -4,7 +4,7 @@
  * La API Key de Gemini NUNCA viaja en el archivo (el respaldo se puede compartir por WhatsApp o Drive).
  */
 
-export const BACKUP_TABLES = ['foods', 'entries', 'profile', 'recipes', 'waterLogs', 'supplements', 'supplementLogs', 'weightLogs', 'workoutLogs'] as const;
+export const BACKUP_TABLES = ['foods', 'entries', 'profile', 'recipes', 'waterLogs', 'supplements', 'supplementLogs', 'weightLogs', 'workoutLogs', 'checkIns'] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 export const REQUIRED_TABLES: BackupTable[] = ['foods', 'entries', 'profile'];
 
@@ -67,6 +67,7 @@ const ROW_CHECKS: Partial<Record<BackupTable, (r: Row) => boolean>> = {
   supplementLogs: (r) => isDate(r.date) && isNum(r.supplementId),
   weightLogs: (r) => isDate(r.date) && isNum(r.weightKg),
   workoutLogs: (r) => isDate(r.date) && isNum(r.durationMin) && isNum(r.caloriesBurned),
+  checkIns: (r) => isDate(r.date) && isNum(r.adjustment) && isStr(r.decision),
 };
 
 const LABELS: Record<BackupTable, string> = {
@@ -79,6 +80,7 @@ const LABELS: Record<BackupTable, string> = {
   supplementLogs: 'tomas de suplementos',
   weightLogs: 'pesos',
   workoutLogs: 'entrenos',
+  checkIns: 'check-ins semanales',
 };
 
 /**

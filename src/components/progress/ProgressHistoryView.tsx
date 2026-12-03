@@ -1,3 +1,7 @@
+import { WeightTrendChart } from './WeightTrendChart';
+import { CheckInCard } from './CheckInCard';
+import { AdherenceChart } from './AdherenceChart';
+import { WelcomeCard } from '../dashboard/WelcomeCard';
 import { WeeklyShareButton } from './WeeklyShareButton';
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -26,6 +30,7 @@ interface ProgressHistoryViewProps {
   goals: GoalResult;
   supplements: Supplement[];
   onOpenProfile?: () => void;
+  onGoToday?: () => void;
 }
 
 const MACRO_COLORS = { protein: 'bg-golden', carbs: 'bg-cream', fat: 'bg-creamMuted' } as const;
@@ -41,7 +46,8 @@ const shortDate = (key: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
 };
 
-export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile }: ProgressHistoryViewProps) {
+export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile, onGoToday }: ProgressHistoryViewProps) {
+  const hasAnyLog = useLiveQuery(async () => (await db.entries.limit(1).count()) + (await db.waterLogs.limit(1).count()) > 0, []);
   const goalData = useGoalData(profile, goals);
   const today = toDateKey();
   const [mode, setMode] = useState<'dia' | 'semana'>('dia');
@@ -60,8 +66,16 @@ export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold text-cream">Progreso</h1>
 
-      <WeeklyShareButton />
-      <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} onSetGoal={onOpenProfile} />
+      {hasAnyLog === false ? (
+        <WelcomeCard onAddMeal={() => onGoToday?.()} />
+      ) : (
+        <>
+          <CheckInCard goals={goals} />
+          <WeeklyShareButton />
+          <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} onSetGoal={onOpenProfile} />
+          <AdherenceChart targetCalories={goals.targetCalories} />
+        </>
+      )}
 
       <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist">
         {(
@@ -468,7 +482,6 @@ function WeightCard({ profile, today, logs }: { profile: UserProfile; today: str
   const todayLog = logs.find((l) => l.date === today);
   const [text, setText] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
-  const recent = logs.slice(-30);
   const first = logs[0];
   const last = logs[logs.length - 1];
   const variation = first && last ? round1(last.weightKg - first.weightKg) : 0;
@@ -481,18 +494,6 @@ function WeightCard({ profile, today, logs }: { profile: UserProfile; today: str
     setText('');
     setMsg(`Peso de hoy guardado: ${fmt(kg)} kg.`);
   }
-
-  const W = 320;
-  const H = 120;
-  const pad = 14;
-  const values = recent.map((l) => l.weightKg);
-  const min = Math.min(...values) - 0.5;
-  const max = Math.max(...values) + 0.5;
-  const points = recent.map((l, i) => ({
-    x: recent.length === 1 ? W / 2 : pad + (i * (W - pad * 2)) / (recent.length - 1),
-    y: pad + (1 - (l.weightKg - min) / (max - min || 1)) * (H - pad * 2),
-    l,
-  }));
 
   return (
     <section className="card space-y-3 p-4" aria-label="Peso corporal">
@@ -525,20 +526,9 @@ function WeightCard({ profile, today, logs }: { profile: UserProfile; today: str
       </div>
       {msg && <p className="text-sm text-cream">{msg}</p>}
 
-      {recent.length >= 2 ? (
+      {logs.length >= 2 ? (
         <>
-          <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-xl bg-charcoal" role="img" aria-label="Evolución del peso">
-            <polyline points={points.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#F5B700" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
-            {points.map((p) => (
-              <circle key={p.l.date} cx={p.x} cy={p.y} r={3.5} fill="#F5B700" />
-            ))}
-            <text x={pad} y={H - 3} fontSize="10" fill="#D6CEB8">
-              {shortDate(recent[0].date)}
-            </text>
-            <text x={W - pad} y={H - 3} fontSize="10" fill="#D6CEB8" textAnchor="end">
-              {shortDate(recent[recent.length - 1].date)}
-            </text>
-          </svg>
+          <WeightTrendChart logs={logs} />
           <p className="text-sm text-creamMuted tabular-nums">
             <span className={`font-bold ${variation < 0 ? 'text-emerald-300' : variation > 0 ? 'text-amber-300' : 'text-cream'}`}>
               {variation > 0 ? '+' : ''}

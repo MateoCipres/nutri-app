@@ -160,14 +160,21 @@ export interface ExpressItem {
   protein: number;
   carbs: number;
   fat: number;
+  fiber?: number;
   source: 'base' | 'ia' | 'sin-coincidencia';
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-export function macrosFor(food: Pick<FoodItem, 'baseAmount' | 'calories' | 'protein' | 'carbs' | 'fat'>, grams: number) {
+export function macrosFor(food: Pick<FoodItem, 'baseAmount' | 'calories' | 'protein' | 'carbs' | 'fat' | 'fiber'>, grams: number) {
   const k = grams / food.baseAmount;
-  return { calories: Math.round(food.calories * k), protein: r1(food.protein * k), carbs: r1(food.carbs * k), fat: r1(food.fat * k) };
+  return {
+    calories: Math.round(food.calories * k),
+    protein: r1(food.protein * k),
+    carbs: r1(food.carbs * k),
+    fat: r1(food.fat * k),
+    ...(food.fiber != null ? { fiber: r1(food.fiber * k) } : {}),
+  };
 }
 
 /** Gramos para la cantidad: unidad de peso/volumen, porción del alimento que coincide, porción por defecto o peso típico. */
@@ -226,6 +233,17 @@ Reglas:
 - Respondé SOLO el JSON, sin texto extra.
 Descripción: "${text.replace(/"/g, "'")}"`;
 
+/** "Foto al plato": identificar lo que se ve y estimar porciones (gastronomía argentina/latinoamericana). */
+export const PLATE_PROMPT = `Sos un nutricionista argentino experto en estimar porciones a partir de fotos. Mirá la foto del plato y devolvé SOLO un JSON con este formato exacto:
+{"items":[{"nombre":"string","cantidad":number,"unidad":"string","gramosEstimados":number,"kcal":number,"proteinas":number,"carbohidratos":number,"grasas":number,"fibra":number}]}
+Reglas:
+- Un ítem por cada alimento visible (ej. milanesa, puré, ensalada, pan). Ignorá cubiertos, platos y vasos vacíos.
+- Estimá los gramos de lo que se ve usando referencias del plato (un plato playo mide ~26 cm) y porciones argentinas (1 milanesa mediana = 150 g, 1 empanada = 110 g, 1 porción de pizza = 1/8, 1 cucharada de aceite = 13 g).
+- Considerá la cocción visible (frito, al horno, a la plancha) y el aceite o aderezo aparente.
+- Valores de ARGENFOODS, SARA o USDA para la cantidad total del ítem (no por 100 g). "fibra" en gramos.
+- Si no hay comida en la foto, devolvé {"items":[]}.
+- Respondé SOLO el JSON, sin texto extra.`;
+
 const num = (v: unknown) => {
   const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -260,6 +278,7 @@ export function itemsFromAi(json: unknown, foods: FoodItem[]): ExpressItem[] {
         protein: r1(num(x.proteinas)),
         carbs: r1(num(x.carbohidratos)),
         fat: r1(num(x.grasas)),
+        ...(x.fibra != null ? { fiber: r1(num(x.fibra)) } : {}),
         source: 'ia' as const,
       };
     });

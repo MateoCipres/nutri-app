@@ -1,3 +1,4 @@
+import { ShareFoodButton } from './ShareFoodButton';
 import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
@@ -50,6 +51,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
   const [protein, setProtein] = useState('');
   const [carbs, setCarbs] = useState('');
   const [fat, setFat] = useState('');
+  const [fiber, setFiber] = useState('');
   const [portions, setPortions] = useState<PortionRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -68,6 +70,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
     setProtein(toText(d.protein));
     setCarbs(toText(d.carbs));
     setFat(toText(d.fat));
+    setFiber(d.fiber != null ? String(d.fiber) : '');
     setPortions(d.portions.map((p) => ({ id: p.id, label: p.label, amount: String(p.gramsOrMl) })));
     setError(null);
     setConfirmDelete(false);
@@ -83,10 +86,11 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
       protein: parseLocaleNumber(protein || '0'),
       carbs: parseLocaleNumber(carbs || '0'),
       fat: parseLocaleNumber(fat || '0'),
+      fiber: fiber.trim() ? parseLocaleNumber(fiber) : null,
     };
     if (!name.trim()) return setError('Poné un nombre al alimento.');
     if (!(values.baseAmount > 0)) return setError('La porción de referencia tiene que ser mayor a 0.');
-    if ([values.calories, values.protein, values.carbs, values.fat].some((v) => !Number.isFinite(v) || v < 0)) {
+    if ([values.calories, values.protein, values.carbs, values.fat, values.fiber ?? 0].some((v) => !Number.isFinite(v) || v < 0)) {
       return setError('Revisá los valores nutricionales: tienen que ser números positivos (podés usar coma).');
     }
     const cleanPortions = [];
@@ -106,6 +110,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
       protein: round1(values.protein),
       carbs: round1(values.carbs),
       fat: round1(values.fat),
+      ...(values.fiber != null ? { fiber: round1(values.fiber) } : {}),
       portions: cleanPortions,
       source: draft.source,
       createdAt: draft.createdAt ?? Date.now(),
@@ -209,6 +214,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
           {numField('Proteínas', protein, setProtein, 'g')}
           {numField('Carbohidratos', carbs, setCarbs, 'g')}
           {numField('Grasas', fat, setFat, 'g')}
+          {numField('Fibra (opcional)', fiber, setFiber, 'g')}
         </div>
 
         <div>
@@ -253,6 +259,8 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
             <Plus size={18} /> Agregar porción
           </button>
         </div>
+
+        {draft.id != null && <ShareFoodButton food={draft} />}
 
         {error && (
           <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">

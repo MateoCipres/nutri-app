@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils } from 'lucide-react';
 import { UpdateBanner } from './components/layout/UpdateBanner';
+import { EntryActionsSheet, type EntryActionsTarget } from './components/dashboard/EntryActionsSheet';
+import { WelcomeCard } from './components/dashboard/WelcomeCard';
+import { ImportFoodSheet } from './components/foods/ImportFoodSheet';
+import { cloneEntries, findHabitualMeal, HABIT_WINDOW_DAYS } from './utils/habitSuggestions';
+import { decodeFoodShare } from './utils/foodShare';
 import { useReminders } from './hooks/useReminders';
+import { useWeeklyCheckIn } from './hooks/useWeeklyCheckIn';
 import { syncSupplementDiaryEntry } from './services/supplementDiary';
 import { MobileShell, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
@@ -23,10 +29,10 @@ import { ProgressHistoryView } from './components/progress/ProgressHistoryView';
 import { WorkoutsView } from './components/workouts/WorkoutsView';
 import { db } from './db/database';
 import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
-import { resolveTargets, sumMacros } from './services/nutritionMath';
+import { applyCalorieCycling, cyclingExtra, resolveTargets, sumMacros } from './services/nutritionMath';
 import { DEFAULT_WATER_GOAL_ML, MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe, type Supplement, type UserProfile } from './types/nutrition';
 import type { GoalResult } from './services/nutritionMath';
-import { currentTimeHHmm, relativeDayLabel, shiftDateKey, stageForHour, toDateKey } from './utils/helpers';
+import { currentTimeHHmm, defaultTimeForStage, relativeDayLabel, shiftDateKey, stageForHour, toDateKey } from './utils/helpers';
 
 // Los accesos directos (?action=…) se atienden una sola vez por carga, aunque StrictMode monte dos veces.
 let startupActionHandled = false;
@@ -44,6 +50,8 @@ export default function App() {
   const [suppEditor, setSuppEditor] = useState<{ initial: Supplement | null; scan: boolean } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [entryActions, setEntryActions] = useState<EntryActionsTarget | null>(null);
+  const [importDraft, setImportDraft] = useState<FoodDraft | null>(null);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
@@ -53,11 +61,22 @@ export default function App() {
   // Accesos directos del ícono de la app (manifest "shortcuts").
   useEffect(() => {
     if (!ready || startupActionHandled) return;
-    const action = new URLSearchParams(window.location.search).get('action');
-    if (!action) return;
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    const importFood = params.get('importFood');
+    if (!action && !importFood) return;
     startupActionHandled = true;
     window.history.replaceState(null, '', window.location.pathname);
     const today = toDateKey();
+    if (importFood) {
+      // Producto compartido por otro usuario: se valida y se pide confirmación antes de guardarlo.
+      try {
+        setImportDraft(decodeFoodShare(importFood));
+      } catch (err) {
+        setToast((err as Error).message);
+      }
+      return;
+    }
     if (action === 'water-250') {
       setTab('diario');
       setDate(today);
@@ -91,6 +110,10 @@ export default function App() {
   const waterRaw = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
   const lastWeight = useLiveQuery(() => db.weightLogs.orderBy('date').last(), []);
   const suppLogsRaw = useLiveQuery(() => db.supplementLogs.where('date').equals(date).toArray(), [date]);
+  const workoutsOnDay = useLiveQuery(() => db.workoutLogs.where('date').equals(date).count(), [date]);
+  const habitRaw = useLiveQuery(() => db.entries.where('date').between(shiftDateKey(date, -HABIT_WINDOW_DAYS), date, true, false).toArray(), [date]);
+  // Primer día: todavía no hay ninguna comida ni vaso de agua registrados.
+  const hasAnyLog = useLiveQuery(async () => (await db.entries.limit(1).count()) + (await db.waterLogs.limit(1).count()) > 0, []);
 
   const foods = useMemo(() => [...(foodsRaw ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es')), [foodsRaw]);
   const recipes = useMemo(() => [...(recipesRaw ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es')), [recipesRaw]);
@@ -100,6 +123,17 @@ export default function App() {
   const consumed = useMemo(() => sumMacros(entries), [entries]);
   const goals = useMemo(() => (profile ? resolveTargets(profile) : null), [profile]);
   const unitByFoodId = useMemo(() => new Map(foods.map((f) => [f.id!, f.unitType])), [foods]);
+  const trainingExtra = goals && workoutsOnDay ? cyclingExtra(goals.targetCalories, profile?.calorieCycling) : 0;
+  const dayGoals = useMemo(() => (goals ? applyCalorieCycling(goals, trainingExtra) : null), [goals, trainingExtra]);
+  const habits = useMemo(
+    () => new Map(MEAL_STAGES.map((s) => [s.id, habitRaw ? findHabitualMeal(habitRaw, s.id, date) : null])),
+    [habitRaw, date],
+  );
+
+  // Tamaño de lectura: escala la tipografía base (16 → 18 px); todo el diseño está en rem.
+  useEffect(() => {
+    document.documentElement.style.fontSize = profile?.textSize === 'grande' ? '112.5%' : '';
+  }, [profile?.textSize]);
 
   const closeAdd = useCallback(() => setAddStage(null), []);
   const closeForm = useCallback(() => setFoodForm(null), []);
@@ -125,7 +159,7 @@ export default function App() {
     );
   }
 
-  if (!ready || !profile || !goals || !foodsRaw || !recipesRaw || !supplementsRaw) {
+  if (!ready || !profile || !goals || !dayGoals || !foodsRaw || !recipesRaw || !supplementsRaw) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-charcoal text-golden">
         <Loader2 className="animate-spin" size={32} aria-label="Cargando" />
@@ -169,10 +203,15 @@ export default function App() {
             </button>
           </div>
 
-          {date === toDateKey() && <TodayBriefing profile={profile} goals={goals} />}
+          {hasAnyLog === false && <WelcomeCard
+              onAddMeal={() => setAddStage(stageForHour())}
+              onAddWater={() => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: 250 }).then(() => setToast('💧 +250 ml registrados'))}
+            />}
+          {date === toDateKey() && hasAnyLog && <TodayBriefing profile={profile} goals={goals} />}
+          {date === toDateKey() && hasAnyLog && <CheckInNotice goals={goals} onOpen={() => setTab('progreso')} />}
           {date === toDateKey() && <ReminderPills profile={profile} supplements={supplements} onTaken={() => setToast('💊 Creatina marcada como tomada')} onLoadStage={setAddStage} />}
 
-          <DailySummaryCard consumed={consumed} goals={goals} />
+          <DailySummaryCard consumed={consumed} goals={dayGoals} trainingExtra={trainingExtra} />
 
           <div className="flex flex-col gap-3">
             {MEAL_STAGES.map((stage) => (
@@ -183,8 +222,13 @@ export default function App() {
                 yesterdayEntries={yesterdayEntries.filter((e) => e.stage === stage.id && !e.supplementLogId)}
                 unitByFoodId={unitByFoodId}
                 onAdd={setAddStage}
-                onDelete={(id) => db.entries.delete(id)}
                 onCopyYesterday={copyYesterday}
+                onActions={(list, title) => setEntryActions({ entries: list, title, date })}
+                habit={habits.get(stage.id)}
+                onAddHabit={async (h) => {
+                  await db.entries.bulkAdd(cloneEntries(h.entries, date, h.stage, defaultTimeForStage(h.stage)));
+                  setToast(`Agregado tu ${stage.label.toLowerCase()} habitual (${h.calories} kcal)`);
+                }}
               />
             ))}
           </div>
@@ -197,7 +241,7 @@ export default function App() {
             sex={profile.sex}
             onOpenEditor={(initial, scan) => setSuppEditor({ initial, scan })}
           />
-          <SmartSuggestions goals={goals} consumed={consumed} foods={foods} />
+          <SmartSuggestions goals={dayGoals} consumed={consumed} foods={foods} />
         </div>
       )}
 
@@ -209,6 +253,7 @@ export default function App() {
           onCreate={(draft) => setFoodForm({ draft: draft ?? null })}
           onEditRecipe={(recipe) => setRecipeForm({ recipe })}
           onCreateRecipe={openRecipeCreator}
+          onImportShared={setImportDraft}
         />
       )}
 
@@ -242,7 +287,7 @@ export default function App() {
         <WorkoutsView profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} foods={foods} recipes={recipes} supplements={supplements} />
       )}
 
-      {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} onOpenProfile={() => setTab('perfil')} />}
+      {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} onOpenProfile={() => setTab('perfil')} onGoToday={() => { setTab('diario'); setDate(toDateKey()); setAddStage(stageForHour()); }} />}
 
       {tab === 'perfil' && <ProfileGoalsView profile={profile} goals={goals} />}
 
@@ -280,6 +325,8 @@ export default function App() {
           setFoodForm({ draft, notice });
         }}
       />
+      <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} />
+      <ImportFoodSheet draft={importDraft} onClose={() => setImportDraft(null)} onDone={setToast} />
       <UpdateBanner />
       <ReminderRunner profile={profile} supplements={supplements} />
       {toast && (
@@ -288,6 +335,19 @@ export default function App() {
         </div>
       )}
     </MobileShell>
+  );
+}
+
+/** Aviso discreto en Hoy cuando hay un check-in semanal pendiente (desaparece al resolverlo, por 7 días). */
+function CheckInNotice({ goals, onOpen }: { goals: GoalResult; onOpen: () => void }) {
+  const data = useWeeklyCheckIn(goals);
+  if (!data?.result.available) return null;
+  return (
+    <button type="button" onClick={onOpen} className="flex min-h-[44px] w-full items-center gap-2 rounded-full border border-golden/60 bg-surface px-3 text-left text-sm text-cream">
+      <span aria-hidden>📊</span>
+      <span className="min-w-0 flex-1 truncate">Check-in semanal disponible</span>
+      <span className="shrink-0 font-bold text-golden">Ver</span>
+    </button>
   );
 }
 

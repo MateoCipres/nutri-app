@@ -39,13 +39,16 @@ export function scaleRecipe(recipe: SavedRecipe, multiplier: number): { macros: 
     protein: round1(i.protein * multiplier),
     carbs: round1(i.carbs * multiplier),
     fat: round1(i.fat * multiplier),
+    ...(i.fiber != null ? { fiber: round1(i.fiber * multiplier) } : {}),
   }));
+  const fiberParts = ingredients.filter((i) => i.fiber != null);
   return {
     macros: {
       calories: Math.round(recipe.totalCalories * multiplier),
       protein: round1(recipe.totalProtein * multiplier),
       carbs: round1(recipe.totalCarbs * multiplier),
       fat: round1(recipe.totalFat * multiplier),
+      ...(fiberParts.length ? { fiber: round1(fiberParts.reduce((a, i) => a + (i.fiber ?? 0), 0)) } : {}),
     },
     totalGramsOrMl: round1(recipe.totalGramsOrMl * multiplier),
     ingredients,

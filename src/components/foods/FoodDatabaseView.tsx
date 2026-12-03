@@ -1,3 +1,4 @@
+import { decodeFoodShare } from '../../utils/foodShare';
 import { searchFoods } from '../../utils/foodSearch';
 import { useMemo, useState, type FormEvent } from 'react';
 import { AlertCircle, Download, Globe, Loader2, Plus, Search } from 'lucide-react';
@@ -12,6 +13,8 @@ interface FoodDatabaseViewProps {
   onCreate: (draft?: FoodDraft) => void;
   onEditRecipe: (recipe: SavedRecipe) => void;
   onCreateRecipe: () => void;
+  /** Producto compartido por otro usuario (enlace o código ya validado). */
+  onImportShared?: (draft: FoodDraft) => void;
 }
 
 type Mode = 'mine' | 'recipes' | 'online';
@@ -34,7 +37,7 @@ const blankDraft: FoodDraft = {
   source: 'manual',
 };
 
-export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecipe, onCreateRecipe }: FoodDatabaseViewProps) {
+export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecipe, onCreateRecipe, onImportShared }: FoodDatabaseViewProps) {
   const [mode, setMode] = useState<Mode>('mine');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -207,6 +210,34 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
           </ul>
         </div>
       )}
+      {onImportShared && <ImportSharedField onImport={onImportShared} />}
     </div>
+  );
+}
+
+function ImportSharedField({ onImport }: { onImport: (draft: FoodDraft) => void }) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    try {
+      onImport(decodeFoodShare(code));
+      setCode('');
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  return (
+    <details className="card p-3">
+      <summary className="min-h-[36px] cursor-pointer py-1.5 text-sm font-semibold text-cream">Importar producto compartido</summary>
+      <p className="mt-1 text-xs text-creamMuted">Pegá el enlace que te mandaron por WhatsApp (sirve si el enlace se abrió en el navegador y no en la app).</p>
+      <div className="mt-2 flex gap-2">
+        <input className="field min-w-0 flex-1" aria-label="Enlace o código del producto" placeholder="https://…/?importFood=…" value={code} onChange={(e) => setCode(e.target.value)} />
+        <button type="button" className="btn-primary shrink-0" disabled={!code.trim()} onClick={submit}>
+          Importar
+        </button>
+      </div>
+      {error && <p className="mt-2 text-sm text-[#D97706]">{error}</p>}
+    </details>
   );
 }

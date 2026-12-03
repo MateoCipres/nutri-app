@@ -20,6 +20,8 @@ export interface FoodItem {
   protein: number;
   carbs: number;
   fat: number;
+  /** v7: fibra dietética por baseAmount (opcional; alimentos viejos no la tienen). */
+  fiber?: number;
   portions: CustomPortion[];
   source: 'manual' | 'ocr' | 'openfoodfacts' | 'usda';
   createdAt: number;
@@ -39,6 +41,8 @@ export interface MealEntry {
   protein: number;
   carbs: number;
   fat: number;
+  /** v7: fibra en gramos del registro (opcional). */
+  fiber?: number;
   /** Sólo para comidas combinadas: receta de origen e ingredientes ya escalados. */
   recipeId?: number;
   ingredients?: RecipeIngredient[];
@@ -55,6 +59,7 @@ export interface RecipeIngredient {
   protein: number;
   carbs: number;
   fat: number;
+  fiber?: number;
 }
 
 export interface SavedRecipe {
@@ -141,6 +146,33 @@ export interface UserProfile {
   goalStartWeightKg?: number;
   /** Recordatorios locales (campo opcional: no cambia el esquema). */
   reminders?: ReminderSettings;
+  /** v7: ciclado calórico (más calorías los días con entreno registrado). */
+  calorieCycling?: CalorieCycling;
+  /** v7: tamaño de lectura. */
+  textSize?: 'normal' | 'grande';
+}
+
+export interface CalorieCycling {
+  enabled: boolean;
+  mode: 'kcal' | 'pct';
+  /** kcal extra o porcentaje extra sobre la meta, según `mode`. */
+  value: number;
+}
+
+export const DEFAULT_CALORIE_CYCLING: CalorieCycling = { enabled: false, mode: 'kcal', value: 200 };
+
+/** v7: historial de check-ins semanales adaptativos. */
+export interface CheckInRecord {
+  id?: number;
+  date: string;
+  daysLogged: number;
+  avgIntake: number;
+  kgPerWeek: number;
+  estimatedTdee: number;
+  previousTarget: number;
+  adjustment: number;
+  decision: 'aplicado' | 'mantenido';
+  createdAt: number;
 }
 
 export interface ReminderSettings {
@@ -174,6 +206,8 @@ export interface Macros {
   protein: number;
   carbs: number;
   fat: number;
+  /** Fibra en gramos, sólo si el alimento la informa. */
+  fiber?: number;
 }
 
 /** Alimento en edición (formulario, importación de API u OCR) antes de guardarse. */

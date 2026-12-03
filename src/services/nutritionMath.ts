@@ -30,7 +30,7 @@ const ZERO: Macros = { calories: 0, protein: 0, carbs: 0, fat: 0 };
 // ---------------------------------------------------------------------------
 
 export function calculateMacrosForGrams(
-  food: Pick<FoodItem, 'baseAmount' | 'calories' | 'protein' | 'carbs' | 'fat'>,
+  food: Pick<FoodItem, 'baseAmount' | 'calories' | 'protein' | 'carbs' | 'fat' | 'fiber'>,
   totalGramsOrMl: number,
 ): Macros {
   if (!(food.baseAmount > 0) || !(totalGramsOrMl > 0)) return { ...ZERO };
@@ -40,12 +40,14 @@ export function calculateMacrosForGrams(
     protein: Number((food.protein * factor).toFixed(1)),
     carbs: Number((food.carbs * factor).toFixed(1)),
     fat: Number((food.fat * factor).toFixed(1)),
+    // La fibra sólo aparece si el alimento la informa (los viejos no la tienen).
+    ...(food.fiber != null ? { fiber: Number((food.fiber * factor).toFixed(1)) } : {}),
   };
 }
 
 /** (valorBase / baseAmount) * (portion.gramsOrMl * N) */
 export function calculatePortionMacros(
-  food: Pick<FoodItem, 'baseAmount' | 'calories' | 'protein' | 'carbs' | 'fat'>,
+  food: Pick<FoodItem, 'baseAmount' | 'calories' | 'protein' | 'carbs' | 'fat' | 'fiber'>,
   portion: Pick<CustomPortion, 'gramsOrMl'>,
   quantity: number,
 ): Macros {
@@ -62,12 +64,33 @@ export function sumMacros(items: Macros[]): Macros {
     }),
     { ...ZERO },
   );
+  const withFiber = items.filter((m) => m.fiber != null);
   return {
     calories: Math.round(total.calories),
     protein: round1(total.protein),
     carbs: round1(total.carbs),
     fat: round1(total.fat),
+    ...(withFiber.length ? { fiber: round1(withFiber.reduce((a, m) => a + (m.fiber ?? 0), 0)) } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Fibra y ciclado calórico
+// ---------------------------------------------------------------------------
+
+/** IOM / OMS: 14 g de fibra por cada 1.000 kcal de la meta. */
+export const fiberTargetFor = (targetCalories: number): number => Math.round((14 * targetCalories) / 1000);
+
+/** Extra del día con entreno: kcal fijas o % de la meta; todo el extra va a carbohidratos. */
+export function cyclingExtra(targetCalories: number, c: { enabled: boolean; mode: 'kcal' | 'pct'; value: number } | undefined): number {
+  if (!c?.enabled || !(c.value > 0)) return 0;
+  const raw = c.mode === 'pct' ? (targetCalories * Math.min(c.value, 30)) / 100 : Math.min(c.value, 800);
+  return Math.round(raw / 10) * 10;
+}
+
+export function applyCalorieCycling<T extends { targetCalories: number; targetCarbs: number }>(goals: T, extra: number): T {
+  if (!(extra > 0)) return goals;
+  return { ...goals, targetCalories: goals.targetCalories + extra, targetCarbs: goals.targetCarbs + Math.round(extra / 4) };
 }
 
 /** "1 cucharada" × 2 → "2 cucharadas"; "1 banana mediana" × 2 → "2 bananas medianas". */

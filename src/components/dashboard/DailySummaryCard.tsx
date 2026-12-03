@@ -1,10 +1,13 @@
-import { evaluateDailyBalance, type BalanceStatus, type GoalResult } from '../../services/nutritionMath';
+import { Dumbbell } from 'lucide-react';
+import { evaluateDailyBalance, fiberTargetFor, type BalanceStatus, type GoalResult } from '../../services/nutritionMath';
 import type { Macros } from '../../types/nutrition';
 import { fmt } from '../../utils/helpers';
 
 interface DailySummaryCardProps {
   consumed: Macros;
   goals: GoalResult;
+  /** kcal extra del ciclado calórico (día con entreno registrado); ya incluidas en goals. */
+  trainingExtra?: number;
 }
 
 export const BADGE_STYLES: Record<BalanceStatus, string> = {
@@ -30,7 +33,9 @@ function ProgressBar({ value, max, color, label }: { value: number; max: number;
   );
 }
 
-export function DailySummaryCard({ consumed, goals }: DailySummaryCardProps) {
+export function DailySummaryCard({ consumed, goals, trainingExtra = 0 }: DailySummaryCardProps) {
+  const fiberTarget = fiberTargetFor(goals.targetCalories - trainingExtra);
+  const fiber = consumed.fiber ?? 0;
   const balance = evaluateDailyBalance(consumed.calories, goals.tdee);
   const remaining = goals.targetCalories - consumed.calories;
 
@@ -64,6 +69,11 @@ export function DailySummaryCard({ consumed, goals }: DailySummaryCardProps) {
       <div className="mt-3">
         <ProgressBar value={consumed.calories} max={goals.targetCalories} color="bg-golden" label="Progreso de calorías" />
       </div>
+      {trainingExtra > 0 && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-golden">
+          <Dumbbell size={14} className="shrink-0" /> Día de entreno: +{trainingExtra} kcal (en carbohidratos)
+        </p>
+      )}
 
       <div className="mt-4">
         <div className="mb-1 flex items-baseline justify-between text-sm">
@@ -91,6 +101,16 @@ export function DailySummaryCard({ consumed, goals }: DailySummaryCardProps) {
           </dd>
         </div>
       </dl>
+
+      <div className="mt-3">
+        <div className="mb-1 flex items-baseline justify-between text-xs">
+          <span className="font-semibold text-cream">Fibra</span>
+          <span className="tabular-nums text-creamMuted">
+            <span className="font-bold text-cream">{fmt(fiber)}</span> / {fiberTarget} g
+          </span>
+        </div>
+        <ProgressBar value={fiber} max={fiberTarget} color="bg-creamMuted" label="Progreso de fibra" />
+      </div>
 
       <div className={`mt-4 rounded-2xl border px-3 py-2 ${BADGE_STYLES[balance.status]}`} aria-live="polite">
         <p className="text-sm font-bold leading-snug">{balance.title}</p>

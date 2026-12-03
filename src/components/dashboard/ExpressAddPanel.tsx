@@ -1,15 +1,15 @@
-import { useState } from 'react';
-import { Loader2, Mic, Plus, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, Loader2, Mic, Plus, Sparkles } from 'lucide-react';
 import { db } from '../../db/database';
-import { askGeminiTextJson } from '../../services/ocrService';
-import { EXPRESS_PROMPT, itemsFromAi, macrosFor, parseExpressText, type ExpressItem } from '../../utils/naturalLanguageParser';
+import { askGeminiJson, askGeminiTextJson, compressImageToBase64 } from '../../services/ocrService';
+import { EXPRESS_PROMPT, itemsFromAi, macrosFor, parseExpressText, PLATE_PROMPT, type ExpressItem } from '../../utils/naturalLanguageParser';
 import type { FoodItem, MealEntry, MealStage } from '../../types/nutrition';
 
 interface Row extends ExpressItem {
   key: string;
   checked: boolean;
   /** Macros por gramo para recalcular ítems de la IA al cambiar los gramos. */
-  perGram: { calories: number; protein: number; carbs: number; fat: number } | null;
+  perGram: { calories: number; protein: number; carbs: number; fat: number; fiber?: number } | null;
 }
 
 interface ExpressAddPanelProps {
@@ -20,6 +20,10 @@ interface ExpressAddPanelProps {
   time: string;
   apiKey?: string;
   onDone: () => void;
+  /** Texto compartido desde otra app (Web Share Target): se pega listo para analizar. */
+  initialText?: string;
+  /** Foto compartida desde otra app: se analiza apenas se abre. */
+  initialPhoto?: File | null;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -31,14 +35,15 @@ function toRows(items: ExpressItem[]): Row[] {
     checked: it.source !== 'sin-coincidencia' && it.grams > 0,
     perGram:
       it.source === 'ia' && it.grams > 0
-        ? { calories: it.calories / it.grams, protein: it.protein / it.grams, carbs: it.carbs / it.grams, fat: it.fat / it.grams }
+        ? { calories: it.calories / it.grams, protein: it.protein / it.grams, carbs: it.carbs / it.grams, fat: it.fat / it.grams, ...(it.fiber != null ? { fiber: it.fiber / it.grams } : {}) }
         : null,
   }));
 }
 
 /** Carga Express: una frase → varios alimentos. Con API Key usa Gemini; sin ella, el parser local con tu base. */
-export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, onDone }: ExpressAddPanelProps) {
-  const [text, setText] = useState('');
+export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto }: ExpressAddPanelProps) {
+  const [text, setText] = useState(initialText ?? '');
+  const photoInput = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,12 +74,49 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
     }
   }
 
+  async function analyzePhoto(file: File) {
+    setNotice(null);
+    if (!apiKey) {
+      setNotice('La foto al plato necesita una API Key de Gemini (Perfil). Sin clave, usá "A ojo 🍽️" o describí el plato con texto: se interpreta offline.');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setNotice('Estás sin conexión: usá "A ojo 🍽️" o describí el plato con texto (funciona offline).');
+      return;
+    }
+    setBusy(true);
+    try {
+      const dataUrl = await compressImageToBase64(file, 'longest');
+      const items = itemsFromAi(await askGeminiJson(PLATE_PROMPT, dataUrl, apiKey), foods);
+      setRows(toRows(items));
+      if (!items.length) setNotice('No reconocí comida en la foto. Probá con otra toma, desde arriba y con buena luz.');
+    } catch (err) {
+      setNotice(`No se pudo analizar la foto (${(err as Error).message}). Probá "A ojo 🍽️" o describilo con texto.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const sharedPhotoDone = useRef(false);
+  useEffect(() => {
+    if (initialPhoto && !sharedPhotoDone.current) {
+      sharedPhotoDone.current = true;
+      void analyzePhoto(initialPhoto);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPhoto]);
+
   function setGrams(key: string, grams: number) {
     setRows((rs) =>
       (rs ?? []).map((r) => {
         if (r.key !== key) return r;
         const g = Math.max(0, Math.round(grams));
-        const m = r.food ? macrosFor(r.food, g) : r.perGram ? { calories: Math.round(r.perGram.calories * g), protein: r1(r.perGram.protein * g), carbs: r1(r.perGram.carbs * g), fat: r1(r.perGram.fat * g) } : null;
+        const pg = r.perGram;
+        const m = r.food
+          ? macrosFor(r.food, g)
+          : pg
+            ? { calories: Math.round(pg.calories * g), protein: r1(pg.protein * g), carbs: r1(pg.carbs * g), fat: r1(pg.fat * g), ...(pg.fiber != null ? { fiber: r1(pg.fiber * g) } : {}) }
+            : null;
         return { ...r, grams: g, ...(m ?? {}) };
       }),
     );
@@ -99,6 +141,7 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
       protein: r.protein,
       carbs: r.carbs,
       fat: r.fat,
+      ...(r.fiber != null ? { fiber: r.fiber } : {}),
     }));
     try {
       await db.entries.bulkAdd(entries);
@@ -122,10 +165,27 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
           onChange={(e) => setText(e.target.value)}
         />
       </label>
-      <button type="button" className="btn-primary w-full" onClick={analyze} disabled={busy || !text.trim()}>
-        {busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
-        {busy ? 'Analizando…' : 'Analizar'}
-      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="btn-primary" onClick={analyze} disabled={busy || !text.trim()}>
+          {busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
+          {busy ? 'Analizando…' : 'Analizar'}
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => photoInput.current?.click()} disabled={busy}>
+          <Camera size={18} /> Foto al plato 📷
+        </button>
+      </div>
+      {/* Sin "capture": el celular ofrece cámara o galería. */}
+      <input
+        ref={photoInput}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void analyzePhoto(f);
+        }}
+      />
       <p className="flex items-center gap-1.5 text-xs text-creamMuted">
         <Mic size={14} /> {apiKey ? 'Se interpreta con Gemini; si falla, con tu base offline.' : 'Se interpreta offline con los alimentos de tu base.'}
       </p>

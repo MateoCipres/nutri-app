@@ -81,6 +81,7 @@ async function searchOpenFoodFacts(query: string): Promise<OnlineFoodResult[]> {
           protein: round1(num(n['proteins_100g'])),
           carbs: round1(num(n['carbohydrates_100g'])),
           fat: round1(num(n['fat_100g'])),
+          ...(n['fiber_100g'] != null ? { fiber: round1(num(n['fiber_100g'])) } : {}),
           portions: [],
           source: 'openfoodfacts' as const,
         },
@@ -226,6 +227,8 @@ async function searchUsda(query: string): Promise<OnlineFoodResult[]> {
         protein: round1(get(1003)),
         carbs: round1(get(1005)),
         fat: round1(get(1004)),
+        // 1079 = Fiber, total dietary
+        ...(f.foodNutrients?.some((x) => x.nutrientId === 1079) ? { fiber: round1(get(1079)) } : {}),
         portions: [],
         source: 'usda' as const,
       },
@@ -280,6 +283,7 @@ export async function lookupBarcode(rawBarcode: string): Promise<FoodDraft> {
     protein: round1(num(n['proteins_100g'])),
     carbs: round1(num(n['carbohydrates_100g'])),
     fat: round1(num(n['fat_100g'])),
+    ...(n['fiber_100g'] != null ? { fiber: round1(num(n['fiber_100g'])) } : {}),
     portions: [],
     source: 'openfoodfacts',
   };
