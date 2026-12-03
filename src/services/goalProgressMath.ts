@@ -102,10 +102,14 @@ export interface DayDot {
   totals?: DayTotals;
 }
 
-/** Día cumplido: calorías dentro de ±150 kcal del objetivo (sumando lo quemado) y al menos 90% de la proteína. */
+/**
+ * Día cumplido: calorías dentro de ±150 kcal del objetivo y al menos 90% de la proteína.
+ * Si hubo entreno, lo quemado amplía el margen hacia arriba (podés comerlo), pero nunca exige comerlo:
+ * un día con entreno no puede fallar si el mismo día sin entreno habría estado bien.
+ */
 export function isDayOnTarget(t: DayTotals, targetCalories: number, targetProtein: number): boolean {
-  const effectiveTarget = targetCalories + (t.burned ?? 0);
-  return Math.abs(t.calories - effectiveTarget) <= 150 && t.protein >= targetProtein * 0.9;
+  const burned = Math.max(0, t.burned ?? 0);
+  return t.calories >= targetCalories - 150 && t.calories <= targetCalories + burned + 150 && t.protein >= targetProtein * 0.9;
 }
 
 export function buildGoalDots(params: {
@@ -207,10 +211,18 @@ export function generateYesterdayFeedback(i: FeedbackInput): YesterdayFeedback {
     };
   }
 
-  const effectiveTarget = i.targetCalories + (y.burned ?? 0);
+  const burned = Math.max(0, Math.round(y.burned ?? 0));
+  const effectiveTarget = i.targetCalories + burned;
   const diff = kcal - effectiveTarget;
   const kcalOk =
-    i.goalType === 'superavit' ? diff >= -150 : i.goalType === 'deficit' ? diff <= 150 : Math.abs(diff) <= 150;
+    i.goalType === 'superavit'
+      ? diff >= -150
+      : i.goalType === 'deficit'
+        ? diff <= 150
+        : kcal >= i.targetCalories - 150 && diff <= 150;
+  // Con entreno, la meta del día es objetivo + lo quemado: se muestra como pastilla aparte.
+  const withBurn = (pills: string[]) => (burned > 0 ? [...pills.slice(0, -1), `Entreno: −${burned} kcal`, pills[pills.length - 1]] : pills);
+  const burnNote = burned > 0 ? ` (tu meta ayer era ${effectiveTarget} kcal contando las ${burned} kcal del entreno)` : '';
   const proteinOk = y.protein >= i.targetProtein * 0.9;
   const waterOk = i.waterGoalMl <= 0 || y.waterMl >= i.waterGoalMl * 0.7;
 
@@ -218,16 +230,16 @@ export function generateYesterdayFeedback(i: FeedbackInput): YesterdayFeedback {
   if (!kcalOk) {
     let message: string;
     if (i.goalType === 'superavit') {
-      message = `Ayer cerraste en ${kcal} kcal (${Math.abs(diff)} kcal por debajo de tu superávit). Si comés de menos, la balanza no va a subir; no pasa nada por un día, hoy recuperamos el ritmo arrancando fuerte con el desayuno.`;
+      message = `Ayer cerraste en ${kcal} kcal, ${Math.abs(diff)} kcal por debajo de tu superávit${burnNote}. Si comés de menos, la balanza no va a subir; no pasa nada por un día, hoy recuperamos el ritmo arrancando fuerte con el desayuno.`;
     } else if (i.goalType === 'deficit') {
-      message = `Ayer te pasaste por ${diff} kcal de tu límite. Un desliz no arruina todo el proceso, pero suma días al calendario; hoy volvé a tu plan normal sin intentar compensar pasando hambre.`;
+      message = `Ayer te pasaste por ${diff} kcal de tu límite${burnNote}. Un desliz no arruina todo el proceso, pero suma días al calendario; hoy volvé a tu plan normal sin intentar compensar pasando hambre.`;
     } else {
       message =
         diff > 0
-          ? `Ayer cerraste en ${kcal} kcal, ${diff} por encima de tu mantenimiento. No pasa nada por un día: hoy volvé a tus ${i.targetCalories} kcal sin compensar de más.`
-          : `Ayer cerraste en ${kcal} kcal, ${Math.abs(diff)} por debajo de tu mantenimiento. Hoy intentá llegar a tus ${i.targetCalories} kcal para sostener tu peso.`;
+          ? `Ayer cerraste en ${kcal} kcal, ${diff} por encima de tu mantenimiento${burnNote}. No pasa nada por un día: hoy volvé a tus ${i.targetCalories} kcal sin compensar de más.`
+          : `Ayer cerraste en ${kcal} kcal, ${i.targetCalories - kcal} por debajo de tu mantenimiento. Hoy intentá llegar a tus ${i.targetCalories} kcal para sostener tu peso.`;
     }
-    return { scenario: 'C', tone: 'adjust', icon: 'compass', title: 'Ajustemos el rumbo', message, pills: [...basePills, 'Recalculado'] };
+    return { scenario: 'C', tone: 'adjust', icon: 'compass', title: 'Ajustemos el rumbo', message, pills: withBurn([...basePills, 'Recalculado']) };
   }
 
   // B — calorías bien, pero faltó proteína o agua
@@ -238,7 +250,7 @@ export function generateYesterdayFeedback(i: FeedbackInput): YesterdayFeedback {
       icon: 'flame',
       title: 'Buen cierre, falta proteína',
       message: `Buen cierre calórico ayer (${kcal} kcal), pero te quedaste corto con la proteína (${prot}g de ${i.targetProtein}g). Hoy ajustá un scoop o una porción extra para cuidar el músculo.`,
-      pills: [...basePills, '+1 día ganado'],
+      pills: withBurn([...basePills, '+1 día ganado']),
     };
   }
   if (!waterOk) {
@@ -248,7 +260,7 @@ export function generateYesterdayFeedback(i: FeedbackInput): YesterdayFeedback {
       icon: 'flame',
       title: 'Buen día, falta agua',
       message: `Cumpliste calorías (${kcal} kcal) y proteína (${prot}g), pero tomaste ${(y.waterMl / 1000).toFixed(1).replace('.', ',')} L de ${(i.waterGoalMl / 1000).toFixed(1).replace('.', ',')} L. Hoy tené una botella a mano desde temprano.`,
-      pills: [...basePills, '+1 día ganado'],
+      pills: withBurn([...basePills, '+1 día ganado']),
     };
   }
 
@@ -259,6 +271,6 @@ export function generateYesterdayFeedback(i: FeedbackInput): YesterdayFeedback {
     icon: 'trophy',
     title: '¡Día excelente!',
     message: `¡Tremendo día ayer! Cumpliste tus ${kcal} kcal y metiste ${prot}g de proteína. Así se construye el resultado: ya tachaste un puntito más${goalLine}.`,
-    pills: [...basePills, '+1 día ganado'],
+    pills: withBurn([...basePills, '+1 día ganado']),
   };
 }

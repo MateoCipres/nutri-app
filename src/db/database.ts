@@ -10,6 +10,7 @@ import {
   type UserProfile,
   type WaterLog,
   type WeightLog,
+  type WorkoutLog,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -21,6 +22,7 @@ export class NutritionDB extends Dexie {
   supplements!: Table<Supplement, number>;
   supplementLogs!: Table<SupplementLog, number>;
   weightLogs!: Table<WeightLog, number>;
+  workoutLogs!: Table<WorkoutLog, number>;
 
   constructor() {
     super('nutri-app');
@@ -58,6 +60,8 @@ export class NutritionDB extends Dexie {
       );
     // v5: perfil con fecha y peso de inicio del objetivo (campos opcionales, sin cambios de índices).
     this.version(5).stores({});
+    // v6: tabla nueva de entrenamientos. No modifica ninguna tabla existente.
+    this.version(6).stores({ workoutLogs: '++id, date, activity' });
   }
 }
 
@@ -91,12 +95,13 @@ export interface BackupFile {
   supplements?: Supplement[];
   supplementLogs?: SupplementLog[];
   weightLogs?: WeightLog[];
+  workoutLogs?: WorkoutLog[];
 }
 
-const ALL_TABLES = () => [db.foods, db.entries, db.profile, db.recipes, db.waterLogs, db.supplements, db.supplementLogs, db.weightLogs];
+const ALL_TABLES = () => [db.foods, db.entries, db.profile, db.recipes, db.waterLogs, db.supplements, db.supplementLogs, db.weightLogs, db.workoutLogs];
 
 export async function exportBackup(): Promise<BackupFile> {
-  const [foods, entries, profile, recipes, waterLogs, supplements, supplementLogs, weightLogs] = await Promise.all(
+  const [foods, entries, profile, recipes, waterLogs, supplements, supplementLogs, weightLogs, workoutLogs] = await Promise.all(
     ALL_TABLES().map((t) => t.toArray()),
   );
   return {
@@ -111,6 +116,7 @@ export async function exportBackup(): Promise<BackupFile> {
     supplements: supplements as Supplement[],
     supplementLogs: supplementLogs as SupplementLog[],
     weightLogs: weightLogs as WeightLog[],
+    workoutLogs: workoutLogs as WorkoutLog[],
   };
 }
 
@@ -126,7 +132,8 @@ export async function importBackup(raw: string): Promise<{ foods: number; entrie
   }
   const d = data as BackupFile;
   await db.transaction('rw', ALL_TABLES(), async () => {
-    await Promise.all(ALL_TABLES().map((t) => t.clear()));
+    // Un respaldo anterior a v6 no trae entrenos: en ese caso se conservan los que ya hay.
+    await Promise.all(ALL_TABLES().filter((t) => t !== db.workoutLogs || d.workoutLogs).map((t) => t.clear()));
     await db.foods.bulkPut(d.foods);
     await db.entries.bulkPut(d.entries);
     await db.profile.bulkPut(d.profile.map((p) => ({ ...p, waterGoalMl: p.waterGoalMl ?? DEFAULT_WATER_GOAL_ML })));
@@ -135,6 +142,7 @@ export async function importBackup(raw: string): Promise<{ foods: number; entrie
     if (d.supplements) await db.supplements.bulkPut(d.supplements);
     if (d.supplementLogs) await db.supplementLogs.bulkPut(d.supplementLogs);
     if (d.weightLogs) await db.weightLogs.bulkPut(d.weightLogs);
+    if (d.workoutLogs) await db.workoutLogs.bulkPut(d.workoutLogs);
   });
   return { foods: d.foods.length, entries: d.entries.length };
 }

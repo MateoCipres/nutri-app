@@ -4,6 +4,7 @@ import { db } from '../db/database';
 import { averageRealDelta, computeGoalJourney, type DayTotals, type Journey } from '../services/goalProgressMath';
 import { sumMacros, type GoalResult } from '../services/nutritionMath';
 import type { UserProfile } from '../types/nutrition';
+import { mergeWorkoutBurn } from '../services/workoutMath';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 export interface GoalData {
@@ -33,17 +34,19 @@ export function useGoalData(profile: UserProfile, goals: GoalResult): GoalData {
   const lastWeight = useLiveQuery(() => db.weightLogs.orderBy('date').last(), []);
   const entries = useLiveQuery(() => db.entries.where('date').between(from, today, true, true).toArray(), [from, today]);
   const hasHistoryBefore = useLiveQuery(async () => (await db.entries.where('date').below(today).count()) > 0, [today]);
+  const workouts = useLiveQuery(() => db.workoutLogs.where('date').between(from, today, true, true).toArray(), [from, today]);
   const yesterdayWater = useLiveQuery(() => db.waterLogs.where('date').equals(yesterday).toArray(), [yesterday]);
 
   return useMemo(() => {
-    const byDate = new Map<string, DayTotals>();
+    const mealTotals = new Map<string, DayTotals>();
     const grouped = new Map<string, typeof entries>();
     for (const e of entries ?? []) grouped.set(e.date, [...(grouped.get(e.date) ?? []), e]);
     for (const [date, list] of grouped) {
       const m = sumMacros(list ?? []);
-      // Sin registro de entrenamientos todavía: calorías quemadas = 0.
-      byDate.set(date, { calories: m.calories, protein: m.protein, burned: 0 });
+      mealTotals.set(date, { calories: m.calories, protein: m.protein, burned: 0 });
     }
+    // Lo quemado en entrenos se suma sólo a días con comidas: los días sin entreno quedan igual.
+    const byDate = mergeWorkoutBurn(mealTotals, workouts ?? []);
 
     const lastSeven = Array.from({ length: 7 }, (_, i) => shiftDateKey(today, -(i + 1)))
       .map((d) => byDate.get(d))
@@ -76,7 +79,7 @@ export function useGoalData(profile: UserProfile, goals: GoalResult): GoalData {
       journey,
       hasHistoryBefore: hasHistoryBefore ?? false,
       yesterdayWaterMl: (yesterdayWater ?? []).reduce((a, w) => a + w.ml, 0),
-      loaded: entries !== undefined && hasHistoryBefore !== undefined && lastWeight !== undefined,
+      loaded: entries !== undefined && workouts !== undefined && hasHistoryBefore !== undefined && lastWeight !== undefined,
     };
-  }, [entries, hasHistoryBefore, yesterdayWater, lastWeight, profile, goals, today]);
+  }, [entries, workouts, hasHistoryBefore, yesterdayWater, lastWeight, profile, goals, today]);
 }

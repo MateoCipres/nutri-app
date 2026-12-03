@@ -168,3 +168,44 @@ export const ACTIVITY_LEVELS: { value: ActivityLevel; label: string; hint: strin
   { value: 1.55, label: 'Moderado', hint: '3–5 días de ejercicio por semana' },
   { value: 1.725, label: 'Intenso', hint: '6–7 días de ejercicio por semana' },
 ];
+
+// ---------------------------------------------------------------------------
+// v6: entrenamientos (tabla independiente; los días sin entreno no se registran)
+// ---------------------------------------------------------------------------
+
+export type WorkoutActivityId =
+  | 'pesas_moderado'
+  | 'pesas_vigoroso'
+  | 'circuito'
+  | 'hiit'
+  | 'correr'
+  | 'cinta_caminar'
+  | 'bici_fija'
+  | 'eliptico'
+  | 'remo'
+  | 'natacion'
+  | 'futbol'
+  | 'basquet'
+  | 'tenis'
+  | 'yoga'
+  | 'estiramiento';
+
+export interface WorkoutLog {
+  id?: number;
+  date: string;
+  /** Hora de inicio HH:mm (opcional). */
+  startTime?: string;
+  activity: WorkoutActivityId;
+  durationMin: number;
+  /** Calorías del reloj; si no se cargaron, estimación por MET. */
+  caloriesBurned: number;
+  caloriesSource: 'reloj' | 'met';
+  avgHr?: number;
+  maxHr?: number;
+  /** Esfuerzo percibido, escala de Borg CR-10 (1–10). */
+  rpe: number;
+  notes?: string;
+  /** Registro de agua creado desde la tarjeta de recuperación (evita sumarla dos veces). */
+  waterLogId?: number;
+  createdAt: number;
+}

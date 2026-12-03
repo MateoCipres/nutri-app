@@ -17,6 +17,7 @@ import { PhotoScannerModal, type ScannerMode } from './components/foods/PhotoSca
 import { RecipeFormModal } from './components/foods/RecipeFormModal';
 import { ProfileGoalsView } from './components/profile/ProfileGoalsView';
 import { ProgressHistoryView } from './components/progress/ProgressHistoryView';
+import { WorkoutsView } from './components/workouts/WorkoutsView';
 import { db } from './db/database';
 import { resolveGeminiApiKey, seedInitialData } from './db/seedData';
 import { resolveTargets, sumMacros } from './services/nutritionMath';
@@ -50,6 +51,7 @@ export default function App() {
   const entriesRaw = useLiveQuery(() => db.entries.where('date').equals(date).toArray(), [date]);
   const yesterdayRaw = useLiveQuery(() => db.entries.where('date').equals(yesterday).toArray(), [yesterday]);
   const waterRaw = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
+  const lastWeight = useLiveQuery(() => db.weightLogs.orderBy('date').last(), []);
   const suppLogsRaw = useLiveQuery(() => db.supplementLogs.where('date').equals(date).toArray(), [date]);
 
   const foods = useMemo(() => [...(foodsRaw ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es')), [foodsRaw]);
@@ -195,6 +197,10 @@ export default function App() {
             </p>
           </div>
         </div>
+      )}
+
+      {tab === 'entrenos' && (
+        <WorkoutsView profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} foods={foods} recipes={recipes} supplements={supplements} />
       )}
 
       {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} onOpenProfile={() => setTab('perfil')} />}
