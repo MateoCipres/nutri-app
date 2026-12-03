@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Dumbbell, Type } from 'lucide-react';
+import { Backpack, Dumbbell, Type } from 'lucide-react';
 import { db } from '../../db/database';
 import { cyclingExtra, parseLocaleNumber } from '../../services/nutritionMath';
 import { DEFAULT_CALORIE_CYCLING, type CalorieCycling, type UserProfile } from '../../types/nutrition';
@@ -123,6 +123,53 @@ export function ReadingSizeCard({ profile }: { profile: UserProfile }) {
           ))}
         </div>
       </div>
+    </section>
+  );
+}
+
+const WEEK = [
+  { d: 1, short: 'Lu', long: 'lunes', plural: 'lunes' },
+  { d: 2, short: 'Ma', long: 'martes', plural: 'martes' },
+  { d: 3, short: 'Mi', long: 'miércoles', plural: 'miércoles' },
+  { d: 4, short: 'Ju', long: 'jueves', plural: 'jueves' },
+  { d: 5, short: 'Vi', long: 'viernes', plural: 'viernes' },
+  { d: 6, short: 'Sá', long: 'sábado', plural: 'sábados' },
+  { d: 0, short: 'Do', long: 'domingo', plural: 'domingos' },
+];
+
+/** Días habituales fuera de casa (ej. domingos): Hoy muestra combos sin cocinar ni batidos. */
+export function OutOfHomeDaysCard({ profile }: { profile: UserProfile }) {
+  const days = profile.outOfHomeDays ?? [];
+  const toggle = (d: number) =>
+    patchProfile((cur) => {
+      const list = cur.outOfHomeDays ?? [];
+      return { outOfHomeDays: list.includes(d) ? list.filter((x) => x !== d) : [...list, d].sort() };
+    });
+  return (
+    <section className="card space-y-3 p-4" aria-label="Días fuera de casa">
+      <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
+        <Backpack size={16} className="text-golden" /> Días fuera de casa
+      </h2>
+      <p className="text-sm text-creamMuted">Esos días, Hoy te sugiere combos de kiosco, panadería, rotisería o asado para cubrir lo que falta sin cocinar.</p>
+      <div className="grid grid-cols-7 gap-1" role="group" aria-label="Días habituales fuera de casa">
+        {WEEK.map((w) => (
+          <button
+            key={w.d}
+            type="button"
+            aria-pressed={days.includes(w.d)}
+            aria-label={w.long}
+            onClick={() => toggle(w.d)}
+            className={`min-h-[44px] rounded-xl text-sm font-bold ${days.includes(w.d) ? 'bg-golden text-charcoal' : 'bg-surfaceHover text-creamMuted'}`}
+          >
+            {w.short}
+          </button>
+        ))}
+      </div>
+      {days.length > 0 && (
+        <p className="text-xs text-creamMuted">
+          Fuera de casa los {WEEK.filter((w) => days.includes(w.d)).map((w) => w.plural).join(', ')}.
+        </p>
+      )}
     </section>
   );
 }

@@ -5,6 +5,8 @@ import type { GoalData } from '../../hooks/useGoalData';
 import type { GoalResult } from '../../services/nutritionMath';
 import type { UserProfile } from '../../types/nutrition';
 import { formatThousands } from '../../services/progressMath';
+import { computeMilestones, type Milestone } from '../../utils/bodyMilestones';
+import { daysBetween } from '../../services/goalProgressMath';
 
 const DOT_CLASS: Record<DayDotStatus, string> = {
   completed: 'bg-golden',
@@ -52,10 +54,68 @@ function DotDetail({ dot, goals }: { dot: DayDot; goals: GoalResult }) {
   );
 }
 
+function MilestoneDetail({ m }: { m: Milestone }) {
+  return (
+    <div className="mt-3 space-y-1.5 rounded-xl border border-golden/50 bg-charcoal p-3 text-sm" role="status">
+      <p className="font-bold text-cream">
+        Hito {m.badge} · {m.title}
+      </p>
+      <div className="h-2 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={m.pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Avance del hito ${m.n}`}>
+        <div className="h-full rounded-full bg-golden" style={{ width: `${m.pct}%` }} />
+      </div>
+      <p className="text-cream tabular-nums">
+        {m.pct} % completado ·{' '}
+        {m.reached
+          ? `logrado${m.reachedDate ? ` el ${formatLongDate(m.reachedDate)}` : ''}`
+          : m.projectedDate
+            ? `fecha estimada: ${formatLongDate(m.projectedDate)}`
+            : 'con tu balance actual no avanza'}
+      </p>
+      <p className="text-xs text-creamMuted">Equivale a ~{fmtKg(m.thresholdKg)} de cambio desde el inicio.</p>
+      <p className="text-creamMuted">
+        <span className="font-semibold text-cream">Qué vas a notar:</span> {m.expect}
+      </p>
+      <p className="text-creamMuted">
+        <span className="font-semibold text-cream">Consejo:</span> {m.tip}
+      </p>
+      {m.slowedReason && <p className="text-xs font-semibold text-amber-300">⚠ {m.slowedReason}</p>}
+    </div>
+  );
+}
+
 /** Calendario de puntitos: un punto por día desde que arrancó el objetivo hasta la fecha estimada. */
 export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { profile: UserProfile; goals: GoalResult; goalData: GoalData; onSetGoal?: () => void }) {
   const [selected, setSelected] = useState<DayDot | null>(null);
+  const [selectedMilestone, setSelectedMilestone] = useState<Milestone | null>(null);
   const { journey } = goalData;
+
+  // Hitos fisiológicos: avanzan con el balance real acumulado y el volumen de fuerza registrado.
+  const milestones = useMemo(
+    () =>
+      profile.targetWeightKg != null && profile.goalStartDate
+        ? computeMilestones({
+            today: goalData.today,
+            goalStartDate: profile.goalStartDate,
+            startWeightKg: profile.goalStartWeightKg ?? goalData.currentWeightKg,
+            targetWeightKg: profile.targetWeightKg,
+            heightCm: profile.heightCm,
+            age: profile.age,
+            sex: profile.sex,
+            tdee: goals.tdee,
+            plannedDelta: goals.targetCalories - goals.tdee,
+            totalsByDate: goalData.totalsByDate,
+            workouts: goalData.workouts,
+          })
+        : null,
+    [profile, goals, goalData],
+  );
+  const markerByDate = useMemo(() => {
+    const m = new Map<string, Milestone>();
+    // Si dos hitos caen el mismo día, se marca el mayor (la lista de abajo muestra todos).
+    for (const ms of milestones?.milestones ?? []) if (ms.projectedDate) m.set(ms.projectedDate, ms);
+    return m;
+  }, [milestones]);
+  const farthest = Math.max(0, ...(milestones?.milestones ?? []).filter((m) => m.projectedDate && !m.reached).map((m) => daysBetween(goalData.today, m.projectedDate!)));
 
   const result = useMemo(
     () =>
@@ -67,9 +127,10 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
             totalsByDate: goalData.totalsByDate,
             targetCalories: goals.targetCalories,
             targetProtein: goals.targetProtein,
+            minFutureDays: farthest,
           })
         : null,
-    [journey, profile.goalStartDate, goalData.today, goalData.totalsByDate, goals.targetCalories, goals.targetProtein],
+    [journey, profile.goalStartDate, goalData.today, goalData.totalsByDate, goals.targetCalories, goals.targetProtein, farthest],
   );
 
   if (!journey || !result || profile.targetWeightKg == null) {
@@ -144,22 +205,80 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
       </div>
 
       <div className="mt-4 grid grid-cols-[repeat(15,minmax(0,1fr))] justify-items-center gap-y-2" role="list" aria-label="Días del objetivo">
-        {result.dots.map((dot) => (
-          <button
-            key={dot.date}
-            type="button"
-            role="listitem"
-            onClick={() => setSelected((s) => (s?.date === dot.date ? null : dot))}
-            aria-label={`Día ${dot.dayNumber}, ${shortDate(dot.date)}: ${STATUS_LABEL[dot.status]}`}
-            className="flex h-5 w-full items-center justify-center"
-          >
-            <span className={`block h-3 w-3 rounded-full ${DOT_CLASS[dot.status]} ${selected?.date === dot.date ? 'outline outline-2 outline-offset-2 outline-cream' : ''}`} />
-          </button>
-        ))}
+        {result.dots.map((dot) => {
+          const ms = markerByDate.get(dot.date);
+          return (
+            <button
+              key={dot.date}
+              type="button"
+              role="listitem"
+              onClick={() => {
+                if (ms) {
+                  setSelectedMilestone((s) => (s?.n === ms.n ? null : ms));
+                  setSelected(null);
+                } else {
+                  setSelected((s) => (s?.date === dot.date ? null : dot));
+                  setSelectedMilestone(null);
+                }
+              }}
+              aria-label={`Día ${dot.dayNumber}, ${shortDate(dot.date)}: ${STATUS_LABEL[dot.status]}${ms ? `. Hito ${ms.n}: ${ms.title}` : ''}`}
+              className="flex h-5 w-full items-center justify-center"
+            >
+              {ms ? (
+                <span
+                  className={`flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-golden text-[9px] font-black leading-none text-golden ${ms.reached ? 'bg-golden text-charcoal' : 'bg-charcoal'} ${selectedMilestone?.n === ms.n ? 'outline outline-2 outline-offset-1 outline-cream' : ''}`}
+                >
+                  {ms.badge}
+                </span>
+              ) : (
+                <span className={`block h-3 w-3 rounded-full ${DOT_CLASS[dot.status]} ${selected?.date === dot.date ? 'outline outline-2 outline-offset-2 outline-cream' : ''}`} />
+              )}
+            </button>
+          );
+        })}
       </div>
       {result.hiddenFuture > 0 && <p className="mt-2 text-center text-xs text-creamMuted">+ {formatThousands(result.hiddenFuture)} días más por delante</p>}
 
       {selected && <DotDetail dot={selected} goals={goals} />}
+
+      {milestones && (
+        <div className="mt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-creamMuted">Hitos de tu cuerpo</p>
+          <ul className="mt-2 grid grid-cols-2 gap-2">
+            {milestones.milestones.map((m) => (
+              <li key={m.n}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMilestone((s) => (s?.n === m.n ? null : m));
+                    setSelected(null);
+                  }}
+                  aria-pressed={selectedMilestone?.n === m.n}
+                  className={`flex min-h-[56px] w-full items-center gap-2 rounded-xl border p-2 text-left ${selectedMilestone?.n === m.n ? 'border-golden bg-golden/10' : 'border-line bg-charcoal'}`}
+                >
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-golden text-xs font-black ${m.reached ? 'bg-golden text-charcoal' : 'text-golden'}`}>
+                    {m.reached ? '✓' : m.badge}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold leading-tight text-cream">{m.reached ? 'Logrado' : m.projectedDate ? shortDate(m.projectedDate) : 'Sin fecha'}</span>
+                    <span className="block text-[11px] text-creamMuted tabular-nums">{m.pct} %</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {selectedMilestone && <MilestoneDetail m={selectedMilestone} />}
+          <p className="mt-2 text-[11px] leading-snug text-creamMuted">
+            Los hitos avanzan con tu balance real (
+            {milestones.rateSource === 'plan'
+              ? 'por ahora, el de tu plan'
+              : `${formatThousands(Math.abs(milestones.ratePerDay))} kcal/día ${milestones.ratePerDay >= 0 ? 'a favor del' : 'en contra del'} objetivo en las últimas 2 semanas`}
+            ): un día sin registrar
+            corre las fechas y compensar con el Sistema Escalera las acerca.
+            {milestones.direction === 'gain' && ` Fuerza registrada: ${milestones.strengthMinPerWeek} min/semana.`}
+          </p>
+        </div>
+      )}
 
       <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-creamMuted">
         {(['completed', 'off_target', 'missed', 'today', 'future'] as DayDotStatus[]).map((st) => (

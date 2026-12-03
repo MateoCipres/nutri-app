@@ -121,10 +121,12 @@ export function buildGoalDots(params: {
   targetProtein: number;
   /** Máximo de puntitos a dibujar (los futuros que sobren se informan aparte). */
   maxDots?: number;
+  /** Mostrar al menos estos días futuros (ej. hasta el hito más lejano). */
+  minFutureDays?: number;
 }): { dots: DayDot[]; hiddenFuture: number } {
-  const { journey, goalStartDate, today, totalsByDate, targetCalories, targetProtein, maxDots = 450 } = params;
+  const { journey, goalStartDate, today, totalsByDate, targetCalories, targetProtein, maxDots = 450, minFutureDays = 0 } = params;
   const pastCount = journey.daysElapsed;
-  const futureCount = journey.daysRemaining ?? 0;
+  const futureCount = Math.max(journey.daysRemaining ?? 0, minFutureDays);
   const dots: DayDot[] = [];
   for (let i = 0; i < pastCount; i++) {
     const date = shiftDateKey(goalStartDate, i);

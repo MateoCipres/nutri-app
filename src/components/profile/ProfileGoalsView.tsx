@@ -1,4 +1,4 @@
-import { CalorieCyclingCard, ReadingSizeCard } from './PreferenceCards';
+import { CalorieCyclingCard, OutOfHomeDaysCard, ReadingSizeCard } from './PreferenceCards';
 import { ModeSelectorCard } from '../clinical/ClinicalViews';
 import { MedicationManager } from '../clinical/Medication';
 import { ClipboardList, PencilLine } from 'lucide-react';
@@ -239,6 +239,7 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
       </section>
 
       <CalorieCyclingCard profile={profile} targetCalories={goals.targetCalories} />
+      <OutOfHomeDaysCard profile={profile} />
         </>
       )}
 

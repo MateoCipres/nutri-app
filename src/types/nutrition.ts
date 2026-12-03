@@ -167,6 +167,8 @@ export interface UserProfile {
   textSize?: 'normal' | 'grande';
   /** v9: modo de la app. Sin valor = estándar (entrenamiento). */
   appMode?: AppMode;
+  /** v10: días habituales fuera de casa (0 = domingo … 6 = sábado). */
+  outOfHomeDays?: number[];
 }
 
 export interface CalorieCycling {
@@ -393,4 +395,18 @@ export interface WellbeingLog {
   feeling: WellbeingFeeling;
   note?: string;
   createdAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// v10 · Sistema Escalera y días fuera de casa
+// ---------------------------------------------------------------------------
+
+/** Marcas de un día puntual (una fila por fecha). */
+export interface DayFlag {
+  id?: number;
+  date: string;
+  /** El usuario pausó el ajuste del Sistema Escalera para este día. */
+  ladderPaused?: boolean;
+  /** "Hoy estoy fuera de casa 🎒" (además de los días habituales del perfil). */
+  outOfHome?: boolean;
 }

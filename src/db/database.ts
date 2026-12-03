@@ -19,6 +19,7 @@ import {
   type Medication,
   type MedicationLog,
   type WellbeingLog,
+  type DayFlag,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -38,6 +39,7 @@ export class NutritionDB extends Dexie {
   medications!: Table<Medication, number>;
   medicationLogs!: Table<MedicationLog, number>;
   wellbeingLogs!: Table<WellbeingLog, number>;
+  dayFlags!: Table<DayFlag, number>;
 
   constructor() {
     super('nutri-app');
@@ -91,6 +93,8 @@ export class NutritionDB extends Dexie {
       medicationLogs: '++id, &[medicationId+date+time], date, medicationId',
       wellbeingLogs: '++id, date',
     });
+    // v10: marcas por día (pausa del Sistema Escalera, fuera de casa). Sólo una tabla nueva.
+    this.version(10).stores({ dayFlags: '++id, &date' });
   }
 }
 

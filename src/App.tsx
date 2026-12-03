@@ -1,3 +1,8 @@
+import { LadderCard } from './components/dashboard/LadderCard';
+import { OnTheGoCard } from './components/dashboard/OnTheGoCard';
+import { useDayFlag, useWeeklyLadder } from './hooks/useWeeklyLadder';
+import { applyLadder } from './utils/weeklyBalanceLadder';
+import { isOutOfHome } from './data/onTheGoReplacements';
 import { ClinicalToday } from './components/clinical/ClinicalToday';
 import { ClinicalProgressView, RecipesIdeasView } from './components/clinical/ClinicalViews';
 import { PlanWizard } from './components/clinical/PlanWizard';
@@ -175,7 +180,16 @@ export default function App() {
   const goals = useMemo(() => (profile ? resolveTargets(profile) : null), [profile]);
   const unitByFoodId = useMemo(() => new Map(foods.map((f) => [f.id!, f.unitType])), [foods]);
   const trainingExtra = goals && workoutsOnDay ? cyclingExtra(goals.targetCalories, profile?.calorieCycling) : 0;
-  const dayGoals = useMemo(() => (goals ? applyCalorieCycling(goals, trainingExtra) : null), [goals, trainingExtra]);
+  // Sistema Escalera (sólo modo Estándar y sólo para hoy): compensa la semana sobre la meta del día.
+  const ladder = useWeeklyLadder(profile, goals);
+  const isToday = date === toDateKey();
+  const ladderKcal = isToday && ladder ? ladder.kcalToday : 0;
+  const ladderProtein = isToday && ladder ? ladder.proteinToday : 0;
+  const dayGoals = useMemo(
+    () => (goals ? applyLadder(applyCalorieCycling(goals, trainingExtra), ladderKcal, ladderProtein) : null),
+    [goals, trainingExtra, ladderKcal, ladderProtein],
+  );
+  const todayFlag = useDayFlag(toDateKey());
   const habits = useMemo(
     () => new Map(MEAL_STAGES.map((s) => [s.id, habitRaw ? findHabitualMeal(habitRaw, s.id, date) : null])),
     [habitRaw, date],
@@ -285,7 +299,19 @@ export default function App() {
           {date === toDateKey() && hasAnyLog && <CheckInNotice goals={goals} onOpen={() => setTab('progreso')} />}
           {date === toDateKey() && <ReminderPills profile={profile} supplements={supplements} onTaken={() => setToast('💊 Creatina marcada como tomada')} onLoadStage={setAddStage} />}
 
+          {isToday && ladder && <LadderCard ladder={ladder} today={date} />}
+
           <DailySummaryCard consumed={consumed} goals={dayGoals} trainingExtra={trainingExtra} />
+
+          {isToday && todayFlag !== undefined && (
+            <OnTheGoCard
+              date={date}
+              active={isOutOfHome(date, profile.outOfHomeDays, !!todayFlag?.outOfHome)}
+              flaggedToday={!!todayFlag?.outOfHome}
+              remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
+              onAdded={setToast}
+            />
+          )}
 
           <div className="flex flex-col gap-3">
             {MEAL_STAGES.map((stage) => (

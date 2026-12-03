@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { averageRealDelta, computeGoalJourney, type DayTotals, type Journey } from '../services/goalProgressMath';
 import { sumMacros, type GoalResult } from '../services/nutritionMath';
-import type { UserProfile } from '../types/nutrition';
+import type { UserProfile, WorkoutLog } from '../types/nutrition';
 import { mergeWorkoutBurn } from '../services/workoutMath';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
@@ -21,6 +21,8 @@ export interface GoalData {
   journey: Journey | null;
   hasHistoryBefore: boolean;
   yesterdayWaterMl: number;
+  /** Entrenos desde el inicio del objetivo (para los hitos). */
+  workouts: WorkoutLog[];
   loaded: boolean;
 }
 
@@ -79,6 +81,7 @@ export function useGoalData(profile: UserProfile, goals: GoalResult): GoalData {
       journey,
       hasHistoryBefore: hasHistoryBefore ?? false,
       yesterdayWaterMl: (yesterdayWater ?? []).reduce((a, w) => a + w.ml, 0),
+      workouts: workouts ?? [],
       loaded: entries !== undefined && workouts !== undefined && hasHistoryBefore !== undefined && lastWeight !== undefined,
     };
   }, [entries, workouts, hasHistoryBefore, yesterdayWater, lastWeight, profile, goals, today]);
