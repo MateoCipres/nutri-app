@@ -14,6 +14,11 @@ import {
   type WorkoutLog,
   type CheckInRecord,
   type ShoppingItem,
+  type NutritionistPlan,
+  type PlanDay,
+  type Medication,
+  type MedicationLog,
+  type WellbeingLog,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -28,6 +33,11 @@ export class NutritionDB extends Dexie {
   workoutLogs!: Table<WorkoutLog, number>;
   checkIns!: Table<CheckInRecord, number>;
   shoppingItems!: Table<ShoppingItem, number>;
+  nutritionistPlans!: Table<NutritionistPlan, number>;
+  planDays!: Table<PlanDay, number>;
+  medications!: Table<Medication, number>;
+  medicationLogs!: Table<MedicationLog, number>;
+  wellbeingLogs!: Table<WellbeingLog, number>;
 
   constructor() {
     super('nutri-app');
@@ -72,6 +82,15 @@ export class NutritionDB extends Dexie {
     this.version(7).stores({ checkIns: '++id, date' });
     // v8: lista de compras. Porciones/peso cocido de recetas y stock de suplementos son campos opcionales.
     this.version(8).stores({ shoppingItems: '++id, supplementId, createdAt' });
+    // v9: Dieta Recetada y medicación. Sólo tablas nuevas; no se toca ningún registro existente.
+    // medicationLogs tiene un índice único por toma (medicamento + día + horario): una toma no se duplica.
+    this.version(9).stores({
+      nutritionistPlans: '++id, createdAt',
+      planDays: '++id, &date',
+      medications: '++id, createdAt',
+      medicationLogs: '++id, &[medicationId+date+time], date, medicationId',
+      wellbeingLogs: '++id, date',
+    });
   }
 }
 

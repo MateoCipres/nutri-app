@@ -1,0 +1,318 @@
+import { useEffect, useRef, useState } from 'react';
+import { Camera, FileText, Loader2, PencilLine, Plus, Save, Trash2, X } from 'lucide-react';
+import { BottomSheet } from '../layout/MobileShell';
+import { ClinicalDisclaimer } from './ClinicalDisclaimer';
+import { askGeminiMedia, compressImageToBase64 } from '../../services/ocrService';
+import { GROUP_LABELS, PRESCRIPTION_PROMPT, blankPlan, classifyGroup, planFromAi } from '../../services/planGenerator';
+import { savePlan } from '../../hooks/useClinical';
+import { parseLocaleNumber } from '../../services/nutritionMath';
+import type { NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
+
+interface PlanWizardProps {
+  open: boolean;
+  apiKey?: string;
+  /** Plan a editar (null = cargar uno nuevo). */
+  initial: NutritionistPlan | null;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}
+
+const MAX_PDF_BYTES = 15 * 1024 * 1024;
+
+const readAsDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error('No se pudo leer el archivo.'));
+    r.readAsDataURL(file);
+  });
+
+/** Asistente: subir la indicación (PDF o fotos) o cargarla a mano, revisar y confirmar. */
+export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWizardProps) {
+  const [step, setStep] = useState<'source' | 'loading' | 'review'>('source');
+  const [draft, setDraft] = useState<NutritionistPlan | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const pdfRef = useRef<HTMLInputElement>(null);
+  const photosRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setSaving(false);
+    if (initial) {
+      setDraft(structuredClone(initial));
+      setStep('review');
+    } else {
+      setDraft(null);
+      setStep('source');
+    }
+  }, [open, initial]);
+
+  async function read(files: File[], kind: 'pdf' | 'fotos') {
+    if (!files.length) return;
+    if (!apiKey) return setError('Para leer la indicación hace falta la API Key de Gemini (Perfil → Escáner con IA). Mientras tanto, cargala a mano.');
+    if (!navigator.onLine) return setError('Sin conexión no se puede leer la indicación. Probá más tarde o cargala a mano.');
+    setError(null);
+    setStep('loading');
+    try {
+      let urls: string[];
+      if (kind === 'pdf') {
+        const pdf = files[0];
+        if (pdf.type !== 'application/pdf') throw new Error('El archivo no es un PDF.');
+        if (pdf.size > MAX_PDF_BYTES) throw new Error('El PDF pesa más de 15 MB. Probá sacándole fotos a las hojas.');
+        urls = [await readAsDataUrl(pdf)];
+      } else {
+        // Cada foto se comprime a 1280 px como máximo (JPEG 0,8).
+        urls = await Promise.all(files.slice(0, 8).map((f) => compressImageToBase64(f, 'longest', 1280)));
+      }
+      const plan = planFromAi(await askGeminiMedia(PRESCRIPTION_PROMPT, urls, apiKey));
+      if (!plan.meals.length) throw new Error('No se encontraron comidas en la indicación. Revisá que se lea bien o cargala a mano.');
+      setDraft(plan);
+      setStep('review');
+    } catch (err) {
+      setError(`No se pudo leer la indicación: ${(err as Error).message}`);
+      setStep('source');
+    }
+  }
+
+  async function confirm() {
+    if (!draft) return;
+    const meals = draft.meals
+      .map((m) => ({ ...m, label: m.label.trim(), components: m.components.filter((c) => c.label.trim()) }))
+      .filter((m) => m.label && m.components.length);
+    if (!draft.name.trim()) return setError('Poné un nombre al plan.');
+    if (!meals.length) return setError('El plan necesita al menos una comida con un componente.');
+    setSaving(true);
+    try {
+      await savePlan({ ...draft, name: draft.name.trim(), meals, prohibited: draft.prohibited.map((p) => p.trim()).filter(Boolean) });
+      onSaved(initial ? 'Plan actualizado' : 'Plan cargado: ya tenés tu menú de hoy');
+      onClose();
+    } catch (err) {
+      setError(`No se pudo guardar: ${(err as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const footer =
+    step === 'review' && draft ? (
+      <button type="button" className="btn-primary w-full" disabled={saving} onClick={confirm}>
+        <Save size={18} /> {saving ? 'Guardando…' : 'Confirmar plan'}
+      </button>
+    ) : undefined;
+
+  return (
+    <BottomSheet open={open} title={initial ? 'Editar mi plan' : 'Cargar plan de tu profesional'} onClose={onClose} footer={footer}>
+      <div className="space-y-4">
+        {step === 'source' && (
+          <>
+            <ClinicalDisclaimer />
+            <p className="text-sm text-creamMuted">Subí la indicación de tu médico o nutricionista. KCALA la lee y te muestra todo para revisar antes de guardar.</p>
+            <button type="button" className="btn-primary min-h-[56px] w-full" onClick={() => pdfRef.current?.click()}>
+              <FileText size={20} /> Subir PDF
+            </button>
+            <button type="button" className="btn-secondary min-h-[56px] w-full" onClick={() => photosRef.current?.click()}>
+              <Camera size={20} /> Fotos de la indicación (1 o varias)
+            </button>
+            <button
+              type="button"
+              className="btn-secondary min-h-[56px] w-full"
+              onClick={() => {
+                setDraft(blankPlan());
+                setStep('review');
+              }}
+            >
+              <PencilLine size={20} /> Cargar a mano
+            </button>
+            <input ref={pdfRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void read(f, 'pdf'); }} />
+            <input ref={photosRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void read(f, 'fotos'); }} />
+            <p className="text-xs text-creamMuted">El archivo se envía a Gemini (Google) con tu clave sólo para leerlo; no se guarda en KCALA.</p>
+          </>
+        )}
+
+        {step === 'loading' && (
+          <div className="flex flex-col items-center gap-3 py-10 text-center" role="status">
+            <Loader2 size={32} className="animate-spin text-golden" />
+            <p className="text-sm text-cream">Leyendo la indicación…</p>
+            <p className="text-xs text-creamMuted">Puede tardar unos segundos.</p>
+          </div>
+        )}
+
+        {step === 'review' && draft && (
+          <>
+            <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">Revisá y corregí todo antes de confirmar: es lo que vas a seguir cada día.</p>
+            <PlanEditor value={draft} onChange={setDraft} />
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+            {error}
+          </p>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
+
+const GROUP_IDS = Object.keys(GROUP_LABELS) as PlanGroup[];
+const numText = (n?: number) => (n ? String(n) : '');
+const toNum = (t: string) => {
+  const n = parseLocaleNumber(t);
+  return n > 0 ? Math.round(n) : undefined;
+};
+
+/** Editor del plan: límites, prohibidos y comidas con gramos exactos. */
+function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange: (p: NutritionistPlan) => void }) {
+  const [newProhibited, setNewProhibited] = useState('');
+  const set = (patch: Partial<NutritionistPlan>) => onChange({ ...p, ...patch });
+  const setMeal = (i: number, patch: Partial<PlanMeal>) => set({ meals: p.meals.map((m, k) => (k === i ? { ...m, ...patch } : m)) });
+  const setComp = (i: number, j: number, patch: Partial<PlanComponent>) =>
+    setMeal(i, { components: p.meals[i].components.map((c, k) => (k === j ? { ...c, ...patch } : c)) });
+  const addProhibited = () => {
+    const t = newProhibited.trim();
+    if (t && !p.prohibited.some((x) => x.toLowerCase() === t.toLowerCase())) set({ prohibited: [...p.prohibited, t] });
+    setNewProhibited('');
+  };
+
+  return (
+    <div className="space-y-4">
+      <label className="block">
+        <span className="field-label">Nombre del plan</span>
+        <input className="field" value={p.name} onChange={(e) => set({ name: e.target.value })} />
+      </label>
+      <label className="block">
+        <span className="field-label">Diagnóstico / motivo (opcional)</span>
+        <input className="field" value={p.diagnosis ?? ''} onChange={(e) => set({ diagnosis: e.target.value || undefined })} placeholder="Ej. Hipertensión" />
+      </label>
+
+      <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+        <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Topes diarios</legend>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block min-w-0">
+            <span className="field-label">Sodio máx. (mg)</span>
+            <input className="field tabular-nums" inputMode="numeric" value={numText(p.sodiumMg)} onChange={(e) => set({ sodiumMg: toNum(e.target.value) })} placeholder="—" />
+          </label>
+          <label className="block min-w-0">
+            <span className="field-label">Líquidos máx. (ml)</span>
+            <input className="field tabular-nums" inputMode="numeric" value={numText(p.maxLiquidsMl)} onChange={(e) => set({ maxLiquidsMl: toNum(e.target.value) })} placeholder="—" />
+          </label>
+        </div>
+        <label className="flex min-h-[44px] items-center justify-between gap-3">
+          <span className="text-sm font-semibold text-cream">Sin sal agregada</span>
+          <input type="checkbox" className="h-6 w-6 accent-[#F5B700]" checked={p.noAddedSalt} onChange={(e) => set({ noAddedSalt: e.target.checked })} />
+        </label>
+      </fieldset>
+
+      <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+        <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Alimentos prohibidos ({p.prohibited.length})</legend>
+        <div className="flex flex-wrap gap-2">
+          {p.prohibited.map((t) => (
+            <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 pl-3 pr-1 text-sm text-cream">
+              {t}
+              <button type="button" aria-label={`Quitar ${t}`} className="flex h-8 w-8 items-center justify-center rounded-full text-creamMuted" onClick={() => set({ prohibited: p.prohibited.filter((x) => x !== t) })}>
+                <X size={14} />
+              </button>
+            </span>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <input
+            aria-label="Nuevo alimento prohibido"
+            className="field min-w-0 flex-1"
+            placeholder="Ej. embutidos"
+            value={newProhibited}
+            onChange={(e) => setNewProhibited(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addProhibited())}
+          />
+          <button type="button" className="btn-secondary shrink-0" onClick={addProhibited}>
+            <Plus size={16} /> Sumar
+          </button>
+        </div>
+      </fieldset>
+
+      {p.meals.map((m, i) => (
+        <fieldset key={m.id} className="space-y-2 rounded-2xl border border-line p-3">
+          <legend className="sr-only">{m.label}</legend>
+          <div className="grid grid-cols-[1fr_96px_44px] gap-2">
+            <input aria-label="Nombre de la comida" className="field min-w-0 font-bold" value={m.label} onChange={(e) => setMeal(i, { label: e.target.value })} />
+            <input aria-label={`Hora de ${m.label}`} type="time" className="field px-2" value={m.time ?? ''} onChange={(e) => setMeal(i, { time: e.target.value || undefined })} />
+            <button type="button" aria-label={`Quitar ${m.label}`} className="flex h-11 w-11 items-center justify-center rounded-xl text-creamMuted hover:bg-surfaceHover" onClick={() => set({ meals: p.meals.filter((_, k) => k !== i) })}>
+              <Trash2 size={18} />
+            </button>
+          </div>
+          <ul className="space-y-2">
+            {m.components.map((c, j) => (
+              <li key={j} className="space-y-1.5 rounded-xl bg-surfaceHover p-2">
+                <div className="grid grid-cols-[1fr_64px_56px_36px] gap-1.5">
+                  <select aria-label="Grupo" className="field min-w-0 px-2 text-sm" value={c.group} onChange={(e) => setComp(i, j, { group: e.target.value as PlanGroup })}>
+                    {GROUP_IDS.map((g) => (
+                      <option key={g} value={g}>
+                        {GROUP_LABELS[g]}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label={`Cantidad de ${c.label || 'componente'}`}
+                    className="field px-2 text-center tabular-nums"
+                    inputMode="numeric"
+                    value={numText(c.ml ?? c.grams)}
+                    onChange={(e) => (c.ml != null ? setComp(i, j, { ml: toNum(e.target.value) }) : setComp(i, j, { grams: toNum(e.target.value) }))}
+                    placeholder="—"
+                  />
+                  <select
+                    aria-label="Unidad"
+                    className="field px-1 text-sm"
+                    value={c.ml != null ? 'ml' : 'g'}
+                    onChange={(e) => {
+                      const amount = c.ml ?? c.grams;
+                      setComp(i, j, e.target.value === 'ml' ? { ml: amount ?? 0, grams: undefined } : { grams: amount, ml: undefined });
+                    }}
+                  >
+                    <option value="g">g</option>
+                    <option value="ml">ml</option>
+                  </select>
+                  <button type="button" aria-label="Quitar componente" className="flex h-11 w-9 items-center justify-center rounded-xl text-creamMuted" onClick={() => setMeal(i, { components: m.components.filter((_, k) => k !== j) })}>
+                    <X size={16} />
+                  </button>
+                </div>
+                <input
+                  aria-label="Descripción"
+                  className="field text-sm"
+                  value={c.label}
+                  placeholder="Ej. Carne magra"
+                  onChange={(e) => setComp(i, j, { label: e.target.value, ...(c.group === 'otro' ? { group: classifyGroup(e.target.value) } : {}) })}
+                />
+                <input
+                  aria-label="Opciones permitidas"
+                  className="field text-sm"
+                  value={(c.options ?? []).join(', ')}
+                  placeholder="Opciones permitidas (opcional, con comas)"
+                  onChange={(e) => {
+                    const options = e.target.value.split(',').map((x) => x.trimStart());
+                    setComp(i, j, { options: options.some((x) => x.trim()) ? options : undefined });
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn-secondary w-full text-sm" onClick={() => setMeal(i, { components: [...m.components, { group: 'otro', label: '', grams: undefined }] })}>
+            <Plus size={16} /> Componente
+          </button>
+        </fieldset>
+      ))}
+      <button
+        type="button"
+        className="btn-secondary w-full"
+        onClick={() => set({ meals: [...p.meals, { id: `m${Date.now()}`, label: 'Colación', components: [{ group: 'fruta', label: 'Fruta', grams: 150 }] }] })}
+      >
+        <Plus size={18} /> Agregar comida o colación
+      </button>
+      <label className="block">
+        <span className="field-label">Notas del profesional (opcional)</span>
+        <textarea className="field min-h-[80px]" value={p.notes ?? ''} onChange={(e) => set({ notes: e.target.value || undefined })} />
+      </label>
+    </div>
+  );
+}

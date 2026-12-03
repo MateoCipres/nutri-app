@@ -1,0 +1,179 @@
+import { db } from '../db/database';
+import type { Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, WeightLog, WellbeingLog } from '../types/nutrition';
+import { shiftDateKey, toDateKey } from '../utils/helpers';
+
+/** Ventana de aviso: hasta 2 h después del horario programado. */
+export const MED_WINDOW_MIN = 120;
+
+export const toMin = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+};
+
+export type ScheduleStatus = 'pendiente' | MedicationStatus;
+
+export interface ScheduleItem {
+  medication: Medication;
+  time: string;
+  status: ScheduleStatus;
+  takenAt?: string;
+  /** Ya pasó el horario y sigue pendiente. */
+  late: boolean;
+}
+
+/** Horarios limpios: HH:mm válidos, sin repetir y ordenados. */
+export function normalizeTimes(times: string[]): string[] {
+  return [...new Set(times.map((t) => t.trim()).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort();
+}
+
+/** "Medicación de Hoy": todas las tomas del día de los medicamentos activos, ordenadas por horario. */
+export function daySchedule(meds: Medication[], logs: MedicationLog[], date: string, nowMin: number, today = toDateKey()): ScheduleItem[] {
+  const items: ScheduleItem[] = [];
+  for (const m of meds) {
+    if (!m.active || m.id == null) continue;
+    for (const time of normalizeTimes(m.times)) {
+      const log = logs.find((l) => l.medicationId === m.id && l.date === date && l.time === time);
+      const status: ScheduleStatus = log?.status ?? 'pendiente';
+      const late = status === 'pendiente' && (date < today || (date === today && nowMin >= toMin(time)));
+      items.push({ medication: m, time, status, ...(log?.takenAt ? { takenAt: log.takenAt } : {}), late });
+    }
+  }
+  return items.sort((a, b) => a.time.localeCompare(b.time) || a.medication.name.localeCompare(b.medication.name));
+}
+
+/** Tomas pendientes que corresponde avisar ahora (dentro de las 2 h posteriores y con aviso activo). */
+export function dueMedicationAlerts(items: ScheduleItem[], nowMin: number): ScheduleItem[] {
+  return items.filter((i) => i.status === 'pendiente' && i.medication.notify && nowMin >= toMin(i.time) && nowMin - toMin(i.time) <= MED_WINDOW_MIN);
+}
+
+/**
+ * Marca una toma (Tomado / Omitido) o la vuelve a Pendiente (status null), en una transacción.
+ * El índice único [medicationId+date+time] garantiza un solo registro por toma aunque se toque dos veces seguidas.
+ */
+export async function setMedicationStatus(medicationId: number, date: string, time: string, status: MedicationStatus | null, takenAt?: string): Promise<void> {
+  await db.transaction('rw', db.medicationLogs, async () => {
+    const existing = await db.medicationLogs.where('[medicationId+date+time]').equals([medicationId, date, time]).first();
+    if (status == null) {
+      if (existing?.id != null) await db.medicationLogs.delete(existing.id);
+      return;
+    }
+    const row: MedicationLog = {
+      medicationId,
+      date,
+      time,
+      status,
+      ...(status === 'tomado' && takenAt ? { takenAt } : {}),
+      updatedAt: Date.now(),
+    };
+    if (existing?.id != null) await db.medicationLogs.put({ ...row, id: existing.id });
+    else await db.medicationLogs.add(row);
+  });
+}
+
+/** Guarda (alta o edición) un medicamento con horarios normalizados. */
+export async function saveMedication(med: Omit<Medication, 'createdAt'> & { createdAt?: number }): Promise<number> {
+  const clean: Medication = {
+    ...med,
+    name: med.name.trim(),
+    dose: med.dose.trim(),
+    instructions: med.instructions?.trim() || undefined,
+    times: normalizeTimes(med.times),
+    createdAt: med.createdAt ?? Date.now(),
+  };
+  if (!clean.name) throw new Error('Poné el nombre del medicamento.');
+  if (!clean.times.length) throw new Error('Agregá al menos un horario.');
+  return db.medications.put(clean) as Promise<number>;
+}
+
+// ---------------------------------------------------------------------------
+// Cumplimiento y resumen para el profesional
+// ---------------------------------------------------------------------------
+
+const dayOf = (ms: number) => toDateKey(new Date(ms));
+
+/** % de tomas hechas sobre las programadas (desde que se cargó cada medicamento; hoy, sólo las que ya pasaron). */
+export function medicationCompliance(meds: Medication[], logs: MedicationLog[], from: string, to: string, today: string, nowMin: number) {
+  let scheduled = 0;
+  let taken = 0;
+  let skipped = 0;
+  for (let d = from; d <= to; d = shiftDateKey(d, 1)) {
+    for (const m of meds) {
+      if (!m.active || m.id == null || dayOf(m.createdAt) > d) continue;
+      for (const t of normalizeTimes(m.times)) {
+        if (d === today && toMin(t) > nowMin) continue;
+        if (d > today) continue;
+        scheduled++;
+        const log = logs.find((l) => l.medicationId === m.id && l.date === d && l.time === t);
+        if (log?.status === 'tomado') taken++;
+        else if (log?.status === 'omitido') skipped++;
+      }
+    }
+  }
+  return { scheduled, taken, skipped, pct: scheduled ? Math.round((taken / scheduled) * 100) : null };
+}
+
+/** % de comidas del plan marcadas como comidas, sobre los días con menú generado. */
+export function dietCompliance(days: PlanDay[], from: string, to: string) {
+  const inRange = days.filter((d) => d.date >= from && d.date <= to);
+  const total = inRange.reduce((a, d) => a + d.dishes.length, 0);
+  const eaten = inRange.reduce((a, d) => a + d.dishes.filter((x) => x.eatenAt).length, 0);
+  return { total, eaten, pct: total ? Math.round((eaten / total) * 100) : null };
+}
+
+export const FEELING_LABELS: Record<WellbeingLog['feeling'], string> = { bien: 'Bien', cansancio: 'Cansancio', molestia: 'Molestia digestiva' };
+
+const fmtDate = (key: string) => key.split('-').reverse().slice(0, 2).join('/');
+const kg = (n: number) => n.toFixed(1).replace('.', ',');
+
+export interface SummaryInput {
+  days: 7 | 15;
+  today: string;
+  nowMin: number;
+  plan: NutritionistPlan | null;
+  planDays: PlanDay[];
+  meds: Medication[];
+  medLogs: MedicationLog[];
+  weights: WeightLog[];
+  wellbeing: WellbeingLog[];
+}
+
+/** Resumen en texto plano para compartir con el médico o nutricionista. */
+export function buildClinicalSummary(i: SummaryInput): string {
+  const from = shiftDateKey(i.today, -(i.days - 1));
+  const diet = dietCompliance(i.planDays, from, i.today);
+  const meds = medicationCompliance(i.meds, i.medLogs, from, i.today, i.today, i.nowMin);
+  const lines: string[] = [];
+  lines.push(`Resumen KCALA · últimos ${i.days} días (${fmtDate(from)} al ${fmtDate(i.today)})`);
+  if (i.plan) lines.push(`Plan: ${i.plan.name}${i.plan.diagnosis ? ` · ${i.plan.diagnosis}` : ''}`);
+  lines.push('');
+  lines.push(`Cumplimiento de la dieta: ${diet.pct == null ? 'sin registros' : `${diet.pct}% (${diet.eaten} de ${diet.total} comidas)`}`);
+  lines.push(
+    `Cumplimiento de la medicación: ${meds.pct == null ? 'sin tomas programadas' : `${meds.pct}% (${meds.taken} de ${meds.scheduled} tomas${meds.skipped ? `, ${meds.skipped} omitidas` : ''})`}`,
+  );
+  const activeMeds = i.meds.filter((m) => m.active);
+  if (activeMeds.length) {
+    lines.push('');
+    lines.push('Medicación indicada:');
+    for (const m of activeMeds) {
+      const mLogs = i.medLogs.filter((l) => l.medicationId === m.id && l.date >= from && l.date <= i.today);
+      const missed = mLogs.filter((l) => l.status === 'omitido').map((l) => `${fmtDate(l.date)} ${l.time}`);
+      lines.push(`• ${m.name} — ${m.dose} (${normalizeTimes(m.times).join(', ')})${missed.length ? ` · omitida: ${missed.join('; ')}` : ''}`);
+    }
+  }
+  const w = i.weights.filter((x) => x.date >= from && x.date <= i.today).sort((a, b) => a.date.localeCompare(b.date));
+  lines.push('');
+  if (w.length >= 2) {
+    const diff = w.at(-1)!.weightKg - w[0].weightKg;
+    lines.push(`Peso: ${kg(w[0].weightKg)} kg (${fmtDate(w[0].date)}) → ${kg(w.at(-1)!.weightKg)} kg (${fmtDate(w.at(-1)!.date)}), ${diff > 0 ? '+' : ''}${kg(diff)} kg`);
+  } else if (w.length === 1) lines.push(`Peso: ${kg(w[0].weightKg)} kg (${fmtDate(w[0].date)})`);
+  else lines.push('Peso: sin registros en el período');
+  const wb = i.wellbeing.filter((x) => x.date >= from && x.date <= i.today).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+  if (wb.length) {
+    const count = (f: WellbeingLog['feeling']) => wb.filter((x) => x.feeling === f).length;
+    lines.push(`Bienestar: ${(['bien', 'cansancio', 'molestia'] as const).map((f) => `${FEELING_LABELS[f]} ${count(f)}`).join(' · ')}`);
+    for (const x of wb.filter((x) => x.note)) lines.push(`  ${fmtDate(x.date)} (${FEELING_LABELS[x.feeling]}): ${x.note}`);
+  }
+  lines.push('');
+  lines.push('KCALA organiza las indicaciones cargadas del profesional; no reemplaza la consulta médica.');
+  return lines.join('\n');
+}

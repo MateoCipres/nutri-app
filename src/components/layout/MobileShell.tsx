@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
-import { BookOpen, Camera, ChartLine, Dumbbell, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
+import { BookOpen, Camera, ChartLine, ChefHat, Dumbbell, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
 
-export type TabId = 'diario' | 'alimentos' | 'escanear' | 'entrenos' | 'progreso' | 'perfil';
+export type TabId = 'diario' | 'alimentos' | 'escanear' | 'entrenos' | 'progreso' | 'perfil' | 'recetas';
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'diario', label: 'Hoy', icon: BookOpen },
@@ -12,13 +12,23 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'perfil', label: 'Perfil', icon: Target },
 ];
 
+/** Modo Dieta Recetada: sin Base, Foto ni Entrenos. */
+const CLINICAL_TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
+  { id: 'diario', label: 'Hoy', icon: BookOpen },
+  { id: 'recetas', label: 'Recetas', icon: ChefHat },
+  { id: 'progreso', label: 'Progreso', icon: ChartLine },
+  { id: 'perfil', label: 'Perfil', icon: Target },
+];
+
 interface MobileShellProps {
   tab: TabId;
   onTabChange: (tab: TabId) => void;
   children: ReactNode;
+  clinical?: boolean;
 }
 
-export function MobileShell({ tab, onTabChange, children }: MobileShellProps) {
+export function MobileShell({ tab, onTabChange, children, clinical = false }: MobileShellProps) {
+  const tabs = clinical ? CLINICAL_TABS : TABS;
   return (
     <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-hidden">
       <header className="px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -33,8 +43,8 @@ export function MobileShell({ tab, onTabChange, children }: MobileShellProps) {
         aria-label="Navegación principal"
         className="fixed inset-x-0 bottom-0 z-40 bg-charcoal/95 backdrop-blur border-t border-line pb-[env(safe-area-inset-bottom)]"
       >
-        <ul className="max-w-md mx-auto grid h-16 grid-cols-6">
-          {TABS.map(({ id, label, icon: Icon }) => {
+        <ul className={`max-w-md mx-auto grid h-16 ${clinical ? 'grid-cols-4' : 'grid-cols-6'}`}>
+          {tabs.map(({ id, label, icon: Icon }) => {
             const active = id === tab;
             return (
               <li key={id} className="flex">

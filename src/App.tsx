@@ -1,3 +1,9 @@
+import { ClinicalToday } from './components/clinical/ClinicalToday';
+import { ClinicalProgressView, RecipesIdeasView } from './components/clinical/ClinicalViews';
+import { PlanWizard } from './components/clinical/PlanWizard';
+import { useMedicationReminders } from './hooks/useMedicationReminders';
+import { isClinical, setAppMode, useActivePlan } from './hooks/useClinical';
+import type { NutritionistPlan } from './types/nutrition';
 import { readSharedContent } from './services/sharedContent';
 import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -144,6 +150,16 @@ export default function App() {
   const yesterdayRaw = useLiveQuery(() => db.entries.where('date').equals(yesterday).toArray(), [yesterday]);
   const waterRaw = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
   const lastWeight = useLiveQuery(() => db.weightLogs.orderBy('date').last(), []);
+  // Modo Dieta Recetada: plan activo y pestañas propias (Base, Foto y Entrenos se ocultan sin borrar nada).
+  const activePlan = useActivePlan();
+  const clinical = isClinical(profile);
+  const [planWizard, setPlanWizard] = useState<{ initial: NutritionistPlan | null } | null>(null);
+  const [openNewMed, setOpenNewMed] = useState(false);
+  useEffect(() => {
+    if (!profile) return;
+    if (clinical && (tab === 'alimentos' || tab === 'escanear' || tab === 'entrenos')) setTab('diario');
+    if (!clinical && tab === 'recetas') setTab('diario');
+  }, [clinical, tab, profile]);
   const suppLogsRaw = useLiveQuery(() => db.supplementLogs.where('date').equals(date).toArray(), [date]);
   const workoutsOnDay = useLiveQuery(() => db.workoutLogs.where('date').equals(date).count(), [date]);
   const habitRaw = useLiveQuery(() => db.entries.where('date').between(shiftDateKey(date, -HABIT_WINDOW_DAYS), date, true, false).toArray(), [date]);
@@ -214,8 +230,21 @@ export default function App() {
   };
 
   return (
-    <MobileShell tab={tab} onTabChange={setTab}>
-      {tab === 'diario' && (
+    <MobileShell tab={tab} onTabChange={setTab} clinical={clinical}>
+      {tab === 'diario' && clinical && (
+        <ClinicalToday
+          plan={activePlan ?? null}
+          onLoadPlan={() => setPlanWizard({ initial: null })}
+          onManageMeds={() => {
+            setTab('perfil');
+            setOpenNewMed(true);
+          }}
+        />
+      )}
+      {tab === 'recetas' && clinical && (
+        <RecipesIdeasView plan={activePlan ?? null} onLoadPlan={() => setPlanWizard({ initial: null })} onEditPlan={() => activePlan && setPlanWizard({ initial: activePlan })} />
+      )}
+      {tab === 'diario' && !clinical && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -247,6 +276,10 @@ export default function App() {
           {hasAnyLog === false && <WelcomeCard
               onAddMeal={() => setAddStage(stageForHour())}
               onAddWater={() => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: 250 }).then(() => setToast('💧 +250 ml registrados'))}
+              onPrescribed={async () => {
+                await setAppMode('recetada');
+                if (!activePlan) setPlanWizard({ initial: null });
+              }}
             />}
           {date === toDateKey() && hasAnyLog && <TodayBriefing profile={profile} goals={goals} />}
           {date === toDateKey() && hasAnyLog && <CheckInNotice goals={goals} onOpen={() => setTab('progreso')} />}
@@ -331,9 +364,29 @@ export default function App() {
         <WorkoutsView profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} foods={foods} recipes={recipes} supplements={supplements} />
       )}
 
-      {tab === 'progreso' && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} onOpenProfile={() => setTab('perfil')} onGoToday={() => { setTab('diario'); setDate(toDateKey()); setAddStage(stageForHour()); }} />}
+      {tab === 'progreso' && clinical && <ClinicalProgressView plan={activePlan ?? null} onToast={setToast} />}
+      {tab === 'progreso' && !clinical && <ProgressHistoryView profile={profile} goals={goals} supplements={supplements} onOpenProfile={() => setTab('perfil')} onGoToday={() => { setTab('diario'); setDate(toDateKey()); setAddStage(stageForHour()); }} />}
 
-      {tab === 'perfil' && <ProfileGoalsView profile={profile} goals={goals} />}
+      {tab === 'perfil' && (
+        <ProfileGoalsView
+          profile={profile}
+          goals={goals}
+          plan={activePlan ?? null}
+          openNewMed={openNewMed}
+          onMedsOpened={() => setOpenNewMed(false)}
+          onPlanWizard={(initial) => setPlanWizard({ initial })}
+        />
+      )}
+      <PlanWizard
+        open={planWizard !== null}
+        initial={planWizard?.initial ?? null}
+        apiKey={resolveGeminiApiKey(profile)}
+        onClose={() => setPlanWizard(null)}
+        onSaved={(m) => {
+          setToast(m);
+          setTab('diario');
+        }}
+      />
 
       <AddEntryModal
         open={addStage !== null}
@@ -389,7 +442,7 @@ export default function App() {
       <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} onDelete={deleteWithUndo} />
       <ImportFoodSheet draft={importDraft} onClose={() => setImportDraft(null)} onDone={setToast} />
       <UpdateBanner />
-      <ReminderRunner profile={profile} supplements={supplements} />
+      <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
         <div className="fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
           <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-black/40">{toast}</p>
@@ -431,8 +484,10 @@ function CheckInNotice({ goals, onOpen }: { goals: GoalResult; onOpen: () => voi
 }
 
 /** Siempre montado: revisa cada minuto si corresponde una notificación de creatina o agua. */
-function ReminderRunner({ profile, supplements }: { profile: UserProfile; supplements: Supplement[] }) {
-  useReminders(profile, supplements, true);
+function ReminderRunner({ profile, supplements, clinical }: { profile: UserProfile; supplements: Supplement[]; clinical: boolean }) {
+  // En Dieta Recetada no se avisa de creatina ni de comidas del diario; la medicación avisa en ambos modos.
+  useReminders(profile, supplements, !clinical);
+  useMedicationReminders();
   return null;
 }
 

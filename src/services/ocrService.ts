@@ -29,13 +29,13 @@ export interface ScanResult {
  * Redimensiona y exporta JPEG calidad 0.8 como data URL.
  * Etiquetas: máx. 1024 px de ancho (conserva el alto para leer letra chica). Platos: máx. 1024 px por lado.
  */
-export function compressImageToBase64(file: File, fit: 'width' | 'longest' = 'width'): Promise<string> {
+export function compressImageToBase64(file: File, fit: 'width' | 'longest' = 'width', max = 1024): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       try {
-        const scale = Math.min(1, 1024 / (fit === 'longest' ? Math.max(img.width, img.height) : img.width));
+        const scale = Math.min(1, max / (fit === 'longest' ? Math.max(img.width, img.height) : img.width));
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
@@ -162,7 +162,9 @@ class GeminiHttpError extends Error {
   }
 }
 
-async function callGeminiModel(model: string, prompt: string, base64: string, apiKey: string): Promise<unknown> {
+type GeminiMedia = { mime: string; data: string };
+
+async function callGeminiModel(model: string, prompt: string, media: GeminiMedia[], apiKey: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
@@ -174,7 +176,7 @@ async function callGeminiModel(model: string, prompt: string, base64: string, ap
         signal: controller.signal,
         body: JSON.stringify({
           // Sin imagen (Carga Express): sólo el texto.
-          contents: [{ parts: base64 ? [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] : [{ text: prompt }] }],
+          contents: [{ parts: [{ text: prompt }, ...media.map((m) => ({ inline_data: { mime_type: m.mime, data: m.data } }))] }],
           generationConfig: { responseMimeType: 'application/json' },
         }),
       },
@@ -205,11 +207,18 @@ async function callGeminiModel(model: string, prompt: string, base64: string, ap
 
 /** Llama a Gemini con un prompt + imagen y devuelve el JSON parseado, probando los modelos en orden. */
 export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: string): Promise<unknown> {
-  const base64 = dataUrl.split(',')[1] ?? '';
+  return askGeminiMedia(prompt, dataUrl ? [dataUrl] : [], apiKey);
+}
+
+/** Igual que askGeminiJson, con varios archivos (fotos o un PDF) como data URLs. */
+export async function askGeminiMedia(prompt: string, dataUrls: string[], apiKey: string): Promise<unknown> {
+  const media = dataUrls
+    .map((u) => ({ mime: /^data:([^;,]+)/.exec(u)?.[1] ?? 'image/jpeg', data: u.split(',')[1] ?? '' }))
+    .filter((m) => m.data);
   let lastError: Error = new Error('sin modelos disponibles');
   for (const model of GEMINI_MODELS) {
     try {
-      return await callGeminiModel(model, prompt, base64, apiKey);
+      return await callGeminiModel(model, prompt, media, apiKey);
     } catch (err) {
       lastError = err as Error;
       const retryable = err instanceof GeminiHttpError && [404, 429, 500, 503].includes(err.status);

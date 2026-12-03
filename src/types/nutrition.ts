@@ -165,6 +165,8 @@ export interface UserProfile {
   calorieCycling?: CalorieCycling;
   /** v7: tamaño de lectura. */
   textSize?: 'normal' | 'grande';
+  /** v9: modo de la app. Sin valor = estándar (entrenamiento). */
+  appMode?: AppMode;
 }
 
 export interface CalorieCycling {
@@ -281,5 +283,114 @@ export interface WorkoutLog {
   notes?: string;
   /** Registro de agua creado desde la tarjeta de recuperación (evita sumarla dos veces). */
   waterLogId?: number;
+  createdAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// v9 · Modo Dieta Recetada / Estricta + medicación
+// ---------------------------------------------------------------------------
+
+export type AppMode = 'estandar' | 'recetada';
+
+/** Grupo de alimento de una indicación (para rotar opciones permitidas). */
+export type PlanGroup = 'proteina' | 'cereal' | 'verdura' | 'fruta' | 'lacteo' | 'pan' | 'huevo' | 'aceite' | 'legumbre' | 'infusion' | 'otro';
+
+export interface PlanComponent {
+  group: PlanGroup;
+  /** Texto de la indicación (ej. "Carne magra", "Fideos cocidos"). */
+  label: string;
+  grams?: number;
+  ml?: number;
+  /** Opciones explícitas que dio el profesional (si las hay, se rota sólo entre ellas). */
+  options?: string[];
+}
+
+export interface PlanMeal {
+  id: string;
+  /** Desayuno, Almuerzo, Colación, Merienda, Cena… */
+  label: string;
+  time?: string;
+  components: PlanComponent[];
+}
+
+export interface NutritionistPlan {
+  id?: number;
+  name: string;
+  diagnosis?: string;
+  /** Tope diario de sodio en mg (si lo indica). */
+  sodiumMg?: number;
+  noAddedSalt: boolean;
+  /** Tope diario de líquidos en ml (si lo indica). */
+  maxLiquidsMl?: number;
+  prohibited: string[];
+  meals: PlanMeal[];
+  notes?: string;
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlanDishItem {
+  group: PlanGroup;
+  label: string;
+  food: string;
+  grams?: number;
+  ml?: number;
+}
+
+export interface PlanDish {
+  mealId: string;
+  mealLabel: string;
+  time?: string;
+  name: string;
+  items: PlanDishItem[];
+  tip: string;
+  seed: number;
+  /** Hora (HH:mm) en que se marcó como comido. */
+  eatenAt?: string;
+}
+
+/** Menú generado de un día (se guarda para que no cambie al recargar). */
+export interface PlanDay {
+  id?: number;
+  date: string;
+  planId: number;
+  dishes: PlanDish[];
+}
+
+export interface Medication {
+  id?: number;
+  name: string;
+  /** Dosis (ej. "1 comprimido de 50 mg"). */
+  dose: string;
+  instructions?: string;
+  /** Horarios diarios HH:mm. */
+  times: string[];
+  notify: boolean;
+  active: boolean;
+  createdAt: number;
+}
+
+export type MedicationStatus = 'tomado' | 'omitido';
+
+export interface MedicationLog {
+  id?: number;
+  medicationId: number;
+  date: string;
+  /** Horario programado (HH:mm) al que corresponde la toma. */
+  time: string;
+  status: MedicationStatus;
+  /** Hora real (HH:mm) en que se marcó. */
+  takenAt?: string;
+  updatedAt: number;
+}
+
+export type WellbeingFeeling = 'bien' | 'cansancio' | 'molestia';
+
+export interface WellbeingLog {
+  id?: number;
+  date: string;
+  feeling: WellbeingFeeling;
+  note?: string;
   createdAt: number;
 }

@@ -1,4 +1,7 @@
 import { CalorieCyclingCard, ReadingSizeCard } from './PreferenceCards';
+import { ModeSelectorCard } from '../clinical/ClinicalViews';
+import { MedicationManager } from '../clinical/Medication';
+import { ClipboardList, PencilLine } from 'lucide-react';
 import { ReminderSettingsCard } from './ReminderSettingsCard';
 import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
@@ -10,11 +13,17 @@ import { calculateGoalsFromProfile, parseLocaleNumber, type GoalResult } from '.
 import { useGoalData } from '../../hooks/useGoalData';
 import { GoalDotsCalendar } from '../progress/GoalDotsCalendar';
 import { GoalWeightPlannerCard } from './GoalWeightPlannerCard';
-import { ACTIVITY_LEVELS, DEFAULT_WATER_GOAL_ML, type ActivityLevel, type GoalType, type UserProfile } from '../../types/nutrition';
+import { ACTIVITY_LEVELS, DEFAULT_WATER_GOAL_ML, type ActivityLevel, type GoalType, type NutritionistPlan, type UserProfile } from '../../types/nutrition';
 
 interface ProfileGoalsViewProps {
   goals: GoalResult;
   profile: UserProfile;
+  /** Plan activo del modo Dieta Recetada. */
+  plan?: NutritionistPlan | null;
+  /** Abrir el alta de un medicamento (pedido desde Hoy; se consume con onMedsOpened). */
+  openNewMed?: boolean;
+  onMedsOpened?: () => void;
+  onPlanWizard?: (initial: NutritionistPlan | null) => void;
 }
 
 const GOALS: { id: GoalType; label: string }[] = [
@@ -23,7 +32,9 @@ const GOALS: { id: GoalType; label: string }[] = [
   { id: 'superavit', label: 'Superávit' },
 ];
 
-export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
+export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = false, onMedsOpened, onPlanWizard }: ProfileGoalsViewProps) {
+  const clinical = profile.appMode === 'recetada';
+  const modeCard = <ModeSelectorCard profile={profile} hasPlan={!!plan} onNeedPlan={() => onPlanWizard?.(null)} />;
   const goalData = useGoalData(profile, goals);
   const [weight, setWeight] = useState(String(profile.weightKg));
   const [height, setHeight] = useState(String(profile.heightCm));
@@ -116,9 +127,41 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-extrabold text-cream">Metas y perfil</h1>
+      <h1 className="text-2xl font-extrabold text-cream">{clinical ? 'Perfil' : 'Metas y perfil'}</h1>
 
-      {profile.targetWeightKg != null && <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} />}
+      {clinical && (
+        <>
+          {modeCard}
+          <section className="card space-y-3 p-4" aria-label="Mi plan">
+            <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
+              <ClipboardList size={16} className="text-golden" /> Mi plan
+            </h2>
+            {plan ? (
+              <>
+                <p className="font-bold text-cream">{plan.name}</p>
+                <p className="text-xs text-creamMuted">
+                  {plan.meals.length} comidas · {plan.prohibited.length} prohibidos{plan.maxLiquidsMl ? ` · líquidos máx. ${plan.maxLiquidsMl} ml` : ''}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn-secondary text-sm" onClick={() => onPlanWizard?.(plan)}>
+                    <PencilLine size={16} /> Ver / editar
+                  </button>
+                  <button type="button" className="btn-secondary text-sm" onClick={() => onPlanWizard?.(null)}>
+                    Plan nuevo
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button type="button" className="btn-primary w-full" onClick={() => onPlanWizard?.(null)}>
+                Cargar mi plan 📋
+              </button>
+            )}
+          </section>
+          <MedicationManager autoOpen={openNewMed} onAutoOpened={onMedsOpened} />
+        </>
+      )}
+
+      {!clinical && profile.targetWeightKg != null && <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} />}
 
       <section className="card space-y-3 p-4">
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Datos físicos</h2>
@@ -155,6 +198,8 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
         </label>
       </section>
 
+      {!clinical && (
+        <>
       <GoalWeightPlannerCard profile={profile} goals={goals} goalData={goalData} />
 
       <section className="card space-y-3 p-4">
@@ -194,6 +239,8 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
       </section>
 
       <CalorieCyclingCard profile={profile} targetCalories={goals.targetCalories} />
+        </>
+      )}
 
       <section className="card space-y-2 p-4">
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Escáner con IA (opcional)</h2>
@@ -233,9 +280,11 @@ export function ProfileGoalsView({ profile, goals }: ProfileGoalsViewProps) {
         </p>
       )}
 
+      {!clinical && modeCard}
+
       <ReadingSizeCard profile={profile} />
 
-      <ReminderSettingsCard profile={profile} />
+      {!clinical && <ReminderSettingsCard profile={profile} />}
 
       <BackupSection />
 
