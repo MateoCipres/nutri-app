@@ -6,6 +6,7 @@ import { ensurePlanDay, setDishEaten, swapDayDish } from '../../hooks/useClinica
 import { FEELING_LABELS } from '../../services/medications';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { MedicationPills, MedicationTodayCard } from './Medication';
+import { CookingGuide, DishIngredients } from './CookingGuide';
 import type { NutritionistPlan, PlanDish, WellbeingFeeling } from '../../types/nutrition';
 import { currentTimeHHmm, toDateKey } from '../../utils/helpers';
 
@@ -50,7 +51,6 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds }: ClinicalTodayP
   );
 }
 
-const amount = (i: { grams?: number; ml?: number }) => (i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : '');
 
 function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   // null = no hay menú todavía (se genera); undefined = cargando.
@@ -85,6 +85,8 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
         {day.dishes.map((d) => (
           <DishCard
             key={d.mealId}
+            plan={plan}
+            date={date}
             dish={d}
             busy={busy === d.mealId}
             onEat={() => run(d.mealId, () => setDishEaten(date, d.mealId, d.eatenAt ? null : currentTimeHHmm()))}
@@ -101,7 +103,7 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
   );
 }
 
-function DishCard({ dish, busy, onEat, onSwap }: { dish: PlanDish; busy: boolean; onEat: () => void; onSwap: () => void }) {
+function DishCard({ plan, date, dish, busy, onEat, onSwap }: { plan: NutritionistPlan; date: string; dish: PlanDish; busy: boolean; onEat: () => void; onSwap: () => void }) {
   const done = !!dish.eatenAt;
   return (
     <li className={`rounded-2xl border p-3 ${done ? 'border-golden/40 bg-golden/5' : 'border-line'}`}>
@@ -111,18 +113,13 @@ function DishCard({ dish, busy, onEat, onSwap }: { dish: PlanDish; busy: boolean
       </p>
       <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>{dish.name}</p>
       {dish.items.length > 0 ? (
-        <ul className="mt-1 space-y-0.5 text-sm text-creamMuted">
-          {dish.items.map((i, k) => (
-            <li key={k} className="flex justify-between gap-2 tabular-nums">
-              <span className="min-w-0 truncate">{i.food}</span>
-              <span className="shrink-0 font-semibold text-cream">{amount(i)}</span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <DishIngredients dish={dish} />
+          {!done && <CookingGuide plan={plan} dish={dish} storageKey={`kcala-pasos-${date}-${dish.mealId}-${dish.seed}`} />}
+        </>
       ) : (
-        <p className="mt-1 text-sm text-creamMuted">Todas las opciones de esta comida están en tu lista de prohibidos: consultá a tu profesional qué reemplazo usar.</p>
+        <p className="mt-1 text-sm text-creamMuted">Esta comida no tiene alimentos permitidos cargados (o todos están en tu lista de prohibidos): completala en Perfil → Ver / editar con lo que indica tu profesional.</p>
       )}
-      {!done && dish.tip && <p className="mt-2 text-xs leading-snug text-creamMuted">💡 {dish.tip}</p>}
       <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
         {done ? (
           <button type="button" disabled={busy} className="inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-golden" onClick={onEat}>

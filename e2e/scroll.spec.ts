@@ -133,3 +133,70 @@ test('celular sin API Key: "Cargar plan de tu profesional" ofrece importar el pl
   await expect(dialog).toBeHidden();
   await expect(tab(page, 'Recetas')).toBeVisible();
 });
+
+/** Elementos visibles que se salen del ancho del celular. */
+async function overflowOffenders(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const W = window.innerWidth;
+    const out: string[] = [];
+    // Sólo se perdona lo que está dentro de algo con scroll horizontal a propósito o un texto cortado con "…".
+    // (html, body y #root recortan con clip: eso NO cuenta, si no, un desborde quedaría escondido.)
+    const clipped = (el: Element) => {
+      if (getComputedStyle(el).textOverflow === 'ellipsis') return true;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.textOverflow === 'ellipsis') return true;
+      }
+      return false;
+    };
+    for (const el of Array.from(document.querySelectorAll('body *'))) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if ((r.right > W + 0.5 || r.left < -0.5) && !clipped(el)) out.push(`${el.tagName}.${String((el as HTMLElement).className).slice(0, 40)} "${(el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.left)}-${Math.round(r.right)}`);
+    }
+    if (document.documentElement.scrollWidth > W) out.push(`scrollWidth ${document.documentElement.scrollWidth} > ${W}`);
+    return out;
+  });
+}
+
+async function expandAllGuides(page: Page) {
+  const toggles = page.getByRole('button', { name: /Cómo cocinarlo paso a paso/ });
+  const n = await toggles.count();
+  for (let k = 0; k < n; k++) {
+    const t = toggles.nth(k);
+    if ((await t.getAttribute('aria-expanded')) !== 'true') await t.click();
+  }
+  return n;
+}
+
+test('Dieta Recetada: ingredientes, aviso de restricciones y "Cómo cocinarlo paso a paso" con casillas; sin desbordes a 360 px (texto Normal y Grande)', async ({ page }) => {
+  await openApp(page, familyLink());
+  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+
+  // Hoy: ingredientes con gramos → aviso fijo → paso a paso desplegable con casillas.
+  const first = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /Cómo cocinarlo paso a paso/ }) }).first();
+  await expect(first.getByRole('list', { name: /Ingredientes de/ })).toContainText('200 ml');
+  await expect(first.getByRole('note')).toHaveText(/^⚠️ Sin sal agregada • .*Solo los ingredientes de tu plan$/);
+  const toggle = first.getByRole('button', { name: /Cómo cocinarlo paso a paso/ });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const boxes = first.getByRole('checkbox');
+  expect(await boxes.count()).toBeGreaterThan(1);
+  await expect(first.getByText(/^Paso 1\./)).toBeVisible();
+  await boxes.first().check();
+  await expect(toggle).toContainText(/1\/\d+/);
+
+  for (const size of ['Normal', 'Grande']) {
+    await tab(page, 'Perfil').click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(size === 'Grande' ? '18px' : '16px');
+    for (const name of ['Hoy', 'Recetas']) {
+      await tab(page, name).click();
+      await page.waitForTimeout(300);
+      const n = await expandAllGuides(page);
+      expect(n, `${name}: tiene que haber guías de cocina`).toBeGreaterThan(0);
+      await page.waitForTimeout(200);
+      expect(await overflowOffenders(page), `${name} · texto ${size}`).toEqual([]);
+    }
+  }
+});

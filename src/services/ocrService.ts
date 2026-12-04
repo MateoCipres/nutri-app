@@ -164,7 +164,12 @@ class GeminiHttpError extends Error {
 
 type GeminiMedia = { mime: string; data: string };
 
-async function callGeminiModel(model: string, prompt: string, media: GeminiMedia[], apiKey: string): Promise<unknown> {
+/** Opciones de generación. temperature 0 = extracción fiel, sin creatividad (indicaciones médicas). */
+export interface GeminiOptions {
+  temperature?: number;
+}
+
+async function callGeminiModel(model: string, prompt: string, media: GeminiMedia[], apiKey: string, opts: GeminiOptions = {}): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
@@ -177,7 +182,7 @@ async function callGeminiModel(model: string, prompt: string, media: GeminiMedia
         body: JSON.stringify({
           // Sin imagen (Carga Express): sólo el texto.
           contents: [{ parts: [{ text: prompt }, ...media.map((m) => ({ inline_data: { mime_type: m.mime, data: m.data } }))] }],
-          generationConfig: { responseMimeType: 'application/json' },
+          generationConfig: { responseMimeType: 'application/json', ...(opts.temperature != null ? { temperature: opts.temperature, topP: 1, topK: 1 } : {}) },
         }),
       },
     );
@@ -211,14 +216,14 @@ export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: str
 }
 
 /** Igual que askGeminiJson, con varios archivos (fotos o un PDF) como data URLs. */
-export async function askGeminiMedia(prompt: string, dataUrls: string[], apiKey: string): Promise<unknown> {
+export async function askGeminiMedia(prompt: string, dataUrls: string[], apiKey: string, opts: GeminiOptions = {}): Promise<unknown> {
   const media = dataUrls
     .map((u) => ({ mime: /^data:([^;,]+)/.exec(u)?.[1] ?? 'image/jpeg', data: u.split(',')[1] ?? '' }))
     .filter((m) => m.data);
   let lastError: Error = new Error('sin modelos disponibles');
   for (const model of GEMINI_MODELS) {
     try {
-      return await callGeminiModel(model, prompt, media, apiKey);
+      return await callGeminiModel(model, prompt, media, apiKey, opts);
     } catch (err) {
       lastError = err as Error;
       const retryable = err instanceof GeminiHttpError && [404, 429, 500, 503].includes(err.status);

@@ -26,11 +26,17 @@ import {
 import type { Medication, NutritionistPlan, PlanDish } from '../types/nutrition';
 import { shiftDateKey } from '../utils/helpers';
 
+// v11.1: el generador sólo usa alimentos de la indicación; la rotación sale de esta lista de permitidos.
+const ALLOWED = [
+  'Pechuga de pollo', 'Merluza', 'Lomo de cerdo', 'Carne vacuna magra', 'Pescado blanco', 'Pavo', 'Abadejo',
+  'Zapallo', 'Zanahoria', 'Brócoli', 'Chauchas', 'Manzana', 'Pera', 'Naranja', 'Durazno',
+];
 const plan = (prohibited: string[], extra: Partial<NutritionistPlan> = {}): NutritionistPlan => ({
   name: 'Plan renal',
   noAddedSalt: true,
   maxLiquidsMl: 1500,
   prohibited,
+  allowed: ALLOWED,
   meals: [
     { id: 'd', label: 'Desayuno', time: '08:00', components: [{ group: 'lacteo', label: 'Leche', ml: 200 }, { group: 'pan', label: 'Pan', grams: 40 }] },
     { id: 'c1', label: 'Colación', time: '10:30', components: [{ group: 'fruta', label: 'Fruta', grams: 150 }] },
@@ -115,7 +121,7 @@ describe('Generador del menú diario', () => {
       const day = generateDay(p, shiftDateKey('2026-12-01', i), history);
       const prot = day.find((d) => d.mealId === 'a')!.items[0].food;
       const last3 = history.slice(-3).flatMap((d) => d.flatMap((x) => x.items.map((y) => y.food)));
-      // Hay 7 proteínas: siempre existe una que no se usó en los últimos 3 días.
+      // Hay 7 proteínas permitidas: siempre existe una que no se usó en los últimos 3 días.
       expect(last3).not.toContain(prot);
       history.push(day);
     }

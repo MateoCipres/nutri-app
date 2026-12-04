@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db/database';
-import { generateDay, isProhibited, parsePrescription, parseProhibited, rulesFromText } from './planGenerator';
+import { PLACEHOLDER_LABEL, generateDay, isProhibited, parsePrescription, parseProhibited, rulesFromText } from './planGenerator';
 import {
   CLINICAL_SHARE_PARAM,
   buildClinicalShare,
@@ -41,12 +41,15 @@ describe('Parser clínico flexible: nunca rechaza una indicación real', () => {
     });
     expectEditable(r.plan);
     expect(r.usedTemplate).toBe(true);
-    expect(r.notice).toMatch(/plantilla/);
+    expect(r.notice).toMatch(/sólo con los alimentos permitidos/);
     expect(r.plan.meals.map((m) => m.label)).toEqual(['Desayuno', 'Almuerzo', 'Merienda', 'Cena']);
     expect(r.plan.allowed).toContain('merluza');
     // Las proteínas de la plantilla salen de los permitidos y nunca de un prohibido.
     const almuerzo = r.plan.meals[1];
     expect(almuerzo.components.find((c) => c.group === 'proteina')?.options).toEqual(['Pollo sin piel', 'Merluza']);
+    // Sólo alimentos de la lista: nada de pan, aceite ni infusión que la indicación no nombró.
+    const groups = new Set(r.plan.meals.flatMap((m) => m.components.map((c) => c.group)));
+    expect([...groups].sort()).toEqual(['cereal', 'fruta', 'lacteo', 'proteina', 'verdura']);
     const terms = parseProhibited(r.plan.prohibited);
     for (const dish of generateDay({ ...r.plan, id: 1 }, '2026-12-04', [])) {
       for (const item of dish.items) expect(isProhibited(item.food, [], terms), item.food).toBe(false);
@@ -70,6 +73,9 @@ describe('Parser clínico flexible: nunca rechaza una indicación real', () => {
     expect(r.plan.sodiumMg).toBe(2000);
     expect(r.plan.prohibited).toEqual(expect.arrayContaining(['embutidos', 'caldos en cubo', 'quesos duros', 'enlatados']));
     expect(r.plan.notes).toMatch(/Restringir líquidos/);
+    // Sin alimentos permitidos no se inventa ninguno: las 4 comidas quedan "a completar".
+    expect(r.plan.meals.flatMap((m) => m.components.map((c) => c.label))).toEqual(Array(4).fill(PLACEHOLDER_LABEL));
+    expect(r.notice).toMatch(/A completar/);
     // El mismo párrafo como texto suelto (Gemini no devolvió JSON) tampoco se rechaza.
     const fromText = parsePrescription('Dieta hiposódica. Evitar fiambres y embutidos.');
     expectEditable(fromText.plan);
@@ -97,9 +103,9 @@ describe('Parser clínico flexible: nunca rechaza una indicación real', () => {
       { group: 'proteina', label: 'Pollo 120 g', grams: 120 },
       { group: 'verdura', label: 'Puré de zapallo 200 gr', grams: 200 },
     ]);
-    // Las comidas que vinieron vacías se completan con la plantilla de ese momento del día.
-    expect(r.plan.meals[1].components.length).toBeGreaterThan(0);
-    expect(r.plan.meals[2].components.some((c) => c.group === 'lacteo')).toBe(true);
+    // Las comidas que vinieron vacías no se rellenan con nada inventado (no hay lista de permitidos): quedan a completar.
+    expect(r.plan.meals[1].components).toEqual([{ group: 'otro', label: PLACEHOLDER_LABEL }]);
+    expect(r.plan.meals[2].components).toEqual([{ group: 'otro', label: PLACEHOLDER_LABEL }]);
     expect(r.plan.prohibited).toEqual(['fiambres', 'embutidos', 'manteca']);
     expect(r.plan.noAddedSalt).toBe(true);
     expect(r.plan.maxLiquidsMl).toBeUndefined();

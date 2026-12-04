@@ -1,7 +1,8 @@
 import { db } from '../db/database';
 import { savePlan } from '../hooks/useClinical';
 import { normalizeTimes } from './medications';
-import type { Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../types/nutrition';
+import { COOKING_METHODS, withCookingSteps } from './planGenerator';
+import type { CookingMethod, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../types/nutrition';
 
 /**
  * Plan clínico listo para un familiar (v11.1).
@@ -26,7 +27,7 @@ export interface SharedMedication {
 export interface ClinicalSharePayload {
   kind: typeof CLINICAL_SHARE_KIND;
   v: 1;
-  plan: Pick<NutritionistPlan, 'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'meals' | 'notes'>;
+  plan: Pick<NutritionistPlan, 'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'cookingMethods' | 'meals' | 'notes'>;
   medications: SharedMedication[];
 }
 
@@ -52,13 +53,22 @@ function cleanMeal(m: unknown, i: number): PlanMeal | null {
   const label = text(r.label, 60);
   if (!label || !components.length) return null;
   const time = text(r.time, 5);
-  return { id: text(r.id, 20) || `m${i + 1}`, label, ...(/^\d{2}:\d{2}$/.test(time) ? { time } : {}), components };
+  const cookingSteps = texts(r.cookingSteps, 25).map((x) => x.slice(0, 400));
+  const source = r.cookingStepsSource === 'profesional' ? 'profesional' : 'kcala';
+  return {
+    id: text(r.id, 20) || `m${i + 1}`,
+    label,
+    ...(/^\d{2}:\d{2}$/.test(time) ? { time } : {}),
+    components,
+    ...(cookingSteps.length ? { cookingSteps, cookingStepsSource: source } : {}),
+  };
 }
 
 function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
   const r = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
   const meals = (Array.isArray(r.meals) ? r.meals : []).map(cleanMeal).filter((m): m is PlanMeal => !!m).slice(0, 12);
   const allowed = texts(r.allowed);
+  const cookingMethods = (Array.isArray(r.cookingMethods) ? r.cookingMethods : []).filter((m): m is CookingMethod => COOKING_METHODS.includes(m as CookingMethod));
   return {
     name: text(r.name, 120) || 'Plan de mi profesional',
     ...(text(r.diagnosis, 200) ? { diagnosis: text(r.diagnosis, 200) } : {}),
@@ -67,6 +77,7 @@ function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
     ...(pos(r.maxLiquidsMl) ? { maxLiquidsMl: pos(r.maxLiquidsMl) } : {}),
     prohibited: texts(r.prohibited),
     ...(allowed.length ? { allowed } : {}),
+    ...(cookingMethods.length ? { cookingMethods } : {}),
     meals,
     ...(text(r.notes, 3000) ? { notes: text(r.notes, 3000) } : {}),
   };
@@ -85,7 +96,8 @@ export function buildClinicalShare(plan: NutritionistPlan, medications: Medicati
   return {
     kind: CLINICAL_SHARE_KIND,
     v: 1,
-    plan: cleanPlan(plan),
+    // Cada comida viaja con su preparación paso a paso (planes viejos sin pasos: se arman acá).
+    plan: cleanPlan(withCookingSteps(plan)),
     medications: medications.filter((m) => m.active).map(cleanMedication).filter((m): m is SharedMedication => !!m),
   };
 }

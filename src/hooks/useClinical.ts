@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
-import { generateDay, swapDish } from '../services/planGenerator';
+import { generateDay, swapDish, withCookingSteps } from '../services/planGenerator';
 import type { NutritionistPlan, PlanDay, UserProfile } from '../types/nutrition';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
@@ -18,7 +18,9 @@ export const setAppMode = (mode: 'estandar' | 'recetada') =>
   });
 
 /** Guarda el plan como activo y desactiva los anteriores (quedan en el historial). Devuelve el id. */
-export async function savePlan(plan: NutritionistPlan): Promise<number> {
+export async function savePlan(input: NutritionistPlan): Promise<number> {
+  // Cada comida se guarda con su preparación paso a paso (la del profesional tal cual; la de KCALA, recalculada).
+  const plan = withCookingSteps(input);
   return db.transaction('rw', db.nutritionistPlans, db.planDays, async () => {
     const now = Date.now();
     const others = await db.nutritionistPlans.toArray();

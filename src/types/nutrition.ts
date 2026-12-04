@@ -313,12 +313,19 @@ export interface PlanComponent {
   options?: string[];
 }
 
+/** Métodos de cocción que KCALA sabe explicar (el profesional puede limitarlos). */
+export type CookingMethod = 'hervido' | 'a la plancha' | 'al horno' | 'al vapor';
+
 export interface PlanMeal {
   id: string;
   /** Desayuno, Almuerzo, Colación, Merienda, Cena… */
   label: string;
   time?: string;
   components: PlanComponent[];
+  /** Preparación paso a paso (v11.1). Sin números: la pantalla los numera. */
+  cookingSteps?: string[];
+  /** 'profesional' = escrita en la indicación (o corregida a mano): se muestra tal cual. 'kcala' = armada por la app. */
+  cookingStepsSource?: 'profesional' | 'kcala';
 }
 
 export interface NutritionistPlan {
@@ -333,6 +340,8 @@ export interface NutritionistPlan {
   prohibited: string[];
   /** Alimentos que la indicación permite expresamente (v11.1; opcional, los planes viejos no lo tienen). */
   allowed?: string[];
+  /** Métodos de cocción que permite la indicación (vacío o ausente = los 4 de siempre). */
+  cookingMethods?: CookingMethod[];
   meals: PlanMeal[];
   notes?: string;
   active: boolean;
@@ -356,6 +365,8 @@ export interface PlanDish {
   items: PlanDishItem[];
   tip: string;
   seed: number;
+  /** Método de cocción elegido para el plato (v11.1). */
+  method?: CookingMethod;
   /** Hora (HH:mm) en que se marcó como comido. */
   eatenAt?: string;
 }

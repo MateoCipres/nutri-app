@@ -6,6 +6,7 @@ import { ideasFor } from '../../services/planGenerator';
 import { FEELING_LABELS, buildClinicalSummary, dietCompliance, medicationCompliance } from '../../services/medications';
 import { setAppMode } from '../../hooks/useClinical';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
+import { CookingGuide, DishIngredients } from './CookingGuide';
 import { WeightTrendChart } from '../progress/WeightTrendChart';
 import type { NutritionistPlan, UserProfile } from '../../types/nutrition';
 import { parseLocaleNumber } from '../../services/nutritionMath';
@@ -114,9 +115,16 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
               {ideas.map((d) => (
                 <li key={d.name} className="rounded-xl bg-surfaceHover p-3">
                   <p className="flex items-start gap-1.5 font-semibold text-cream">
-                    <Sparkles size={16} className="mt-0.5 shrink-0 text-golden" /> {d.name}
+                    <Sparkles size={16} className="mt-0.5 shrink-0 text-golden" /> <span className="min-w-0 break-words">{d.name}</span>
                   </p>
-                  <p className="mt-1 text-xs text-creamMuted tabular-nums">{d.items.map((i) => `${i.food} ${i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : ''}`.trim()).join(' · ')}</p>
+                  {d.items.length > 0 ? (
+                    <>
+                      <DishIngredients dish={d} />
+                      <CookingGuide plan={plan} dish={d} storageKey={`kcala-pasos-receta-${meal.id}-${d.seed}`} />
+                    </>
+                  ) : (
+                    <p className="mt-1 text-sm text-creamMuted">Sin alimentos permitidos cargados para esta comida: completala en Ver / editar.</p>
+                  )}
                 </li>
               ))}
             </ul>

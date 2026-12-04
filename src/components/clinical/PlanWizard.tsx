@@ -3,7 +3,7 @@ import { Camera, CheckCircle2, FileText, Inbox, Loader2, PencilLine, Plus, Save,
 import { BottomSheet } from '../layout/MobileShell';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { askGeminiMedia, compressImageToBase64 } from '../../services/ocrService';
-import { GROUP_LABELS, PRESCRIPTION_PROMPT, blankPlan, classifyGroup, parsePrescription } from '../../services/planGenerator';
+import { COOKING_METHODS, GROUP_LABELS, PRESCRIPTION_GEMINI_OPTIONS, isPlaceholder, PRESCRIPTION_PROMPT, blankPlan, classifyGroup, parsePrescription } from '../../services/planGenerator';
 import { friendlyImportError, importClinicalShare, readClinicalShareFile } from '../../services/clinicalShare';
 import { ClinicalShareActions } from './ClinicalShare';
 import { savePlan } from '../../hooks/useClinical';
@@ -76,7 +76,7 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
         urls = await Promise.all(files.slice(0, 8).map((f) => compressImageToBase64(f, 'longest', PRESCRIPTION_IMAGE_PX, PRESCRIPTION_IMAGE_QUALITY)));
       }
       // Nunca se rechaza una lectura: si no vinieron las 4 comidas se arma la plantilla y se va a la revisión editable.
-      const result = parsePrescription(await askGeminiMedia(PRESCRIPTION_PROMPT, urls, apiKey));
+      const result = parsePrescription(await askGeminiMedia(PRESCRIPTION_PROMPT, urls, apiKey, PRESCRIPTION_GEMINI_OPTIONS));
       setDraft(result.plan);
       setNotice(result.notice ?? null);
       setStep('review');
@@ -89,10 +89,10 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
   async function confirm() {
     if (!draft) return;
     const meals = draft.meals
-      .map((m) => ({ ...m, label: m.label.trim(), components: m.components.filter((c) => c.label.trim()) }))
+      .map((m) => ({ ...m, label: m.label.trim(), components: m.components.filter((c) => c.label.trim() && !isPlaceholder(c.label)) }))
       .filter((m) => m.label && m.components.length);
     if (!draft.name.trim()) return setError('Poné un nombre al plan.');
-    if (!meals.length) return setError('El plan necesita al menos una comida con un componente.');
+    if (!meals.length) return setError('Completá al menos una comida con los alimentos que indica tu profesional.');
     setSaving(true);
     try {
       const allowed = (draft.allowed ?? []).map((p) => p.trim()).filter(Boolean);
@@ -269,6 +269,28 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
           <span className="text-sm font-semibold text-cream">Sin sal agregada</span>
           <input type="checkbox" className="h-6 w-6 accent-[#F5B700]" checked={p.noAddedSalt} onChange={(e) => set({ noAddedSalt: e.target.checked })} />
         </label>
+        <div>
+          <span className="field-label">Cocción permitida (ninguna marcada = sin límite)</span>
+          <div className="flex flex-wrap gap-2">
+            {COOKING_METHODS.map((m) => {
+              const on = p.cookingMethods?.includes(m) ?? false;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={on}
+                  className={`chip min-h-[44px] ${on ? 'chip-on' : 'chip-off'}`}
+                  onClick={() => {
+                    const next = on ? (p.cookingMethods ?? []).filter((x) => x !== m) : [...(p.cookingMethods ?? []), m];
+                    set({ cookingMethods: next.length ? next : undefined });
+                  }}
+                >
+                  {m.charAt(0).toUpperCase() + m.slice(1)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </fieldset>
 
       <fieldset className="space-y-2 rounded-2xl border border-line p-3">
@@ -348,8 +370,8 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
                 <input
                   aria-label="Descripción"
                   className="field text-sm"
-                  value={c.label}
-                  placeholder="Ej. Carne magra"
+                  value={isPlaceholder(c.label) ? '' : c.label}
+                  placeholder={isPlaceholder(c.label) ? 'A completar según tu indicación' : 'Ej. Carne magra'}
                   onChange={(e) => setComp(i, j, { label: e.target.value, ...(c.group === 'otro' ? { group: classifyGroup(e.target.value) } : {}) })}
                 />
                 <input
@@ -368,12 +390,24 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
           <button type="button" className="btn-secondary w-full text-sm" onClick={() => setMeal(i, { components: [...m.components, { group: 'otro', label: '', grams: undefined }] })}>
             <Plus size={16} /> Componente
           </button>
+          <label className="block">
+            <span className="field-label">Preparación del profesional (opcional, un paso por renglón)</span>
+            <textarea
+              className="field min-h-[72px] py-2 text-sm"
+              value={m.cookingStepsSource === 'profesional' ? (m.cookingSteps ?? []).join('\n') : ''}
+              placeholder="Vacío: KCALA arma los pasos sólo con los alimentos de esta comida."
+              onChange={(e) => {
+                const lines = e.target.value.split('\n');
+                setMeal(i, lines.some((x) => x.trim()) ? { cookingSteps: lines, cookingStepsSource: 'profesional' } : { cookingSteps: undefined, cookingStepsSource: undefined });
+              }}
+            />
+          </label>
         </fieldset>
       ))}
       <button
         type="button"
         className="btn-secondary w-full"
-        onClick={() => set({ meals: [...p.meals, { id: `m${Date.now()}`, label: 'Colación', components: [{ group: 'fruta', label: 'Fruta', grams: 150 }] }] })}
+        onClick={() => set({ meals: [...p.meals, { id: `m${Date.now()}`, label: 'Colación', components: [{ group: 'otro', label: '' }] }] })}
       >
         <Plus size={18} /> Agregar comida o colación
       </button>
