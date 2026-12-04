@@ -1,0 +1,358 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { ClipboardCopy, FileText, Printer, Search, Send, ShoppingCart } from 'lucide-react';
+import { BottomSheet } from '../layout/MobileShell';
+import { db } from '../../db/database';
+import { ensureWeek, removeTolerance, saveTolerance, toggleShoppingItem } from '../../hooks/useClinical';
+import { buildClinicalSummary } from '../../services/medications';
+import {
+  SHOPPING_CATEGORY_LABELS,
+  SYMPTOM_LABELS,
+  buildShoppingList,
+  canEat,
+  shoppingListText,
+  shoppingQuantity,
+  shoppingReminder,
+  sodiumBanner,
+  type ShoppingCategory,
+  type ShoppingItem,
+} from '../../services/clinicalTools';
+import type { NutritionistPlan, PlanDish, ToleranceSymptom } from '../../types/nutrition';
+import { shiftDateKey, toDateKey } from '../../utils/helpers';
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/** Vista limpia para imprimir o guardar como PDF (sin la interfaz de la app). */
+function printText(title: string, text: string) {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  Object.assign(iframe.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0' });
+  document.body.appendChild(iframe);
+  const doc = iframe.contentDocument;
+  if (!doc || !iframe.contentWindow) return iframe.remove();
+  doc.open();
+  doc.write(
+    `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:15px/1.55 system-ui,-apple-system,sans-serif;color:#111;margin:28px}h1{font-size:18px;margin:0 0 12px}pre{white-space:pre-wrap;font:inherit;margin:0}</style></head><body><h1>${esc(title)}</h1><pre>${esc(text)}</pre></body></html>`,
+  );
+  doc.close();
+  iframe.contentWindow.focus();
+  iframe.contentWindow.print();
+  setTimeout(() => iframe.remove(), 1500);
+}
+
+// ---------------------------------------------------------------------------
+// 1. Lista de compras (7 días)
+// ---------------------------------------------------------------------------
+
+export function ShoppingListButton({ plan }: { plan: NutritionistPlan }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn-secondary w-full" onClick={() => setOpen(true)}>
+        <ShoppingCart size={18} /> Lista de compras (7 días) 🛒
+      </button>
+      <ShoppingListSheet open={open} plan={plan} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: NutritionistPlan; onClose: () => void }) {
+  const start = toDateKey();
+  const end = shiftDateKey(start, 6);
+  const [days, setDays] = useState<PlanDish[][] | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  // Los menús de la semana (y sus cambios, como un reemplazo del médico) se leen en vivo.
+  const stored = useLiveQuery(() => (open ? db.planDays.where('date').between(start, end, true, true).toArray() : []), [open, start, end]);
+  useEffect(() => {
+    if (!open || plan.id == null) return;
+    setStatus(null);
+    void ensureWeek(plan, start).then((week) => setDays(week.map((d) => d.dishes)));
+  }, [open, plan, start]);
+  const week = useMemo(() => {
+    const fresh = (stored ?? []).filter((d) => d.planId === plan.id);
+    return fresh.length >= 7 ? fresh.sort((a, b) => a.date.localeCompare(b.date)).map((d) => d.dishes) : days;
+  }, [stored, days, plan.id]);
+  const items = useMemo(() => (week ? buildShoppingList(week) : []), [week]);
+  const saved = useMemo(() => new Set((plan.shoppingChecked ?? []).filter((k) => k.startsWith(`${start}|`)).map((k) => k.slice(start.length + 1))), [plan.shoppingChecked, start]);
+  // Se tilda al instante; IndexedDB (plan.shoppingChecked) sigue siendo la fuente de verdad cuando cambia.
+  const [checked, setChecked] = useState(saved);
+  useEffect(() => setChecked(saved), [saved]);
+  const toggle = (key: string) => {
+    if (plan.id == null) return;
+    setChecked((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    void toggleShoppingItem(plan.id, start, key);
+  };
+  const no = shoppingReminder(plan);
+  const groups = (['proteinas', 'verduras-frutas', 'almacen'] as ShoppingCategory[]).map((c) => [c, items.filter((i) => i.category === c)] as const).filter(([, l]) => l.length);
+  const fmt = (k: string) => k.split('-').reverse().slice(0, 2).join('/');
+
+  const copy = async () => setStatus((await copyText(shoppingListText(plan, items, start, end, checked))) ? 'Lista copiada: pegala en WhatsApp.' : 'No se pudo copiar.');
+
+  const footer = (
+    <button type="button" className="btn-primary w-full" disabled={!items.length} onClick={copy}>
+      <ClipboardCopy size={18} /> Copiar lista para WhatsApp 📲
+    </button>
+  );
+
+  return (
+    <BottomSheet open={open} title="Lista de compras (7 días)" onClose={onClose} footer={footer}>
+      <div className="space-y-4">
+        <p role="note" className="rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm font-semibold leading-snug text-cream break-words">
+          ⛔ Comprá sólo lo de esta lista: es lo que pide la receta.{no.length ? ` No comprar: ${no.join(', ')}.` : ''}
+        </p>
+        <p className="text-sm text-creamMuted">
+          Menús del {fmt(start)} al {fmt(end)}. {checked.size} de {items.length} comprados.
+        </p>
+        {!week && <p className="text-sm text-creamMuted">Calculando…</p>}
+        {week && !items.length && <p className="text-sm text-creamMuted">Tu plan todavía no tiene alimentos cargados para comprar.</p>}
+        {groups.map(([cat, list]) => (
+          <section key={cat} aria-label={SHOPPING_CATEGORY_LABELS[cat]}>
+            <h3 className="text-xs font-bold uppercase tracking-wide text-golden">{SHOPPING_CATEGORY_LABELS[cat]}</h3>
+            <ul className="mt-1 divide-y divide-line">
+              {list.map((i: ShoppingItem) => (
+                <li key={i.key}>
+                  <label className="flex min-h-[48px] cursor-pointer items-center gap-3 py-1">
+                    <input type="checkbox" className="h-6 w-6 shrink-0 accent-[#F5B700]" checked={checked.has(i.key)} onChange={() => toggle(i.key)} />
+                    <span className={`min-w-0 flex-1 break-words text-sm ${checked.has(i.key) ? 'text-creamMuted line-through' : 'text-cream'}`}>{i.food}</span>
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-cream">{shoppingQuantity(i)}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        {status && (
+          <p role="status" className="text-center text-sm text-cream">
+            {status}
+          </p>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 3. ¿Puede comer esto?
+// ---------------------------------------------------------------------------
+
+const SAFETY_STYLE = {
+  permitido: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15', title: 'text-emerald-300' },
+  procesamiento: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
+  prohibido: { emoji: '🔴', box: 'border-red-400 bg-red-500/15', title: 'text-red-300' },
+  'no-figura': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
+} as const;
+
+export function SafetyCheckCard({ plan }: { plan: NutritionistPlan }) {
+  const [q, setQ] = useState('');
+  const result = useMemo(() => canEat(q, plan), [q, plan]);
+  const st = result ? SAFETY_STYLE[result.status] : null;
+  return (
+    <section className="card space-y-3 p-4" aria-label="¿Puede comer esto?">
+      <h2 className="text-base font-bold text-cream">¿Puede comer esto? 🚦</h2>
+      <label className="relative block">
+        <span className="sr-only">Alimento, condimento o producto</span>
+        <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
+        <input className="field pl-10" type="search" enterKeyHint="search" placeholder="Ej. caldo en cubos, zapallo" value={q} onChange={(e) => setQ(e.target.value)} />
+      </label>
+      {result && st ? (
+        <div role="status" aria-live="polite" data-status={result.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
+          <p className={`text-base font-extrabold ${st.title}`}>
+            {st.emoji} {result.title}
+          </p>
+          <ul className="mt-1 space-y-0.5 text-sm text-cream">
+            {result.details.map((d) => (
+              <li key={d} className="break-words">
+                {d}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4. Sal / sodio (indicador fijo)
+// ---------------------------------------------------------------------------
+
+export function SodiumBanner({ plan }: { plan: NutritionistPlan }) {
+  const text = sodiumBanner(plan);
+  if (!text) return null;
+  return (
+    <p role="note" aria-label="Restricción de sal" className="rounded-xl border border-golden/60 bg-golden/10 px-3 py-2 text-sm font-semibold leading-snug text-cream break-words">
+      {text}
+    </p>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Tolerancia por comida y resumen para el médico
+// ---------------------------------------------------------------------------
+
+export function ToleranceControl({ date, dish }: { date: string; dish: PlanDish }) {
+  const log = useLiveQuery(() => db.toleranceLogs.where('date').equals(date).filter((x) => x.mealId === dish.mealId).first(), [date, dish.mealId]);
+  const [open, setOpen] = useState(false);
+  const [symptom, setSymptom] = useState<ToleranceSymptom | null>(null);
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    setSymptom(log?.symptom ?? null);
+    setNote(log?.note ?? '');
+  }, [log?.id, log?.symptom, log?.note]);
+
+  if (log && !open) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-red-400/50 bg-red-500/10 px-3 py-1 text-sm text-cream">
+        <span className="min-w-0 flex-1 break-words">
+          😣 {SYMPTOM_LABELS[log.symptom]}
+          {log.note ? ` — ${log.note}` : ''}
+        </span>
+        <button type="button" className="min-h-[44px] px-2 text-sm font-semibold text-golden" onClick={() => setOpen(true)}>
+          Cambiar
+        </button>
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <button type="button" className="mt-1 min-h-[44px] text-sm font-semibold text-creamMuted underline decoration-dotted underline-offset-4" onClick={() => setOpen(true)}>
+        ¿No cayó bien? Anotalo para el médico
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-line p-2" aria-label={`Tolerancia de ${dish.mealLabel}`}>
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Síntoma">
+        {(Object.keys(SYMPTOM_LABELS) as ToleranceSymptom[]).map((s) => (
+          <button key={s} type="button" role="radio" aria-checked={symptom === s} className={`chip min-h-[44px] ${symptom === s ? 'chip-on' : 'chip-off'}`} onClick={() => setSymptom(s)}>
+            {SYMPTOM_LABELS[s]}
+          </button>
+        ))}
+      </div>
+      <input aria-label="Nota breve" className="field text-sm" maxLength={200} placeholder="Nota breve (opcional)" value={note} onChange={(e) => setNote(e.target.value)} />
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          className="btn-primary min-h-[44px] text-sm"
+          disabled={!symptom}
+          onClick={async () => {
+            if (!symptom) return;
+            await saveTolerance({ date, mealId: dish.mealId, mealLabel: dish.mealLabel, dishName: dish.name, symptom, note });
+            setOpen(false);
+          }}
+        >
+          Guardar
+        </button>
+        <button
+          type="button"
+          className="btn-secondary min-h-[44px] text-sm"
+          onClick={async () => {
+            if (log) await removeTolerance(date, dish.mealId);
+            setOpen(false);
+          }}
+        >
+          {log ? 'Quitar' : 'Cancelar'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const RANGES = [7, 14, 30] as const;
+
+export function DoctorSummaryButton({ plan }: { plan: NutritionistPlan | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn-primary w-full" onClick={() => setOpen(true)}>
+        <FileText size={18} /> Resumen para el médico 📋
+      </button>
+      {open && <DoctorSummarySheet plan={plan} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function DoctorSummarySheet({ plan, onClose }: { plan: NutritionistPlan | null; onClose: () => void }) {
+  const today = toDateKey();
+  const [range, setRange] = useState<(typeof RANGES)[number]>(7);
+  const [status, setStatus] = useState<string | null>(null);
+  const data = useLiveQuery(async () => {
+    const from = shiftDateKey(today, -29);
+    const [planDays, meds, medLogs, weights, wellbeing, tolerance] = await Promise.all([
+      db.planDays.where('date').between(from, today, true, true).toArray(),
+      db.medications.toArray(),
+      db.medicationLogs.where('date').between(from, today, true, true).toArray(),
+      db.weightLogs.orderBy('date').toArray(),
+      db.wellbeingLogs.where('date').between(from, today, true, true).toArray(),
+      db.toleranceLogs.where('date').between(from, today, true, true).toArray(),
+    ]);
+    return { planDays, meds, medLogs, weights, wellbeing, tolerance };
+  }, [today]);
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const text = data ? buildClinicalSummary({ days: range, today, nowMin, plan, ...data }) : '';
+  const title = `Resumen KCALA para el médico · últimos ${range} días`;
+
+  const footer = (
+    <div className="space-y-2">
+      <a className={`btn-primary w-full ${text ? '' : 'pointer-events-none opacity-50'}`} href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer">
+        <Send size={18} /> Enviar por WhatsApp 📲
+      </a>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="btn-secondary text-sm" disabled={!text} onClick={async () => setStatus((await copyText(text)) ? 'Resumen copiado.' : 'No se pudo copiar.')}>
+          <ClipboardCopy size={16} /> Copiar
+        </button>
+        <button type="button" className="btn-secondary text-sm" disabled={!text} onClick={() => printText(title, text)}>
+          <Printer size={16} /> Imprimir / PDF
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <BottomSheet open title="Resumen para el médico" onClose={onClose} footer={footer}>
+      <div className="space-y-3">
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-charcoal p-1" role="tablist" aria-label="Período del resumen">
+          {RANGES.map((d) => (
+            <button key={d} type="button" role="tab" aria-selected={range === d} onClick={() => setRange(d)} className={`min-h-[44px] rounded-lg text-sm font-bold ${range === d ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}>
+              {d} días
+            </button>
+          ))}
+        </div>
+        <pre data-testid="doctor-summary" className="whitespace-pre-wrap break-words rounded-xl bg-white p-3 font-sans text-sm leading-relaxed text-neutral-900">
+          {text || 'Preparando…'}
+        </pre>
+        {status && (
+          <p role="status" className="text-center text-sm text-cream">
+            {status}
+          </p>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}

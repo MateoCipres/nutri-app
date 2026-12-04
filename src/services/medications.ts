@@ -1,5 +1,5 @@
 import { db } from '../db/database';
-import type { Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, WeightLog, WellbeingLog } from '../types/nutrition';
+import type { Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, ToleranceLog, WeightLog, WellbeingLog } from '../types/nutrition';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 /** Ventana de aviso: hasta 2 h después del horario programado. */
@@ -126,7 +126,7 @@ const fmtDate = (key: string) => key.split('-').reverse().slice(0, 2).join('/');
 const kg = (n: number) => n.toFixed(1).replace('.', ',');
 
 export interface SummaryInput {
-  days: 7 | 15;
+  days: number;
   today: string;
   nowMin: number;
   plan: NutritionistPlan | null;
@@ -135,6 +135,23 @@ export interface SummaryInput {
   medLogs: MedicationLog[];
   weights: WeightLog[];
   wellbeing: WellbeingLog[];
+  /** "No cayó bien / Náuseas / Acidez" por comida (v11.1). */
+  tolerance?: ToleranceLog[];
+}
+
+const SYMPTOM_TEXT: Record<ToleranceLog['symptom'], string> = { 'no-cayo-bien': 'No cayó bien', nauseas: 'Náuseas', acidez: 'Acidez' };
+
+/** Cumplimiento de cada medicamento en cada horario ("Enalapril 08:00: 6 de 7 (86 %)"). */
+export function medicationComplianceByTime(meds: Medication[], logs: MedicationLog[], from: string, to: string, today: string, nowMin: number) {
+  const out: { name: string; time: string; taken: number; scheduled: number; pct: number | null }[] = [];
+  for (const m of meds) {
+    if (!m.active || m.id == null) continue;
+    for (const t of normalizeTimes(m.times)) {
+      const c = medicationCompliance([{ ...m, times: [t] }], logs, from, to, today, nowMin);
+      out.push({ name: m.name, time: t, taken: c.taken, scheduled: c.scheduled, pct: c.pct });
+    }
+  }
+  return out;
 }
 
 /** Resumen en texto plano para compartir con el médico o nutricionista. */
@@ -150,6 +167,17 @@ export function buildClinicalSummary(i: SummaryInput): string {
   lines.push(
     `Cumplimiento de la medicación: ${meds.pct == null ? 'sin tomas programadas' : `${meds.pct}% (${meds.taken} de ${meds.scheduled} tomas${meds.skipped ? `, ${meds.skipped} omitidas` : ''})`}`,
   );
+  const byTime = medicationComplianceByTime(i.meds, i.medLogs, from, i.today, i.today, i.nowMin).filter((x) => x.scheduled > 0);
+  if (byTime.length) {
+    lines.push('Medicación por horario:');
+    for (const x of byTime) lines.push(`• ${x.name} ${x.time}: ${x.taken} de ${x.scheduled} (${x.pct}%)`);
+  }
+  const tol = (i.tolerance ?? []).filter((x) => x.date >= from && x.date <= i.today).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+  lines.push('');
+  if (tol.length) {
+    lines.push(`Tolerancia (comidas que cayeron mal): ${tol.length}`);
+    for (const x of tol) lines.push(`• ${fmtDate(x.date)} ${x.mealLabel}${x.dishName ? ` — ${x.dishName}` : ''}: ${SYMPTOM_TEXT[x.symptom]}${x.note ? ` (${x.note})` : ''}`);
+  } else lines.push('Tolerancia: sin malestar registrado en las comidas.');
   const activeMeds = i.meds.filter((m) => m.active);
   if (activeMeds.length) {
     lines.push('');

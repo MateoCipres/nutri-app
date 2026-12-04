@@ -1,11 +1,13 @@
 {
   "name": "nutri-app",
   "private": true,
-  "version": "1.0.0",
+  "version": "11.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/check-dist-secrets.mjs",
+    "check:secrets": "node scripts/check-dist-secrets.mjs",
+    "test:e2e": "playwright test",
     "preview": "vite preview --host",
     "test": "vitest run"
   },
@@ -19,6 +21,7 @@
     "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

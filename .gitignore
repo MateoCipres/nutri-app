@@ -6,3 +6,5 @@ dist
 .vercel
 .playwright-cli
 *.log
+test-results
+playwright-report

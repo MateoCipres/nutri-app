@@ -14,6 +14,7 @@ import { useMedicationReminders } from './hooks/useMedicationReminders';
 import { isClinical, setAppMode, useActivePlan } from './hooks/useClinical';
 import type { NutritionistPlan } from './types/nutrition';
 import { readSharedContent } from './services/sharedContent';
+import { CLINICAL_SHARE_PARAM, decodeClinicalShare, friendlyImportError, importClinicalShare } from './services/clinicalShare';
 import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -100,10 +101,25 @@ export default function App() {
     const action = params.get('action');
     const importFood = params.get('importFood');
     const shared = params.get('shared');
-    if (!action && !importFood && !shared) return;
+    const clinicalPlan = params.get(CLINICAL_SHARE_PARAM);
+    if (!action && !importFood && !shared && !clinicalPlan) return;
     startupActionHandled = true;
+    // Se limpia la URL enseguida: recargar o volver atrás no repite la importación.
     window.history.replaceState(null, '', window.location.pathname);
     const today = toDateKey();
+    if (clinicalPlan) {
+      // Plan enviado por un familiar: queda activo en modo Dieta Recetada, offline y sin pedir ninguna API Key.
+      decodeClinicalShare(clinicalPlan)
+        .then((payload) => importClinicalShare(payload))
+        .then(({ medsAdded, medsUpdated }) => {
+          const meds = medsAdded + medsUpdated;
+          setTab('diario');
+          setDate(today);
+          setToast(`Plan recibido ✅${meds ? ` con ${meds} medicamento${meds === 1 ? '' : 's'}` : ''}. Ya tenés tu menú de hoy.`);
+        })
+        .catch((err) => setToast(friendlyImportError(err)));
+      return;
+    }
     if (shared) {
       // Web Share Target: el service worker dejó la imagen/texto en Cache Storage; se lee una vez y se borra.
       readSharedContent().then((content) => {

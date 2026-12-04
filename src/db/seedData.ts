@@ -27,12 +27,13 @@ export const DEFAULT_PROFILE_BODY = {
   goalType: 'mantenimiento',
 } as const satisfies Pick<UserProfile, 'weightKg' | 'heightCm' | 'age' | 'sex' | 'activityLevel' | 'goalType'>;
 
-/** API Key de Gemini que viene de fábrica (variable VITE_GEMINI_API_KEY en el build). */
-export const DEFAULT_GEMINI_API_KEY: string | undefined = import.meta.env.VITE_GEMINI_API_KEY?.trim() || undefined;
-
-/** La clave que cargó el usuario en su perfil tiene prioridad sobre la de fábrica. */
+/**
+ * La API Key de Gemini es SÓLO la que cada usuario carga en su perfil (queda en su celular).
+ * v11.1: se quitó la "clave de fábrica" (VITE_GEMINI_API_KEY): toda variable VITE_ termina escrita en el bundle público
+ * de dist/. scripts/check-dist-secrets.mjs hace fallar el build si aparece una clave en dist/.
+ */
 export function resolveGeminiApiKey(profile: Pick<UserProfile, 'geminiApiKey'> | undefined): string | undefined {
-  return profile?.geminiApiKey?.trim() || DEFAULT_GEMINI_API_KEY;
+  return profile?.geminiApiKey?.trim() || undefined;
 }
 
 const SEED_V2_FLAG = 'nutri-seed-v2';

@@ -1,10 +1,19 @@
-import type { NutritionistPlan, PlanComponent, PlanDish, PlanDishItem, PlanGroup, PlanMeal } from '../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, NutritionistPlan, PlanComponent, PlanDish, PlanDishItem, PlanGroup, PlanMeal } from '../types/nutrition';
 import { normalizeText } from '../utils/foodSearch';
+import { FILLER, inList, rawWords, variants } from './foodMatch';
+import { forbiddenMethods, isProcessingSentence, processingFor, processingRulesFrom, processingRulesFromText, processingSteps, stepsCoverProcessing } from './processing';
+
+export { inList };
 
 /**
  * Generador local de platos para el modo Dieta Recetada.
  * Respeta al 100 % los gramos de cada componente del plan y nunca usa un alimento prohibido:
  * cada opción tiene etiquetas (carne roja, harina, cítrico, sal…) que se comparan palabra por palabra.
+ *
+ * v11.1 — CERO INVENCIÓN: un plato sólo puede llevar alimentos escritos en la indicación (la lista de permitidos,
+ * el texto de cada componente o sus opciones). El catálogo FOOD_OPTIONS ya no se usa para elegir comida: sólo para
+ * deducir etiquetas ("vacuna" → carne roja) al chequear prohibidos. Los pasos de cocina sólo nombran los alimentos
+ * del plato y agua.
  */
 
 interface FoodOption {
@@ -92,13 +101,6 @@ export const FOOD_OPTIONS: Record<Exclude<PlanGroup, 'otro'>, FoodOption[]> = {
 // Prohibiciones
 // ---------------------------------------------------------------------------
 
-/** Variantes de una palabra (singular/plural, masculino/femenino) para comparar "carnes rojas" con "carne roja" o "panes" con "pan". */
-const variants = (w: string): string[] => [...new Set([w, w.replace(/s$/, ''), w.replace(/es$/, '')].map((x) => x.replace(/a$/, 'o')))];
-const rawWords = (text: string) => normalizeText(text).split(/[^a-z0-9ñ]+/).filter(Boolean);
-
-/** Palabras de relleno que no definen un alimento. */
-const FILLER = new Set(['de', 'del', 'la', 'el', 'lo', 'los', 'las', 'y', 'o', 'con', 'en', 'al', 'todo', 'tipo', 'alimento', 'comida', 'producto', 'evitar', 'no', 'sin', 'nada']);
-
 /** Términos prohibidos ya separados en palabras clave (cada palabra con sus variantes). */
 export function parseProhibited(list: string[]): string[][][] {
   return list.map((t) => rawWords(t).filter((w) => !FILLER.has(w)).map(variants)).filter((t) => t.length > 0);
@@ -129,9 +131,9 @@ const GROUP_KEYWORDS: [PlanGroup, RegExp][] = [
   ['lacteo', /lacte|leche|yogur|queso/],
   ['pan', /\bpan\b|galletit|tostada/],
   ['fruta', /fruta|manzana|pera|banana|naranja|durazno|mandarina/],
-  ['verdura', /verdura|vegetal|hortaliza|ensalada|zapall|zanahoria|acelga|espinaca|brocoli/],
+  ['verdura', /verdura|vegetal|hortaliza|ensalada|zapall|zanahoria|acelga|espinaca|brocoli|chaucha|calabaza|berenjena|remolacha|lechuga|tomate|coliflor|zucchini/],
   ['cereal', /cereal|fideo|pasta|arroz|polenta|papa|batata|quinoa|guarnicion|farinacio|harina/],
-  ['proteina', /proteina|carne|pollo|pescado|merluza|cerdo|pavo|ave|vacuna/],
+  ['proteina', /proteina|carne|pollo|pescado|merluza|abadejo|atun|salmon|lenguado|trucha|brotola|cerdo|pavo|pavita|\bave\b|vacuna/],
   ['infusion', /infusion|\bte\b|mate|cafe/],
 ];
 
@@ -163,14 +165,6 @@ export const seedFor = (date: string, salt = 0) => {
   return h >>> 0;
 };
 
-const METHODS = [
-  { id: 'al horno', tip: 'Horno a 200 °C, 25–30 min, en fuente apenas pincelada con el aceite indicado.' },
-  { id: 'a la plancha', tip: 'Plancha bien caliente, 4–5 min por lado, sin manteca ni rebozado.' },
-  { id: 'al vapor', tip: 'Al vapor 15–20 min, tapado; conserva jugosidad sin agregar grasa.' },
-  { id: 'hervido', tip: 'Hervido en agua o caldo casero sin sal, a fuego suave.' },
-];
-
-/** Opciones permitidas para un componente (las explícitas del profesional, o las del grupo). */
 /** Etiquetas de un alimento escrito a mano ("carne vacuna" → carne roja), tomadas del catálogo por su palabra clave. */
 export function inferTags(name: string): string[] {
   const have = new Set(rawWords(name).flatMap(variants));
@@ -186,7 +180,7 @@ const GENERIC = new Set(
     'farinaceo', 'legumbre', 'infusion', 'aceite', 'porcion', 'mixto', 'fresco', 'colacion', 'opcion', 'gusto', 'eleccion']
     .flatMap(variants),
 );
-const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+export const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** ¿La indicación nombra un grupo en general (se puede rotar) o un alimento puntual (se respeta tal cual)? */
 export function isGenericLabel(label: string): boolean {
@@ -194,27 +188,63 @@ export function isGenericLabel(label: string): boolean {
   return ws.length > 0 && ws.every((w) => variants(w).some((v) => GENERIC.has(v)));
 }
 
+export const COOKING_METHODS: CookingMethod[] = ['hervido', 'a la plancha', 'al horno', 'al vapor'];
+export const METHOD_SHORT: Record<CookingMethod, string> = { hervido: 'hervido', 'a la plancha': 'plancha', 'al horno': 'horno', 'al vapor': 'vapor' };
+
+/** Métodos de cocción permitidos: los de la indicación (si los limita) y nunca uno prohibido. */
+export function allowedMethods(plan: Pick<NutritionistPlan, 'prohibited' | 'cookingMethods'>): CookingMethod[] {
+  const prohibited = parseProhibited(plan.prohibited);
+  const base = plan.cookingMethods?.length ? COOKING_METHODS.filter((m) => plan.cookingMethods!.includes(m)) : COOKING_METHODS;
+  const ok = base.filter((m) => !isProhibited(m, [], prohibited));
+  return ok.length ? ok : ['hervido'];
+}
+
+/** Texto genérico que no es un alimento: queda a completar por la persona (nunca se rellena con algo inventado). */
+export const PLACEHOLDER_LABEL = 'A completar según tu indicación';
+export const isPlaceholder = (label: string) => normalizeText(label) === normalizeText(PLACEHOLDER_LABEL);
+
+/** Alimentos permitidos de la indicación que caen en un grupo (y no están prohibidos). */
+export function allowedPool(allowed: string[] | undefined, group: PlanGroup, prohibited: string[][][]): string[] {
+  return (allowed ?? []).filter((a) => a.trim() && classifyGroup(a) === group && !isProhibited(a, inferTags(a), prohibited));
+}
+
 /**
- * Opciones permitidas para un componente:
- * 1) las que listó el profesional ("opciones" o "arroz o fideos"), 2) si la indicación es genérica ("Fruta"), el catálogo del grupo,
- * 3) si nombra un alimento puntual ("Leche descremada"), ese alimento tal cual. Siempre sin prohibidos.
+ * Opciones para un componente, SÓLO con alimentos de la indicación:
+ * 1) las que listó el profesional ("opciones" o "arroz o fideos"); 2) si la indicación es genérica ("Fruta"), los alimentos
+ * de la lista de permitidos de ese grupo; 3) si no hay, el texto tal cual lo escribió el profesional. Siempre sin prohibidos.
  */
-export function allowedOptions(c: PlanComponent, prohibited: string[][][]): FoodOption[] {
+export function allowedOptions(c: PlanComponent, prohibited: string[][][], allowed: string[] = []): FoodOption[] {
+  if (isPlaceholder(c.label)) return [];
   let explicit = (c.options ?? []).map((n) => n.trim()).filter(Boolean);
   if (!explicit.length) {
     const parts = c.label.split(/\s+o\s+|,|\//i).map((n) => n.trim()).filter(Boolean);
     if (parts.length > 1) explicit = parts;
   }
-  const base: FoodOption[] = explicit.length
-    ? explicit.map((n) => ({ name: capitalize(n), tags: inferTags(n) }))
-    : c.group !== 'otro' && isGenericLabel(c.label)
-      ? FOOD_OPTIONS[c.group]
-      : [{ name: capitalize(c.label.trim()), tags: inferTags(c.label) }];
+  const pool = c.group !== 'otro' && isGenericLabel(c.label) ? allowedPool(allowed, c.group, prohibited) : [];
+  const base: FoodOption[] = (explicit.length ? explicit : pool.length ? pool : [c.label.trim()]).map((n) => ({ name: capitalize(n), tags: inferTags(n) }));
   return base.filter((f) => !isProhibited(f.name, f.tags, prohibited));
 }
 
-const short = (name: string) => name.replace(/\s*\(.*\)/, '').replace(/ sin piel| magro| al natural/g, '');
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** Todo lo que la indicación nombra como comida: permitidos, componentes y sus opciones (normalizado). */
+export function authorizedFoods(plan: Pick<NutritionistPlan, 'allowed' | 'meals'> & Partial<Pick<NutritionistPlan, 'authorizedSubstitutions'>>): Set<string> {
+  const out = new Set<string>();
+  const add = (t: string) => t.trim() && out.add(normalizeText(t));
+  (plan.allowed ?? []).forEach(add);
+  for (const sub of plan.authorizedSubstitutions ?? []) [sub.from, sub.to].forEach(add);
+  for (const m of plan.meals)
+    for (const c of m.components) {
+      add(c.label);
+      (c.options ?? []).forEach(add);
+      c.label.split(/\s+o\s+|,|\//i).forEach(add);
+    }
+  return out;
+}
+
+/** ¿Este alimento figura en la indicación? (lista blanca estricta) */
+export const isAuthorizedFood = (food: string, plan: Pick<NutritionistPlan, 'allowed' | 'meals'> & Partial<Pick<NutritionistPlan, 'authorizedSubstitutions'>>) => authorizedFoods(plan).has(normalizeText(food));
+
+export const short = (name: string) => name.replace(/\s*\(.*\)/, '').replace(/ sin piel| magro| al natural/g, '');
+export const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export interface GenerateContext {
   /** Alimentos usados en los últimos 3 días (para rotar). */
@@ -225,27 +255,37 @@ export interface GenerateContext {
   avoid?: Set<string>;
 }
 
-/** Arma un plato para una comida del plan. Los gramos salen tal cual del plan. */
-export function generateDish(plan: Pick<NutritionistPlan, 'prohibited' | 'noAddedSalt'>, meal: PlanMeal, seed: number, ctx: GenerateContext): PlanDish {
+type PlanRules = Pick<NutritionistPlan, 'prohibited' | 'noAddedSalt'> & Partial<Pick<NutritionistPlan, 'allowed' | 'cookingMethods' | 'sodiumMg' | 'processingRules'>>;
+
+/** Cocciones posibles para un plato: las del plan, sin las que el profesional prohíbe para alguno de sus alimentos. */
+export function dishMethods(plan: Pick<NutritionistPlan, 'prohibited' | 'cookingMethods'> & Partial<Pick<NutritionistPlan, 'processingRules'>>, items: { food: string; group?: PlanGroup }[]): CookingMethod[] {
+  const base = allowedMethods(plan);
+  const banned = new Set(items.flatMap((i) => { const r = processingFor(plan, i.food, i.group); return r ? forbiddenMethods(r) : []; }));
+  const ok = base.filter((m) => !banned.has(m));
+  return ok.length ? ok : base.includes('hervido') || !banned.has('hervido') ? ['hervido'] : base;
+}
+
+/** Arma un plato para una comida del plan. Los gramos salen tal cual del plan y los alimentos, sólo de la indicación. */
+export function generateDish(plan: PlanRules, meal: PlanMeal, seed: number, ctx: GenerateContext): PlanDish {
   const rand = rng(seed);
   const prohibited = parseProhibited(plan.prohibited);
   const items: PlanDishItem[] = [];
   for (const c of meal.components) {
-    const options = allowedOptions(c, prohibited);
-    if (!options.length) continue; // todo el grupo está prohibido: no se inventa un reemplazo
+    const options = allowedOptions(c, prohibited, plan.allowed);
+    if (!options.length) continue; // todo lo indicado está prohibido o falta completar: no se inventa un reemplazo
     const score = (f: FoodOption) =>
       (ctx.avoid?.has(f.name) ? 100 : 0) + (ctx.recentFoods.has(f.name) ? 10 : 0) + (ctx.todayFoods?.has(f.name) ? 5 : 0) + rand();
     const pick = [...options].sort((a, b) => score(a) - score(b))[0];
     items.push({ group: c.group, label: c.label, food: pick.name, ...(c.grams ? { grams: c.grams } : {}), ...(c.ml ? { ml: c.ml } : {}) });
   }
 
-  const methods = METHODS.filter((m) => !isProhibited(m.id, [], prohibited));
-  const method = methods[Math.floor(rand() * methods.length)] ?? METHODS[0];
+  const methods = dishMethods(plan, items);
+  const method = methods[Math.floor(rand() * methods.length)] ?? methods[0];
   const prot = items.find((i) => i.group === 'proteina' || i.group === 'huevo' || i.group === 'legumbre');
   const side = items.filter((i) => i.group === 'cereal' || i.group === 'verdura');
   let name: string;
   if (prot && prot.group === 'proteina') {
-    name = `${short(prot.food)} ${method.id}`;
+    name = `${short(prot.food)} ${method}`;
     if (side.length) name += ` con ${side.map((s) => lowerFirst(short(s.food))).join(' y ')}`;
   } else {
     name = items
@@ -254,15 +294,184 @@ export function generateDish(plan: Pick<NutritionistPlan, 'prohibited' | 'noAdde
       .join(' + ');
   }
 
+  // Consejo corto: sólo restricciones (nunca sugiere condimentos ni ingredientes que no estén en el plan).
   const tips: string[] = [];
-  if (prot?.group === 'proteina') tips.push(method.tip);
-  if (side.some((s) => s.group === 'verdura')) tips.push('Verduras hervidas o al vapor hasta que estén tiernas.');
-  const oil = items.find((i) => i.group === 'aceite');
-  if (oil?.grams) tips.push(`El aceite va en crudo al servir: ${oil.grams} g ≈ ${Math.round((oil.grams / 5) * 2) / 2} cucharadita(s) de té.`);
-  if (plan.noAddedSalt) tips.push('Sin sal agregada: condimentá con orégano, ajo, perejil, limón o pimentón.');
+  if (plan.noAddedSalt) tips.push('Sin sal agregada.');
+  tips.push('No agregues nada que no figure en tu plan.');
   tips.push('Pesá las porciones como indica tu plan.');
 
-  return { mealId: meal.id, mealLabel: meal.label, time: meal.time, name: name || meal.label, items, tip: tips.join(' '), seed };
+  return { mealId: meal.id, mealLabel: meal.label, time: meal.time, name: name || meal.label, items, tip: tips.join(' '), seed, method };
+}
+
+// ---------------------------------------------------------------------------
+// Preparación paso a paso
+// ---------------------------------------------------------------------------
+
+type StepItem = { group: PlanGroup; food: string; grams?: number; ml?: number };
+const amountText = (i: StepItem) => (i.ml ? `${i.ml} ml de ` : i.grams ? `${i.grams} g de ` : '');
+const low = (t: string) => lowerFirst(t.trim());
+const MEATS = /pollo|pavo|pavita|ave|carne|vacun|cerdo|lomo|pechuga|bife|nalga|peceto|cuadril|milanesa/;
+const FISH = /pescado|merluza|abadejo|salmon|atun|filet|lenguado|trucha|brotola|pejerrey/;
+const RAW_VEG = /crud|ensalada|lechuga|tomate|rucula|pepino/;
+
+/** Restricciones de cocción del profesional para el aviso fijo arriba de la preparación. */
+export function cookingRestrictions(plan: Pick<NutritionistPlan, 'noAddedSalt' | 'prohibited' | 'cookingMethods' | 'sodiumMg'>): string[] {
+  const out: string[] = [];
+  if (plan.noAddedSalt) out.push('Sin sal agregada');
+  if (plan.sodiumMg) out.push(`Sodio máx. ${plan.sodiumMg} mg/día`);
+  const methods = allowedMethods(plan);
+  if (plan.cookingMethods?.length) {
+    const names = methods.map((m) => METHOD_SHORT[m]);
+    out.push(`Solo ${names.length > 1 ? `${names.slice(0, -1).join(', ')} u ${names[names.length - 1]}` : names[0]}`);
+  }
+  if (plan.prohibited.some((p) => /frit|fritura/i.test(normalizeText(p)))) out.push('Sin frituras');
+  out.push('Solo los ingredientes de tu plan');
+  return out;
+}
+
+/**
+ * Pasos para cocinar un plato. Sólo nombran los alimentos del plato (con sus gramos) y agua: nunca un condimento,
+ * grasa o acompañamiento que no esté en la indicación. Respeta "sin sal" y el método de cocción permitido.
+ */
+type CookRules = Pick<NutritionistPlan, 'noAddedSalt' | 'prohibited' | 'cookingMethods'> & Partial<Pick<NutritionistPlan, 'processingRules'>>;
+
+export function buildCookingSteps(items: StepItem[], method: CookingMethod, plan: CookRules): string[] {
+  const methods = dishMethods(plan, items);
+  const m: CookingMethod = methods.includes(method) ? method : methods[0];
+  const extra = plan.noAddedSalt ? 'sin agregar sal ni ningún otro condimento' : 'sin agregar nada que no esté en tu plan';
+  const steps: string[] = [];
+  const real = items.filter((i) => i.food.trim() && !isPlaceholder(i.food));
+  if (!real.length) return ['Completá esta comida con lo que indica tu profesional (Perfil → Ver / editar).'];
+
+  const weighed = real.map((i) => `${amountText(i)}${low(i.food)}`);
+  steps.push(`Lavate las manos y separá los ingredientes de esta comida: ${weighed.join('; ')}.${real.some((i) => i.grams || i.ml) ? ' Pesá cada uno con balanza o medidor.' : ''}`);
+
+  const softMethod = (): 'al vapor' | 'hervido' => (methods.includes('al vapor') && m === 'al vapor' ? 'al vapor' : methods.includes('hervido') ? 'hervido' : methods.includes('al vapor') ? 'al vapor' : 'hervido');
+  for (const i of real) {
+    const f = low(i.food);
+    const t = normalizeText(i.food);
+    // Procesamiento obligatorio del médico (pelar, remojar, hervir y tirar el agua…): va primero y reemplaza la cocción común.
+    const rule = processingFor(plan, i.food, i.group);
+    if (rule) {
+      if (i.group === 'proteina' && MEATS.test(t)) steps.push(`Retirá la piel y toda la grasa visible de ${f}.`);
+      else if (i.group === 'proteina' && FISH.test(t)) steps.push(`Revisá que ${f} no tenga espinas.`);
+      else if (!rule.peel) steps.push(`Lavá muy bien ${f} con agua.`);
+      steps.push(...processingSteps(rule, f, plan.noAddedSalt));
+      const banned = new Set(forbiddenMethods(rule));
+      const cook = (): CookingMethod => (methods.includes(m) && !banned.has(m) ? m : methods.find((x) => !banned.has(x)) ?? 'hervido');
+      if (rule.boilDiscard) {
+        if (i.group === 'proteina' && (MEATS.test(t) || FISH.test(t))) steps.push(`Cortá ${f} en el centro: tiene que estar bien cocido, sin partes crudas ni rosadas.`);
+        if (/papa|batata|mandioca|zapallo|calabaza/.test(t)) steps.push(`Hacé puré con ${f} o servilo solo, únicamente con lo autorizado en tu plan.`);
+        else steps.push(`Serví ${f} escurrido, únicamente con lo autorizado en tu plan.`);
+      } else if (i.group === 'proteina') {
+        const c = cook();
+        steps.push(c === 'hervido' ? `Herví ${f} solo en agua, a fuego suave, 20 a 25 minutos, ${extra}.` : c === 'al horno' ? `Cociná ${f} al horno a 200 °C durante 25 a 30 minutos, en una fuente sin grasa, ${extra}.` : c === 'a la plancha' ? `Cociná ${f} a la plancha bien caliente, 4 a 5 minutos por lado, ${extra}.` : `Cociná ${f} al vapor, tapado, 15 a 20 minutos, ${extra}.`);
+        if (MEATS.test(t) || FISH.test(t)) steps.push(`Cortá ${f} en el centro: tiene que estar bien cocido, sin partes crudas ni rosadas.`);
+      } else if (i.group === 'fruta' || (i.group === 'verdura' && RAW_VEG.test(t))) {
+        steps.push(`Serví ${f} así preparado, ${extra}.`);
+      } else {
+        const c = cook();
+        steps.push(`${c === 'al vapor' ? 'Cociná al vapor' : 'Herví en agua'} ${f} hasta que esté tierno, ${extra}.`);
+      }
+      continue;
+    }
+    switch (i.group) {
+      case 'proteina': {
+        if (MEATS.test(t)) steps.push(`Retirá la piel y toda la grasa visible de ${f}.`);
+        else if (FISH.test(t)) steps.push(`Revisá que ${f} no tenga espinas.`);
+        const how: Record<CookingMethod, string> = {
+          'a la plancha': `Cociná ${f} a la plancha bien caliente, 4 a 5 minutos por lado, ${extra}.`,
+          'al horno': `Cociná ${f} al horno a 200 °C durante 25 a 30 minutos, en una fuente sin grasa, ${extra}.`,
+          'al vapor': `Cociná ${f} al vapor, tapado, 15 a 20 minutos, ${extra}.`,
+          hervido: `Herví ${f} solo en agua, a fuego suave, 20 a 25 minutos, ${extra}.`,
+        };
+        steps.push(how[m]);
+        if (MEATS.test(t) || FISH.test(t)) steps.push(`Cortá ${f} en el centro: tiene que estar bien cocido, sin partes crudas ni rosadas.`);
+        break;
+      }
+      case 'huevo':
+        steps.push(`Herví ${f} en agua 10 minutos, pasalo por agua fría y pelalo.`);
+        break;
+      case 'legumbre':
+        steps.push(`Si ${f} son secas, dejalas en remojo en agua la noche anterior. Hervilas solo en agua hasta que estén tiernas, ${extra}, y escurrilas.`);
+        break;
+      case 'cereal':
+        if (/papa|batata|mandioca/.test(t)) steps.push(`Pelá ${f}, cortala en trozos y ${softMethod() === 'al vapor' ? 'cocinala al vapor' : 'hervila en agua'} hasta que esté tierna, ${extra}.`);
+        else if (/polenta/.test(t)) steps.push(`Cociná ${f} en agua hirviendo revolviendo sin parar unos 5 minutos, hasta que espese, ${extra}.`);
+        else steps.push(`Herví ${f} solo en agua hasta que esté tierno, ${extra}, y escurrilo.`);
+        break;
+      case 'verdura':
+        if (RAW_VEG.test(t)) steps.push(`Lavá muy bien ${f} con agua y servilo crudo, ${extra}.`);
+        else steps.push(`Lavá ${f}, cortalo en trozos y ${softMethod() === 'al vapor' ? 'cocinalo al vapor' : 'hervilo en agua'} hasta que esté tierno, ${extra}.`);
+        break;
+      case 'fruta':
+        steps.push(`Lavá ${f}, pelala si hace falta y servila.`);
+        break;
+      case 'lacteo':
+        steps.push(`Serví ${amountText(i)}${f}.`);
+        break;
+      case 'infusion':
+        steps.push(`Prepará ${f} solo con agua caliente, sin agregar nada que no esté en tu plan.`);
+        break;
+      case 'pan':
+        steps.push(`Serví ${amountText(i)}${f}.`);
+        break;
+      case 'aceite':
+        steps.push(`Al servir, agregá ${i.grams ? `${i.grams} g (≈ ${Math.round((i.grams / 5) * 2) / 2} cucharadita/s chica/s) de ` : ''}${f} en crudo, nunca para cocinar.`);
+        break;
+      default:
+        steps.push(`Prepará ${f} tal como te lo indicó tu profesional.`);
+    }
+  }
+  steps.push('Serví todo junto y no agregues nada que no figure en tu plan.');
+  return steps;
+}
+
+/** Pasos de un plato del día (los concretos del alimento elegido), o los que escribió el profesional para esa comida. */
+export function dishCookingSteps(plan: CookRules & Pick<NutritionistPlan, 'meals'>, dish: PlanDish): string[] {
+  const meal = plan.meals.find((m) => m.id === dish.mealId);
+  if (meal?.cookingStepsSource === 'profesional' && meal.cookingSteps?.length) return withProcessing(plan, dish.items, meal.cookingSteps);
+  const method = dish.method ?? COOKING_METHODS.find((m) => dish.name.includes(m)) ?? allowedMethods(plan)[0];
+  return buildCookingSteps(dish.items, method, plan);
+}
+
+/**
+ * Pasos escritos por el profesional + el protocolo de procesamiento que esos pasos no mencionen (nunca se omite: si la
+ * indicación pide tirar el agua de la papa y la receta de esa comida no lo dice, se antepone).
+ */
+function withProcessing(plan: CookRules, items: StepItem[], steps: string[]): string[] {
+  const pre: string[] = [];
+  for (const i of items) {
+    if (!i.food.trim() || isPlaceholder(i.food)) continue;
+    const rule = processingFor(plan, i.food, i.group);
+    if (rule && !stepsCoverProcessing(steps, rule)) pre.push(...processingSteps(rule, low(i.food), plan.noAddedSalt));
+  }
+  return pre.length ? [...pre, ...steps] : steps;
+}
+
+/** Pasos de una comida del plan (para guardar y compartir): con los alimentos tal como figuran en la indicación. */
+export function mealCookingSteps(plan: CookRules & Pick<NutritionistPlan, 'allowed'>, meal: PlanMeal): string[] {
+  const prohibited = parseProhibited(plan.prohibited);
+  const items: StepItem[] = [];
+  for (const c of meal.components) {
+    const opts = allowedOptions(c, prohibited, plan.allowed);
+    if (!opts.length) continue;
+    const food = opts.length > 1 ? opts.map((o, k) => (k ? lowerFirst(o.name) : o.name)).join(' o ') : opts[0].name;
+    items.push({ group: c.group, food, grams: c.grams, ml: c.ml });
+  }
+  return buildCookingSteps(items, dishMethods(plan, items)[0], plan);
+}
+
+/** Completa (o rearma) la preparación de cada comida. Respeta la del profesional; la de KCALA se recalcula. */
+export function withCookingSteps<T extends CookRules & Pick<NutritionistPlan, 'allowed' | 'meals'>>(plan: T): T {
+  return {
+    ...plan,
+    meals: plan.meals.map((m) =>
+      m.cookingStepsSource === 'profesional' && m.cookingSteps?.some((x) => x.trim())
+        ? { ...m, cookingSteps: m.cookingSteps.map((x) => x.trim()).filter(Boolean) }
+        : { ...m, cookingSteps: mealCookingSteps(plan, m), cookingStepsSource: 'kcala' as const },
+    ),
+  };
 }
 
 /** Menú completo de un día, rotando respecto de los últimos 3 días y sin repetir la proteína/guarnición del mismo día. */
@@ -303,77 +512,381 @@ export function ideasFor(plan: NutritionistPlan, meal: PlanMeal, n: number, salt
 // Lectura de la indicación con Gemini
 // ---------------------------------------------------------------------------
 
-export const PRESCRIPTION_PROMPT = `Sos un asistente que transcribe indicaciones alimentarias escritas por un médico o nutricionista (Argentina).
-Leé las imágenes o el PDF y devolvé SOLO un JSON con esta forma exacta:
+/** Lectura de la indicación: modo estrictamente extractivo (sin creatividad). */
+export const PRESCRIPTION_GEMINI_OPTIONS = { temperature: 0 } as const;
+
+export const PRESCRIPTION_PROMPT = `Sos un transcriptor ESTRICTO de indicaciones alimentarias escritas por un médico o nutricionista (Argentina).
+Tu única tarea es copiar lo que está escrito. Está PROHIBIDO inventar, sugerir o agregar alimentos, ingredientes, condimentos,
+acompañamientos, comidas, cantidades o pasos que no figuren en la indicación.
+La indicación puede ser una tabla por comidas, una lista de alimentos permitidos y prohibidos, pautas generales en un párrafo
+(dieta hiposódica, renal, para diabetes…) o letra manuscrita. Leé las imágenes o el PDF y devolvé SOLO un JSON con esta forma exacta:
 {"nombrePlan": string, "diagnostico": string | null,
  "limites": {"sodioMg": number | null, "sinSalAgregada": boolean, "liquidosMaxMl": number | null},
  "alimentosProhibidos": string[],
+ "alimentosPermitidos": string[],
+ "metodosCoccion": ("hervido"|"a la plancha"|"al horno"|"al vapor")[],
+ "reemplazos": [{"alimento": string, "gramos": number | null, "ml": number | null, "reemplazo": string, "gramosReemplazo": number | null, "mlReemplazo": number | null}],
+ "procesamiento": [{"alimentos": string[], "pelar": boolean, "quitarSemillas": boolean, "cortesChicos": boolean, "remojo": boolean,
+   "horasRemojo": number | null, "hervirDescartarAgua": boolean, "dobleHervor": boolean, "evitarCoccion": string[], "texto": string}],
+ "indicacionesGenerales": string[],
  "comidas": [{"nombre": string, "hora": "HH:mm" | null,
    "componentes": [{"grupo": "proteina"|"cereal"|"verdura"|"fruta"|"lacteo"|"pan"|"huevo"|"aceite"|"legumbre"|"infusion"|"otro",
-     "descripcion": string, "gramos": number | null, "ml": number | null, "opciones": string[]}]}],
+     "descripcion": string, "gramos": number | null, "ml": number | null, "opciones": string[]}],
+   "preparacion": string[]}],
+ "plantillaArmada": boolean,
  "notas": string | null}
-Reglas: transcribí sólo lo que está escrito, sin inventar cantidades. Incluí colaciones como comidas propias ("Colación"). "opciones" son alternativas que el texto permite para ese componente ("carne o pollo"). Si dice "sin sal" o "hiposódica", sinSalAgregada = true. Litros a ml. Si algo no se lee, usá null.`;
+Reglas:
+- Copiá textual. Si no hay gramos o ml escritos, usá null. Si algo no se lee, usá null o una lista vacía.
+- "alimentosPermitidos" y "alimentosProhibidos": cada alimento que el texto permita o prohíba ("evitar", "no consumir", "limitar").
+- "metodosCoccion": sólo si la indicación limita cómo cocinar ("solo hervido o al horno"); si no lo dice, lista vacía.
+- "preparacion": sólo los pasos de preparación que estén escritos en la indicación para esa comida; si no hay, lista vacía.
+- "reemplazos": sólo las equivalencias que el profesional escribió ("120 g de merluza equivale a 120 g de pechuga", "arroz o fideos en igual cantidad"). Si no hay, lista vacía.
+- "procesamiento": sólo las técnicas de procesamiento que el profesional escribió para alimentos concretos o grupos (ej. dieta renal /
+  baja en potasio: "pelar y quitar las semillas del tomate", "papa en cubos chicos, en remojo", "hervir en abundante agua y descartar
+  el agua de cocción", "doble cocción / segundo hervor en agua limpia", "no cocinar al vapor ni al horno"). "alimentos" son los
+  alimentos o grupos tal como figuran ("papa", "verduras"); "texto" es la frase textual. Si no hay, lista vacía. Nunca lo agregues por tu cuenta.
+- "indicacionesGenerales": cada pauta suelta ("cocinar sin sal", "restringir líquidos a 1 litro").
+- Si la indicación NO divide el día en comidas, podés armar Desayuno (08:00), Almuerzo (13:00), Merienda (17:00) y Cena (21:00)
+  usando EXCLUSIVAMENTE alimentos de "alimentosPermitidos" (nunca otro), con gramos de la indicación o null, y poné "plantillaArmada": true.
+  Si no hay alimentos permitidos, dejá "comidas" vacía.
+- Incluí colaciones como comidas propias ("Colación"). "opciones" son alternativas que el texto permite para ese componente ("carne o pollo").
+- Si dice "sin sal" o "hiposódica", sinSalAgregada = true. Litros a ml.
+- Nunca devuelvas un error: aunque se lea una sola regla, devolvé el JSON con lo que se pudo leer.`;
 
 const num = (v: unknown): number | undefined => {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : typeof v === 'number' ? v : NaN;
   return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
 };
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+/** Lista de textos: acepta un array o un texto separado por comas, punto y coma o renglones (respuestas parciales de Gemini). */
+const strList = (v: unknown): string[] => {
+  const raw = Array.isArray(v) ? v.map(str) : typeof v === 'string' ? v.split(/[,;\n•]+/) : [];
+  const seen = new Set<string>();
+  return raw
+    .map((x) => x.replace(/^[-*·\s]+/, '').replace(/[.\s]+$/, '').trim())
+    .filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
+};
+/** Lista de pautas: igual que strList pero corta por oraciones (las pautas suelen tener comas adentro). */
+const sentenceList = (v: unknown): string[] =>
+  (Array.isArray(v) ? v.map(str) : typeof v === 'string' ? v.split(/(?<=[.!?])\s+|\n+/) : []).map((x) => x.trim()).filter(Boolean);
 const GROUPS = new Set<PlanGroup>(['proteina', 'cereal', 'verdura', 'fruta', 'lacteo', 'pan', 'huevo', 'aceite', 'legumbre', 'infusion', 'otro']);
+
+/** "Pollo 120 g", "leche 200 cc" → cantidad escrita en la descripción (sólo si Gemini no la puso aparte). */
+/** Minúsculas y sin tildes, pero conservando puntos y comas (normalizeText los borra y rompe "1,5 litros"). */
+const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function amountFromText(label: string): { grams?: number; ml?: number } {
+  const t = plain(label);
+  const ml = /(\d+(?:[.,]\d+)?)\s*(ml|cc|mililitros?)\b/.exec(t);
+  if (ml) return { ml: num(ml[1]) };
+  const g = /(\d+(?:[.,]\d+)?)\s*(g|gr|grs|gramos?)\b/.exec(t);
+  return g ? { grams: num(g[1]) } : {};
+}
+
+/** Acepta el JSON ya parseado, un texto con JSON adentro (```json … ```) o null. */
+function asRecord(raw: unknown): Record<string, unknown> {
+  if (typeof raw === 'string') {
+    const m = /\{[\s\S]*\}/.exec(raw);
+    if (m) {
+      try {
+        return obj(JSON.parse(m[0]));
+      } catch {
+        /* no era JSON: se trata como texto libre */
+      }
+    }
+    return raw.trim() ? { indicacionesGenerales: raw } : {};
+  }
+  return obj(raw);
+}
+
+/** Reemplazos de Gemini → AuthorizedSubstitution (se descarta lo incompleto). */
+function substitutionsFrom(v: unknown): AuthorizedSubstitution[] {
+  const out: AuthorizedSubstitution[] = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    const r = obj(x);
+    const from = str(r.alimento) || str(r.from);
+    const to = str(r.reemplazo) || str(r.to);
+    if (!from || !to || normalizeText(from) === normalizeText(to)) continue;
+    const fg = num(r.gramos), fm = num(r.ml), tg = num(r.gramosReemplazo), tm = num(r.mlReemplazo);
+    out.push({ from, to, ...(fg ? { fromGrams: fg } : {}), ...(fm ? { fromMl: fm } : {}), ...(tg ? { toGrams: tg } : {}), ...(tm ? { toMl: tm } : {}) });
+  }
+  return out;
+}
+
+/** Reemplazos escritos en un párrafo: "120 g de merluza equivale a 120 g de pechuga", "arroz ↔ fideos". */
+export function substitutionsFromText(text: string): AuthorizedSubstitution[] {
+  const amount = '(?:(\\d+)\\s*(g|gr|grs|gramos|ml|cc)\\s*(?:de\\s+)?)?';
+  const food = "([a-záéíóúüñ][a-záéíóúüñ ]{1,40}?)";
+  const link = '\\s*(?:↔|<->|<=>|=|equivalen? a|puede(?:n)? (?:reemplazarse|cambiarse|sustituirse|intercambiarse) por|se puede(?:n)? (?:reemplazar|cambiar|sustituir) por|reemplazable por|en lugar de)\\s*';
+  const re = new RegExp(`${amount}${food}${link}${amount}${food}(?=[.,;\\n]|$)`, 'g');
+  const out: AuthorizedSubstitution[] = [];
+  for (const sentence of text.toLowerCase().split(/[.;\n]+/)) {
+    re.lastIndex = 0;
+    for (let m = re.exec(sentence.trim()); m; m = re.exec(sentence.trim())) {
+      const [, fq, fu, from, tq, tu, to] = m;
+      const clean = (t: string) => t.replace(/^(el|la|los|las|un|una)\s+/, '').trim();
+      // Del lado izquierdo quedan sólo las últimas palabras ("se indica que la merluza" → "merluza").
+      const f = clean(clean(from).split(/\s+/).slice(-3).join(' ').replace(/^(que|la|el|los|las|de)\s+/, '')), t = clean(to);
+      if (!f || !t || f === t) continue;
+      const isMl = (u?: string) => !!u && /ml|cc/.test(u);
+      out.push({
+        from: f, to: t,
+        ...(fq ? (isMl(fu) ? { fromMl: Number(fq) } : { fromGrams: Number(fq) }) : {}),
+        ...(tq ? (isMl(tu) ? { toMl: Number(tq) } : { toGrams: Number(tq) }) : {}),
+      });
+    }
+  }
+  return out;
+}
+
+/** Métodos de cocción nombrados en un texto ("hervido o al horno" → ['hervido', 'al horno']). */
+function parseMethods(text: string): CookingMethod[] {
+  const t = plain(text);
+  const found: CookingMethod[] = [];
+  if (/herv/.test(t)) found.push('hervido');
+  if (/plancha|grill/.test(t)) found.push('a la plancha');
+  if (/horno/.test(t)) found.push('al horno');
+  if (/vapor/.test(t)) found.push('al vapor');
+  return found;
+}
 
 /** Convierte la respuesta de Gemini (o cualquier JSON parecido) en un plan editable. */
 export function planFromAi(raw: unknown, now = Date.now()): NutritionistPlan {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const lim = (r.limites && typeof r.limites === 'object' ? r.limites : {}) as Record<string, unknown>;
+  const r = asRecord(raw);
+  const lim = obj(r.limites);
   const meals = (Array.isArray(r.comidas) ? r.comidas : []).map((m, i): PlanMeal => {
-    const mm = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+    const mm = obj(m);
     const comps = (Array.isArray(mm.componentes) ? mm.componentes : [])
       .map((c): PlanComponent | null => {
-        const cc = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
-        const label = str(cc.descripcion);
+        const cc = typeof c === 'string' ? { descripcion: c } : obj(c);
+        const label = str(cc.descripcion) || str(cc.nombre) || str(cc.alimento);
         if (!label) return null;
         const g = str(cc.grupo) as PlanGroup;
-        const options = (Array.isArray(cc.opciones) ? cc.opciones : []).map(str).filter(Boolean);
+        const options = strList(cc.opciones);
+        const grams = num(cc.gramos);
+        const ml = num(cc.ml);
+        const fromText = grams || ml ? {} : amountFromText(label);
         return {
           group: GROUPS.has(g) && g !== 'otro' ? g : classifyGroup(label),
           label,
-          ...(num(cc.gramos) ? { grams: num(cc.gramos) } : {}),
-          ...(num(cc.ml) ? { ml: num(cc.ml) } : {}),
+          ...(grams ? { grams } : {}),
+          ...(ml ? { ml } : {}),
+          ...fromText,
           ...(options.length > 1 ? { options } : {}),
         };
       })
       .filter((c): c is PlanComponent => !!c);
     const hora = str(mm.hora);
-    return { id: `m${i + 1}`, label: str(mm.nombre) || `Comida ${i + 1}`, ...(/^\d{2}:\d{2}$/.test(hora) ? { time: hora } : {}), components: comps };
+    const prep = sentenceList(mm.preparacion).map((x) => x.replace(/^(paso\s*)?\d+\s*[.):-]\s*/i, '')).filter(Boolean);
+    return {
+      id: `m${i + 1}`,
+      label: str(mm.nombre) || `Comida ${i + 1}`,
+      ...(/^\d{2}:\d{2}$/.test(hora) ? { time: hora } : {}),
+      components: comps,
+      ...(prep.length ? { cookingSteps: prep, cookingStepsSource: 'profesional' as const } : {}),
+    };
   });
   const sodium = num(lim.sodioMg);
   const liquids = num(lim.liquidosMaxMl);
+  const allowed = strList(r.alimentosPermitidos);
+  const subs = substitutionsFrom(r.reemplazos);
+  const processing = processingRulesFrom(r.procesamiento);
+  const methods = parseMethods(Array.isArray(r.metodosCoccion) ? r.metodosCoccion.map(str).join(', ') : str(r.metodosCoccion));
+  const guidelines = sentenceList(r.indicacionesGenerales);
+  const notes = [str(r.notas), ...guidelines].filter(Boolean).join('\n');
   return {
     name: str(r.nombrePlan) || 'Plan de mi profesional',
     ...(str(r.diagnostico) ? { diagnosis: str(r.diagnostico) } : {}),
     ...(sodium ? { sodiumMg: sodium } : {}),
-    noAddedSalt: lim.sinSalAgregada === true,
+    noAddedSalt: lim.sinSalAgregada === true || lim.sinSalAgregada === 'true',
     ...(liquids ? { maxLiquidsMl: liquids } : {}),
-    prohibited: (Array.isArray(r.alimentosProhibidos) ? r.alimentosProhibidos : []).map(str).filter(Boolean),
+    prohibited: strList(r.alimentosProhibidos),
+    ...(allowed.length ? { allowed } : {}),
+    ...(methods.length ? { cookingMethods: methods } : {}),
+    ...(subs.length ? { authorizedSubstitutions: subs } : {}),
+    ...(processing.length ? { processingRules: processing } : {}),
     meals: meals.filter((m) => m.components.length > 0),
-    ...(str(r.notas) ? { notes: str(r.notas) } : {}),
+    ...(notes ? { notes } : {}),
     active: true,
     createdAt: now,
     updatedAt: now,
   };
 }
 
-/** Plan vacío para cargar a mano. */
+// ---------------------------------------------------------------------------
+// Validador flexible + plantilla de 4 comidas (fallback determinista)
+// ---------------------------------------------------------------------------
+
+/** Reglas que se leen de un párrafo de pautas aunque Gemini no las haya puesto en "limites" o en las listas. */
+export function rulesFromText(text: string): Pick<NutritionistPlan, 'prohibited'> & { noAddedSalt: boolean; sodiumMg?: number; maxLiquidsMl?: number; cookingMethods: CookingMethod[] } {
+  const t = plain(text);
+  const noAddedSalt = /hiposodic|sin sal|bajo en sodio|baja en sodio|restringir (la )?sal|no agregar sal|sal ?0/.test(t);
+  const sodium = /(\d[\d.]*)\s*(mg)\s*(de )?sodio|sodio[^.\d]{0,20}(\d[\d.]*)\s*mg/.exec(t);
+  const sodiumMg = sodium ? num((sodium[1] ?? sodium[4]).replace(/\./g, '')) : undefined;
+  let maxLiquidsMl: number | undefined;
+  const liq = /(liquido|agua|hidric)(?:[^.\n\d]|\.(?=\d)){0,40}?(\d+(?:[.,]\d+)?)\s*(litros?|lts?|l|ml|cc)\b/.exec(t);
+  if (liq) {
+    const n = Number(liq[2].replace(',', '.'));
+    maxLiquidsMl = /^l/.test(liq[3]) ? Math.round(n * 1000) : Math.round(n);
+    if (!(maxLiquidsMl > 0)) maxLiquidsMl = undefined;
+  }
+  // "Evitar: embutidos, fiambres y quesos duros." → cada alimento hasta el punto.
+  const prohibited: string[] = [];
+  // Se lee del texto con tildes (sólo en minúsculas) para que "jamón" no quede "jamon".
+  const lower = text.toLowerCase();
+  const re = /(?:evitar|no consumir|prohibid[oa]s?|suprimir|no comer|eliminar)\s*:?\s*([^.\n]+)/g;
+  for (let m = re.exec(lower); m; m = re.exec(lower)) {
+    for (const item of m[1].split(/,|;|\sy\s|\so\s/)) {
+      const clean = item.replace(/^(el|la|los|las|de|del|consumo de|todo tipo de)\s+/g, '').trim();
+      if (clean && clean.split(/\s+/).length <= 4 && !prohibited.includes(clean)) prohibited.push(clean);
+    }
+  }
+  // Métodos de cocción permitidos: los que se nombran en oraciones de cocción que no son una prohibición ("evitar horno").
+  const cookingMethods: CookingMethod[] = [];
+  for (const sentence of t.split(/[.\n;]+/)) {
+    if (!/herv|plancha|horno|vapor|grill/.test(sentence) || /evitar|no (usar|cocinar)|prohibid/.test(sentence) || isProcessingSentence(sentence)) continue;
+    for (const m of parseMethods(sentence)) if (!cookingMethods.includes(m)) cookingMethods.push(m);
+  }
+  return { noAddedSalt, prohibited, cookingMethods, ...(sodiumMg ? { sodiumMg } : {}), ...(maxLiquidsMl ? { maxLiquidsMl } : {}) };
+}
+
+/** ¿La lectura trajo al menos una regla útil (comida, permitido, prohibido, tope o pauta)? */
+export function hasClinicalContent(p: NutritionistPlan): boolean {
+  return p.meals.length > 0 || p.prohibited.length > 0 || (p.allowed?.length ?? 0) > 0 || p.noAddedSalt || !!p.sodiumMg || !!p.maxLiquidsMl || !!p.notes?.trim();
+}
+
+/** Grupos de cada momento del día para la plantilla (sólo se llenan con alimentos permitidos de la indicación). */
+const BREAKFAST_GROUPS: PlanGroup[] = ['lacteo', 'infusion', 'pan', 'huevo', 'fruta'];
+const MAIN_GROUPS: PlanGroup[] = ['proteina', 'legumbre', 'cereal', 'verdura', 'aceite'];
+const TEMPLATE: { id: string; label: string; time: string; groups: PlanGroup[] }[] = [
+  { id: 'm1', label: 'Desayuno', time: '08:00', groups: BREAKFAST_GROUPS },
+  { id: 'm2', label: 'Almuerzo', time: '13:00', groups: MAIN_GROUPS },
+  { id: 'm3', label: 'Merienda', time: '17:00', groups: BREAKFAST_GROUPS },
+  { id: 'm4', label: 'Cena', time: '21:00', groups: MAIN_GROUPS },
+];
+
+/**
+ * Componentes de una comida armados EXCLUSIVAMENTE con los alimentos permitidos de la indicación (sin gramos inventados).
+ * Un grupo sin alimentos permitidos no se agrega; si no queda nada, la comida queda "a completar" (nunca se rellena).
+ */
+function templateComponents(groups: PlanGroup[], prohibitedTerms: string[][][], allowed: string[]): PlanComponent[] {
+  const out: PlanComponent[] = [];
+  for (const g of groups) {
+    // Proteína o legumbre: una sola fuente principal por comida.
+    if (g === 'legumbre' && out.some((c) => c.group === 'proteina')) continue;
+    const pool = allowedPool(allowed, g, prohibitedTerms).map(capitalize);
+    if (!pool.length) continue;
+    out.push(pool.length > 1 ? { group: g, label: GROUP_LABELS[g], options: pool } : { group: g, label: pool[0] });
+  }
+  return out.length ? out : [{ group: 'otro', label: PLACEHOLDER_LABEL }];
+}
+
+/** Plantilla editable de Desayuno, Almuerzo, Merienda y Cena con sólo lo permitido (sin inventar alimentos ni gramos). */
+export function buildMealTemplate(plan: Pick<NutritionistPlan, 'prohibited' | 'allowed'>): PlanMeal[] {
+  const terms = parseProhibited(plan.prohibited);
+  return TEMPLATE.map((t) => ({ id: t.id, label: t.label, time: t.time, components: templateComponents(t.groups, terms, plan.allowed ?? []) }));
+}
+
+const groupsFor = (label: string): PlanGroup[] => {
+  const t = normalizeText(label);
+  if (/desayuno|merienda/.test(t)) return BREAKFAST_GROUPS;
+  if (/colacion/.test(t)) return ['fruta', 'lacteo'];
+  return MAIN_GROUPS;
+};
+
+/** Lo que Gemini "armó" (plantillaArmada) se filtra contra la lista blanca: queda sólo lo permitido y no prohibido. */
+function onlyAllowed(meals: PlanMeal[], allowed: string[], terms: string[][][]): PlanMeal[] {
+  return meals.map((m) => ({
+    ...m,
+    components: m.components
+      .map((c): PlanComponent | null => {
+        const opts = (c.options ?? []).filter((o) => inList(o, allowed) && !isProhibited(o, inferTags(o), terms));
+        if (opts.length > 1) return { ...c, options: opts };
+        if (opts.length === 1) return { ...c, label: capitalize(opts[0]), options: undefined };
+        return inList(c.label, allowed) && !isProhibited(c.label, inferTags(c.label), terms) ? { ...c, options: undefined } : null;
+      })
+      .filter((c): c is PlanComponent => !!c),
+  }));
+}
+
+export interface PrescriptionResult {
+  plan: NutritionistPlan;
+  /** Se armó (toda o en parte) la plantilla de comidas porque la indicación no las detallaba. */
+  usedTemplate: boolean;
+  /** Mensaje para la pantalla de revisión (nunca un error: siempre se puede editar y guardar). */
+  notice?: string;
+}
+
+/**
+ * Validador del parser clínico (estricto y sin callejones sin salida):
+ * - NUNCA rechaza una lectura: completa reglas leídas del texto y siempre devuelve un plan editable;
+ * - NUNCA inventa: lo que Gemini armó por su cuenta se filtra contra los permitidos, y la plantilla de 4 comidas sólo usa
+ *   alimentos permitidos; lo que no se puede armar queda "a completar" por la persona.
+ */
+export function parsePrescription(raw: unknown, now = Date.now()): PrescriptionResult {
+  const r = asRecord(raw);
+  const base = planFromAi(r, now);
+  const text = [base.notes ?? '', base.diagnosis ?? '', base.name].join('. ');
+  const fromText = rulesFromText(text);
+  const prohibited = [...base.prohibited];
+  for (const p of fromText.prohibited) if (!prohibited.some((x) => normalizeText(x) === normalizeText(p))) prohibited.push(p);
+  const cookingMethods = base.cookingMethods?.length ? base.cookingMethods : fromText.cookingMethods;
+  const subs = base.authorizedSubstitutions?.length ? base.authorizedSubstitutions : substitutionsFromText(text);
+  const vocabulary = [...(base.allowed ?? []), ...base.meals.flatMap((m) => m.components.flatMap((c) => [c.label, ...(c.options ?? [])]))];
+  const processing = base.processingRules?.length ? base.processingRules : processingRulesFromText(text, vocabulary);
+  const plan: NutritionistPlan = {
+    ...base,
+    prohibited,
+    noAddedSalt: base.noAddedSalt || fromText.noAddedSalt,
+    ...(cookingMethods.length ? { cookingMethods } : {}),
+    ...(subs.length ? { authorizedSubstitutions: subs } : {}),
+    ...(processing.length ? { processingRules: processing } : {}),
+    ...(base.sodiumMg || fromText.sodiumMg ? { sodiumMg: base.sodiumMg ?? fromText.sodiumMg } : {}),
+    ...(base.maxLiquidsMl || fromText.maxLiquidsMl ? { maxLiquidsMl: base.maxLiquidsMl ?? fromText.maxLiquidsMl } : {}),
+  };
+  const terms = parseProhibited(plan.prohibited);
+  const allowed = plan.allowed ?? [];
+  const geminiBuilt = r.plantillaArmada === true;
+  let usedTemplate = geminiBuilt;
+  if (geminiBuilt) plan.meals = onlyAllowed(plan.meals, allowed, terms).filter((m) => m.components.length);
+
+  // Comidas que vinieron con nombre pero sin componentes legibles: se completan con los permitidos de ese momento del día.
+  const rawMeals = Array.isArray(r.comidas) ? r.comidas.map(obj) : [];
+  const emptyNamed = geminiBuilt
+    ? []
+    : rawMeals.map((m, i) => ({ id: `m${i + 1}`, label: str(m.nombre), time: str(m.hora) })).filter((m) => m.label && !plan.meals.some((x) => x.id === m.id));
+  const found = hasClinicalContent(plan) || emptyNamed.length > 0;
+  if (emptyNamed.length) {
+    usedTemplate = true;
+    const filled = emptyNamed.map(
+      (m): PlanMeal => ({ id: m.id, label: m.label, ...(/^\d{2}:\d{2}$/.test(m.time) ? { time: m.time } : {}), components: templateComponents(groupsFor(m.label), terms, allowed) }),
+    );
+    plan.meals = [...plan.meals, ...filled].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  }
+  if (!plan.meals.length) {
+    usedTemplate = true;
+    plan.meals = buildMealTemplate(plan);
+  }
+  const pending = plan.meals.some((m) => m.components.some((c) => isPlaceholder(c.label)));
+  const finalPlan = withCookingSteps(plan);
+
+  const notice = !found
+    ? 'No se pudo leer ninguna regla clara en la indicación. Completá cada comida a mano con lo que dice tu profesional.'
+    : usedTemplate
+      ? `La indicación no detallaba todas las comidas: armamos Desayuno, Almuerzo, Merienda y Cena sólo con los alimentos permitidos, sin agregar nada.${pending ? ' Las marcadas "A completar" no tenían alimentos permitidos: completalas con lo que indica tu profesional.' : ''} Completá los gramos que te indicaron.`
+      : undefined;
+  return { plan: finalPlan, usedTemplate, ...(notice ? { notice } : {}) };
+}
+
+/** Plan vacío para cargar a mano: 4 comidas sin ningún alimento (nada inventado: se completa con la indicación). */
 export function blankPlan(now = Date.now()): NutritionistPlan {
+  const empty = (id: string, label: string, time: string): PlanMeal => ({ id, label, time, components: [{ group: 'otro', label: '' }] });
   return {
     name: 'Plan de mi profesional',
     noAddedSalt: false,
     prohibited: [],
-    meals: [
-      { id: 'm1', label: 'Desayuno', time: '08:00', components: [{ group: 'lacteo', label: 'Leche descremada', ml: 200 }] },
-      { id: 'm2', label: 'Almuerzo', time: '13:00', components: [{ group: 'proteina', label: 'Carne magra', grams: 120 }, { group: 'verdura', label: 'Verduras', grams: 200 }] },
-      { id: 'm3', label: 'Cena', time: '21:00', components: [{ group: 'proteina', label: 'Pollo o pescado', grams: 120 }, { group: 'cereal', label: 'Arroz o fideos cocidos', grams: 150 }] },
-    ],
+    meals: [empty('m1', 'Desayuno', '08:00'), empty('m2', 'Almuerzo', '13:00'), empty('m3', 'Merienda', '17:00'), empty('m4', 'Cena', '21:00')],
     active: true,
     createdAt: now,
     updatedAt: now,

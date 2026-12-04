@@ -78,11 +78,15 @@ export interface SavedRecipe {
   cookedWeightG?: number;
 }
 
+/** Tipo de líquido registrado (v11.1, opcional: los registros viejos son agua). */
+export type FluidKind = 'agua' | 'mate' | 'te' | 'infusion' | 'caldo';
+
 export interface WaterLog {
   id?: number;
   date: string;
   time: string;
   ml: number;
+  kind?: FluidKind;
 }
 
 export type SupplementCategory = 'creatina' | 'proteina' | 'vitaminas' | 'otro';
@@ -313,12 +317,19 @@ export interface PlanComponent {
   options?: string[];
 }
 
+/** Métodos de cocción que KCALA sabe explicar (el profesional puede limitarlos). */
+export type CookingMethod = 'hervido' | 'a la plancha' | 'al horno' | 'al vapor';
+
 export interface PlanMeal {
   id: string;
   /** Desayuno, Almuerzo, Colación, Merienda, Cena… */
   label: string;
   time?: string;
   components: PlanComponent[];
+  /** Preparación paso a paso (v11.1). Sin números: la pantalla los numera. */
+  cookingSteps?: string[];
+  /** 'profesional' = escrita en la indicación (o corregida a mano): se muestra tal cual. 'kcala' = armada por la app. */
+  cookingStepsSource?: 'profesional' | 'kcala';
 }
 
 export interface NutritionistPlan {
@@ -331,6 +342,16 @@ export interface NutritionistPlan {
   /** Tope diario de líquidos en ml (si lo indica). */
   maxLiquidsMl?: number;
   prohibited: string[];
+  /** Alimentos que la indicación permite expresamente (v11.1; opcional, los planes viejos no lo tienen). */
+  allowed?: string[];
+  /** Métodos de cocción que permite la indicación (vacío o ausente = los 4 de siempre). */
+  cookingMethods?: CookingMethod[];
+  /** Reemplazos equivalentes que escribió el profesional ("120 g merluza ↔ 120 g pechuga sin piel"). Valen en los dos sentidos. */
+  authorizedSubstitutions?: AuthorizedSubstitution[];
+  /** Procesamiento obligatorio que indica el profesional (pelar, remojar, hervir y tirar el agua…), por alimento. */
+  processingRules?: ProcessingRule[];
+  /** Lista de compras: productos ya comprados ("aaaa-mm-dd|clave", la fecha es el inicio de la semana). */
+  shoppingChecked?: string[];
   meals: PlanMeal[];
   notes?: string;
   active: boolean;
@@ -344,6 +365,60 @@ export interface PlanDishItem {
   food: string;
   grams?: number;
   ml?: number;
+  /** Si se cambió por un equivalente del médico: lo que había antes (para poder volver). */
+  substitutedFrom?: { food: string; grams?: number; ml?: number };
+}
+
+/**
+ * Procesamiento obligatorio escrito por el profesional para ciertos alimentos (ej. dieta renal / baja en potasio):
+ * "papa y batata peladas, en cubos chicos, hervidas en abundante agua; tirar el agua y volver a hervir".
+ */
+export interface ProcessingRule {
+  /** Alimentos o grupos a los que se aplica, como los escribió el profesional ("papa", "tomate", "verduras", "carnes"). */
+  foods: string[];
+  /** Pelar por completo. */
+  peel?: boolean;
+  /** Quitar todas las semillas. */
+  removeSeeds?: boolean;
+  /** Cortar en trozos chicos (más superficie de contacto con el agua). */
+  smallCuts?: boolean;
+  /** Remojo previo en agua (que se tira). */
+  soak?: boolean;
+  soakHours?: number;
+  /** Hervir en abundante agua y tirar TODA el agua de cocción (nunca para sopas, salsas ni purés). */
+  boilDiscard?: boolean;
+  /** Segundo hervor en agua limpia (también se tira). */
+  doubleBoil?: boolean;
+  /** Cocciones que el profesional no permite para estos alimentos. */
+  avoidMethods?: CookingMethod[];
+  /** Tampoco microondas directo. */
+  avoidMicrowave?: boolean;
+  /** Texto original de la indicación (se muestra tal cual). */
+  text?: string;
+}
+
+/** Reemplazo equivalente autorizado por el profesional. */
+export interface AuthorizedSubstitution {
+  from: string;
+  fromGrams?: number;
+  fromMl?: number;
+  to: string;
+  toGrams?: number;
+  toMl?: number;
+}
+
+export type ToleranceSymptom = 'no-cayo-bien' | 'nauseas' | 'acidez';
+
+/** "No cayó bien / Náuseas / Acidez" marcado en una comida del plan (v11.1, tabla toleranceLogs). */
+export interface ToleranceLog {
+  id?: number;
+  date: string;
+  mealId: string;
+  mealLabel: string;
+  dishName: string;
+  symptom: ToleranceSymptom;
+  note?: string;
+  createdAt: number;
 }
 
 export interface PlanDish {
@@ -354,6 +429,8 @@ export interface PlanDish {
   items: PlanDishItem[];
   tip: string;
   seed: number;
+  /** Método de cocción elegido para el plato (v11.1). */
+  method?: CookingMethod;
   /** Hora (HH:mm) en que se marcó como comido. */
   eatenAt?: string;
 }

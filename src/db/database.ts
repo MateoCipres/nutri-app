@@ -24,6 +24,7 @@ import {
   type ExerciseLog,
   type DailySteps,
   type DailySleep,
+  type ToleranceLog,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -48,6 +49,7 @@ export class NutritionDB extends Dexie {
   exerciseLogs!: Table<ExerciseLog, number>;
   dailySteps!: Table<DailySteps, number>;
   dailySleep!: Table<DailySleep, number>;
+  toleranceLogs!: Table<ToleranceLog, number>;
 
   constructor() {
     super('nutri-app');
@@ -110,6 +112,8 @@ export class NutritionDB extends Dexie {
       dailySteps: '++id, &date',
       dailySleep: '++id, &date',
     });
+    // v12 (app v11.1): tolerancia por comida del modo Dieta Recetada. Sólo una tabla nueva: no toca ningún dato.
+    this.version(12).stores({ toleranceLogs: '++id, date, mealId' });
   }
 }
 
