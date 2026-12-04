@@ -1,4 +1,5 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { holdUpdates, withUpdateHold } from '../../services/swUpdate';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { AlertTriangle, Download, Share2, ShieldCheck, Upload } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { createBackup, restoreBackup } from '../../db/database';
@@ -66,7 +67,7 @@ export function BackupSection() {
     setMessage(null);
     try {
       if (file.size > 50 * 1024 * 1024) throw new Error('El archivo es demasiado grande para ser un respaldo.');
-      setPending(parseBackup(await file.text()));
+      setPending(parseBackup(await withUpdateHold('lectura de respaldo', () => file.text())));
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });
     }
@@ -76,7 +77,7 @@ export function BackupSection() {
     if (!pending) return;
     setBusy(true);
     try {
-      await restoreBackup(pending.backup);
+      await withUpdateHold('restaurar respaldo', () => restoreBackup(pending.backup));
       setMessage({ ok: true, text: `Respaldo restaurado: ${pending.summary.counts.comidas} comidas y ${pending.summary.counts.entrenos} entrenos.` });
       setPending(null);
     } catch (err) {
@@ -86,6 +87,9 @@ export function BackupSection() {
       setBusy(false);
     }
   }
+
+  // Con un respaldo elegido y sin confirmar, una actualización espera.
+  useEffect(() => (pending ? holdUpdates('respaldo a confirmar') : undefined), [pending]);
 
   const c = pending?.summary.counts;
 

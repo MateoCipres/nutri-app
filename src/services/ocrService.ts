@@ -1,3 +1,4 @@
+import { withUpdateHold } from './swUpdate';
 import type { FoodDraft } from '../types/nutrition';
 import { parseLocaleNumber, round1 } from './nutritionMath';
 
@@ -217,6 +218,11 @@ export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: str
 
 /** Igual que askGeminiJson, con varios archivos (fotos o un PDF) como data URLs. */
 export async function askGeminiMedia(prompt: string, dataUrls: string[], apiKey: string, opts: GeminiOptions = {}): Promise<unknown> {
+  // Mientras se sube / lee un archivo, una actualización de la app no lo corta.
+  return withUpdateHold('lectura con Gemini', () => askGeminiMediaNow(prompt, dataUrls, apiKey, opts));
+}
+
+async function askGeminiMediaNow(prompt: string, dataUrls: string[], apiKey: string, opts: GeminiOptions): Promise<unknown> {
   const media = dataUrls
     .map((u) => ({ mime: /^data:([^;,]+)/.exec(u)?.[1] ?? 'image/jpeg', data: u.split(',')[1] ?? '' }))
     .filter((m) => m.data);

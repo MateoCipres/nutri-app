@@ -19,7 +19,8 @@ export default defineConfig({
     react(),
     VitePWA({
       // v11.1 'autoUpdate': el SW nuevo se instala y toma el control solo (skipWaiting + clientsClaim).
-      // La recarga la controla src/services/swUpdate.ts: al volver a primer plano, nunca en medio de lo que se está tocando.
+      // La recarga la controla src/services/swUpdate.ts: busca versión cada 60 s y recarga sola apenas el SW nuevo toma el
+      // control, salvo con un modal abierto, un archivo subiéndose o un campo en edición (entonces, apenas termina).
       registerType: 'autoUpdate',
       injectRegister: false,
       includeManifestIcons: false,

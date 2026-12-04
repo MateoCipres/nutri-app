@@ -1,3 +1,4 @@
+import { holdUpdates } from '../../services/swUpdate';
 import { useEffect, type ReactNode } from 'react';
 import { BookOpen, Camera, ChartLine, ChefHat, Dumbbell, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
 
@@ -104,12 +105,15 @@ export function BottomSheet({ open, title, onClose, children, footer }: BottomSh
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     const release = lockPageScroll();
+    // Con un modal abierto (edición, escaneo, revisión) una actualización espera a que se cierre.
+    const releaseUpdate = holdUpdates(`modal: ${title}`);
     window.addEventListener('keydown', onKey);
     return () => {
       release();
+      releaseUpdate();
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open, onClose, title]);
 
   if (!open) return null;
 
