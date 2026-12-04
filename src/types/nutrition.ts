@@ -331,6 +331,8 @@ export interface NutritionistPlan {
   /** Tope diario de líquidos en ml (si lo indica). */
   maxLiquidsMl?: number;
   prohibited: string[];
+  /** Alimentos que la indicación permite expresamente (v11.1; opcional, los planes viejos no lo tienen). */
+  allowed?: string[];
   meals: PlanMeal[];
   notes?: string;
   active: boolean;

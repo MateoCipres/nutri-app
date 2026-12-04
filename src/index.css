@@ -6,12 +6,37 @@
   color-scheme: dark;
 }
 
+/*
+ * Scroll con 1 dedo (v11.1). Antes html y body tenían overflow-x: hidden + overscroll-behavior-y: none:
+ * eso convertía al body en un contenedor de scroll SIN nada que scrollear y le cortaba el encadenamiento al documento,
+ * así que en el celular el dedo "scrolleaba" el body y el gesto moría ahí (sólo andaba el pinch-zoom).
+ * Reglas: el único que scrollea es el documento (html). body y #root recortan lo horizontal con `clip`, que NO crea
+ * un contenedor de scroll. overscroll-behavior sólo en html (evita el "tirar para recargar" sin cortar nada).
+ * Lo controla e2e/scroll.spec.ts.
+ */
+html,
+body,
+#root {
+  touch-action: pan-x pan-y;
+  min-height: 100dvh;
+}
+
+html {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+}
+
+body,
+#root {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
 html,
 body {
   background-color: #1c1c1c;
   color: #fff8e6;
-  overflow-x: hidden;
-  overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
 }

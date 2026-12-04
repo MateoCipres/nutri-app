@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, FileText, Loader2, PencilLine, Plus, Save, Trash2, X } from 'lucide-react';
+import { Camera, CheckCircle2, FileText, Inbox, Loader2, PencilLine, Plus, Save, Trash2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { askGeminiMedia, compressImageToBase64 } from '../../services/ocrService';
-import { GROUP_LABELS, PRESCRIPTION_PROMPT, blankPlan, classifyGroup, planFromAi } from '../../services/planGenerator';
+import { GROUP_LABELS, PRESCRIPTION_PROMPT, blankPlan, classifyGroup, parsePrescription } from '../../services/planGenerator';
+import { friendlyImportError, importClinicalShare, readClinicalShareFile } from '../../services/clinicalShare';
+import { ClinicalShareActions } from './ClinicalShare';
 import { savePlan } from '../../hooks/useClinical';
 import { parseLocaleNumber } from '../../services/nutritionMath';
 import type { NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
@@ -18,6 +20,9 @@ interface PlanWizardProps {
 }
 
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
+/** Fotos de la indicación: 1600 px y JPEG 0,88 para que se lea la letra chica o manuscrita. */
+const PRESCRIPTION_IMAGE_PX = 1600;
+const PRESCRIPTION_IMAGE_QUALITY = 0.88;
 
 const readAsDataUrl = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -29,9 +34,12 @@ const readAsDataUrl = (file: File) =>
 
 /** Asistente: subir la indicación (PDF o fotos) o cargarla a mano, revisar y confirmar. */
 export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWizardProps) {
-  const [step, setStep] = useState<'source' | 'loading' | 'review'>('source');
+  const [step, setStep] = useState<'source' | 'loading' | 'review' | 'done'>('source');
   const [draft, setDraft] = useState<NutritionistPlan | null>(null);
+  const [saved, setSaved] = useState<NutritionistPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const pdfRef = useRef<HTMLInputElement>(null);
   const photosRef = useRef<HTMLInputElement>(null);
@@ -39,6 +47,8 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setNotice(null);
+    setSaved(null);
     setSaving(false);
     if (initial) {
       setDraft(structuredClone(initial));
@@ -51,7 +61,7 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
 
   async function read(files: File[], kind: 'pdf' | 'fotos') {
     if (!files.length) return;
-    if (!apiKey) return setError('Para leer la indicación hace falta la API Key de Gemini (Perfil → Escáner con IA). Mientras tanto, cargala a mano.');
+    if (!apiKey) return setError('Leer PDF o fotos necesita la IA (opcional). Podés importar el plan que te mandó un familiar o cargarlo a mano.');
     if (!navigator.onLine) return setError('Sin conexión no se puede leer la indicación. Probá más tarde o cargala a mano.');
     setError(null);
     setStep('loading');
@@ -63,12 +73,12 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
         if (pdf.size > MAX_PDF_BYTES) throw new Error('El PDF pesa más de 15 MB. Probá sacándole fotos a las hojas.');
         urls = [await readAsDataUrl(pdf)];
       } else {
-        // Cada foto se comprime a 1280 px como máximo (JPEG 0,8).
-        urls = await Promise.all(files.slice(0, 8).map((f) => compressImageToBase64(f, 'longest', 1280)));
+        urls = await Promise.all(files.slice(0, 8).map((f) => compressImageToBase64(f, 'longest', PRESCRIPTION_IMAGE_PX, PRESCRIPTION_IMAGE_QUALITY)));
       }
-      const plan = planFromAi(await askGeminiMedia(PRESCRIPTION_PROMPT, urls, apiKey));
-      if (!plan.meals.length) throw new Error('No se encontraron comidas en la indicación. Revisá que se lea bien o cargala a mano.');
-      setDraft(plan);
+      // Nunca se rechaza una lectura: si no vinieron las 4 comidas se arma la plantilla y se va a la revisión editable.
+      const result = parsePrescription(await askGeminiMedia(PRESCRIPTION_PROMPT, urls, apiKey));
+      setDraft(result.plan);
+      setNotice(result.notice ?? null);
       setStep('review');
     } catch (err) {
       setError(`No se pudo leer la indicación: ${(err as Error).message}`);
@@ -85,9 +95,15 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
     if (!meals.length) return setError('El plan necesita al menos una comida con un componente.');
     setSaving(true);
     try {
-      await savePlan({ ...draft, name: draft.name.trim(), meals, prohibited: draft.prohibited.map((p) => p.trim()).filter(Boolean) });
+      const allowed = (draft.allowed ?? []).map((p) => p.trim()).filter(Boolean);
+      const final: NutritionistPlan = { ...draft, name: draft.name.trim(), meals, prohibited: draft.prohibited.map((p) => p.trim()).filter(Boolean), allowed };
+      const id = await savePlan(final);
       onSaved(initial ? 'Plan actualizado' : 'Plan cargado: ya tenés tu menú de hoy');
-      onClose();
+      // Al guardar se ofrece mandárselo listo a un familiar.
+      setSaved({ ...final, id });
+      setError(null);
+      setNotice(null);
+      setStep('done');
     } catch (err) {
       setError(`No se pudo guardar: ${(err as Error).message}`);
     } finally {
@@ -95,8 +111,27 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
     }
   }
 
+  async function importFromFamily(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    setStep('loading');
+    try {
+      const { medsAdded, medsUpdated } = await importClinicalShare(await readClinicalShareFile(file));
+      const meds = medsAdded + medsUpdated;
+      onSaved(`Plan recibido ✅${meds ? ` con ${meds} medicamento${meds === 1 ? '' : 's'}` : ''}. Ya tenés tu menú de hoy.`);
+      onClose();
+    } catch (err) {
+      setError(friendlyImportError(err));
+      setStep('source');
+    }
+  }
+
   const footer =
-    step === 'review' && draft ? (
+    step === 'done' ? (
+      <button type="button" className="btn-secondary w-full" onClick={onClose}>
+        Listo
+      </button>
+    ) : step === 'review' && draft ? (
       <button type="button" className="btn-primary w-full" disabled={saving} onClick={confirm}>
         <Save size={18} /> {saving ? 'Guardando…' : 'Confirmar plan'}
       </button>
@@ -108,18 +143,30 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
         {step === 'source' && (
           <>
             <ClinicalDisclaimer />
-            <p className="text-sm text-creamMuted">Subí la indicación de tu médico o nutricionista. KCALA la lee y te muestra todo para revisar antes de guardar.</p>
-            <button type="button" className="btn-primary min-h-[56px] w-full" onClick={() => pdfRef.current?.click()}>
-              <FileText size={20} /> Subir PDF
-            </button>
-            <button type="button" className="btn-secondary min-h-[56px] w-full" onClick={() => photosRef.current?.click()}>
-              <Camera size={20} /> Fotos de la indicación (1 o varias)
+            {apiKey ? (
+              <>
+                <p className="text-sm text-creamMuted">Subí la indicación de tu médico o nutricionista. KCALA la lee y te muestra todo para revisar antes de guardar.</p>
+                <button type="button" className="btn-primary min-h-[56px] w-full" onClick={() => pdfRef.current?.click()}>
+                  <FileText size={20} /> Subir PDF
+                </button>
+                <button type="button" className="btn-secondary min-h-[56px] w-full" onClick={() => photosRef.current?.click()}>
+                  <Camera size={20} /> Fotos de la indicación (1 o varias)
+                </button>
+              </>
+            ) : (
+              <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
+                ¿Un familiar te mandó tu plan? Importalo acá: <span className="font-bold">no hace falta ninguna clave</span> ni internet. Si no, cargalo a mano.
+              </p>
+            )}
+            <button type="button" className={`${apiKey ? 'btn-secondary' : 'btn-primary'} min-h-[56px] w-full`} onClick={() => importRef.current?.click()}>
+              <Inbox size={20} /> Importar plan recibido de un familiar
             </button>
             <button
               type="button"
               className="btn-secondary min-h-[56px] w-full"
               onClick={() => {
                 setDraft(blankPlan());
+                setNotice(null);
                 setStep('review');
               }}
             >
@@ -127,14 +174,19 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
             </button>
             <input ref={pdfRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void read(f, 'pdf'); }} />
             <input ref={photosRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void read(f, 'fotos'); }} />
-            <p className="text-xs text-creamMuted">El archivo se envía a Gemini (Google) con tu clave sólo para leerlo; no se guarda en KCALA.</p>
+            <input ref={importRef} type="file" accept="application/json,.json" className="hidden" aria-label="Archivo del plan recibido" data-testid="import-plan-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void importFromFamily(f); }} />
+            <p className="text-xs text-creamMuted">
+              {apiKey
+                ? 'El PDF o las fotos se envían a Gemini (Google) con tu clave sólo para leerlos; no se guardan en KCALA.'
+                : 'Si tu familiar te mandó un enlace por WhatsApp, tocalo: el plan se carga solo. Leer PDF o fotos con IA es opcional y se activa en Perfil.'}
+            </p>
           </>
         )}
 
         {step === 'loading' && (
           <div className="flex flex-col items-center gap-3 py-10 text-center" role="status">
             <Loader2 size={32} className="animate-spin text-golden" />
-            <p className="text-sm text-cream">Leyendo la indicación…</p>
+            <p className="text-sm text-cream">Leyendo el plan…</p>
             <p className="text-xs text-creamMuted">Puede tardar unos segundos.</p>
           </div>
         )}
@@ -142,7 +194,21 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
         {step === 'review' && draft && (
           <>
             <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">Revisá y corregí todo antes de confirmar: es lo que vas a seguir cada día.</p>
+            {notice && (
+              <p role="status" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+                {notice}
+              </p>
+            )}
             <PlanEditor value={draft} onChange={setDraft} />
+          </>
+        )}
+
+        {step === 'done' && saved && (
+          <>
+            <p className="flex items-start gap-2 rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-golden" /> Plan guardado. ¿Se lo querés mandar listo a un familiar?
+            </p>
+            <ClinicalShareActions plan={saved} />
           </>
         )}
 
@@ -232,6 +298,8 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
         </div>
       </fieldset>
 
+      <AllowedList value={p.allowed ?? []} onChange={(allowed) => set({ allowed })} />
+
       {p.meals.map((m, i) => (
         <fieldset key={m.id} className="space-y-2 rounded-2xl border border-line p-3">
           <legend className="sr-only">{m.label}</legend>
@@ -314,5 +382,43 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
         <textarea className="field min-h-[80px]" value={p.notes ?? ''} onChange={(e) => set({ notes: e.target.value || undefined })} />
       </label>
     </div>
+  );
+}
+
+/** Alimentos permitidos expresamente por la indicación (editable, como los prohibidos). */
+function AllowedList({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState('');
+  const add = () => {
+    const t = text.trim();
+    if (t && !value.some((x) => x.toLowerCase() === t.toLowerCase())) onChange([...value, t]);
+    setText('');
+  };
+  return (
+    <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Alimentos permitidos ({value.length})</legend>
+      <div className="flex flex-wrap gap-2">
+        {value.map((t) => (
+          <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-golden/40 bg-golden/10 pl-3 pr-1 text-sm text-cream">
+            {t}
+            <button type="button" aria-label={`Quitar ${t}`} className="flex h-8 w-8 items-center justify-center rounded-full text-creamMuted" onClick={() => onChange(value.filter((x) => x !== t))}>
+              <X size={14} />
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <input
+          aria-label="Nuevo alimento permitido"
+          className="field min-w-0 flex-1"
+          placeholder="Ej. pollo sin piel"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+        />
+        <button type="button" className="btn-secondary shrink-0" onClick={add}>
+          <Plus size={16} /> Sumar
+        </button>
+      </div>
+    </fieldset>
   );
 }

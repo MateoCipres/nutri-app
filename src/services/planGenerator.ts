@@ -304,41 +304,97 @@ export function ideasFor(plan: NutritionistPlan, meal: PlanMeal, n: number, salt
 // ---------------------------------------------------------------------------
 
 export const PRESCRIPTION_PROMPT = `Sos un asistente que transcribe indicaciones alimentarias escritas por un médico o nutricionista (Argentina).
-Leé las imágenes o el PDF y devolvé SOLO un JSON con esta forma exacta:
+La indicación puede venir de cualquier forma: una tabla por comidas, una lista de alimentos permitidos y prohibidos, pautas generales
+en un párrafo (dieta hiposódica, renal, para diabetes…) o letra manuscrita. Leé las imágenes o el PDF y devolvé SOLO un JSON con esta forma exacta:
 {"nombrePlan": string, "diagnostico": string | null,
  "limites": {"sodioMg": number | null, "sinSalAgregada": boolean, "liquidosMaxMl": number | null},
  "alimentosProhibidos": string[],
+ "alimentosPermitidos": string[],
+ "indicacionesGenerales": string[],
  "comidas": [{"nombre": string, "hora": "HH:mm" | null,
    "componentes": [{"grupo": "proteina"|"cereal"|"verdura"|"fruta"|"lacteo"|"pan"|"huevo"|"aceite"|"legumbre"|"infusion"|"otro",
      "descripcion": string, "gramos": number | null, "ml": number | null, "opciones": string[]}]}],
+ "plantillaArmada": boolean,
  "notas": string | null}
-Reglas: transcribí sólo lo que está escrito, sin inventar cantidades. Incluí colaciones como comidas propias ("Colación"). "opciones" son alternativas que el texto permite para ese componente ("carne o pollo"). Si dice "sin sal" o "hiposódica", sinSalAgregada = true. Litros a ml. Si algo no se lee, usá null.`;
+Reglas:
+- Transcribí sólo lo que está escrito, sin inventar cantidades: si no hay gramos o ml, usá null.
+- Copiá en "alimentosPermitidos" y "alimentosProhibidos" cada alimento que el texto permita o prohíba ("evitar", "no consumir", "limitar"), aunque no haya horarios.
+- Copiá en "indicacionesGenerales" cada pauta suelta ("cocinar sin sal", "restringir líquidos a 1 litro", "comer cada 3 horas").
+- Si la indicación NO divide el día en comidas, armá igual "comidas" con Desayuno (08:00), Almuerzo (13:00), Merienda (17:00) y Cena (21:00),
+  usando sólo grupos y alimentos permitidos y nunca prohibidos, con gramos y ml en null, y poné "plantillaArmada": true.
+- Incluí colaciones como comidas propias ("Colación"). "opciones" son alternativas que el texto permite para ese componente ("carne o pollo").
+- Si dice "sin sal" o "hiposódica", sinSalAgregada = true. Litros a ml. Si algo no se lee, usá null o una lista vacía.
+- Nunca devuelvas un error: aunque se lea una sola regla, devolvé el JSON con lo que se pudo leer.`;
 
 const num = (v: unknown): number | undefined => {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : typeof v === 'number' ? v : NaN;
   return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
 };
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+/** Lista de textos: acepta un array o un texto separado por comas, punto y coma o renglones (respuestas parciales de Gemini). */
+const strList = (v: unknown): string[] => {
+  const raw = Array.isArray(v) ? v.map(str) : typeof v === 'string' ? v.split(/[,;\n•]+/) : [];
+  const seen = new Set<string>();
+  return raw
+    .map((x) => x.replace(/^[-*·\s]+/, '').replace(/[.\s]+$/, '').trim())
+    .filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
+};
+/** Lista de pautas: igual que strList pero corta por oraciones (las pautas suelen tener comas adentro). */
+const sentenceList = (v: unknown): string[] =>
+  (Array.isArray(v) ? v.map(str) : typeof v === 'string' ? v.split(/(?<=[.!?])\s+|\n+/) : []).map((x) => x.trim()).filter(Boolean);
 const GROUPS = new Set<PlanGroup>(['proteina', 'cereal', 'verdura', 'fruta', 'lacteo', 'pan', 'huevo', 'aceite', 'legumbre', 'infusion', 'otro']);
+
+/** "Pollo 120 g", "leche 200 cc" → cantidad escrita en la descripción (sólo si Gemini no la puso aparte). */
+/** Minúsculas y sin tildes, pero conservando puntos y comas (normalizeText los borra y rompe "1,5 litros"). */
+const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function amountFromText(label: string): { grams?: number; ml?: number } {
+  const t = plain(label);
+  const ml = /(\d+(?:[.,]\d+)?)\s*(ml|cc|mililitros?)\b/.exec(t);
+  if (ml) return { ml: num(ml[1]) };
+  const g = /(\d+(?:[.,]\d+)?)\s*(g|gr|grs|gramos?)\b/.exec(t);
+  return g ? { grams: num(g[1]) } : {};
+}
+
+/** Acepta el JSON ya parseado, un texto con JSON adentro (```json … ```) o null. */
+function asRecord(raw: unknown): Record<string, unknown> {
+  if (typeof raw === 'string') {
+    const m = /\{[\s\S]*\}/.exec(raw);
+    if (m) {
+      try {
+        return obj(JSON.parse(m[0]));
+      } catch {
+        /* no era JSON: se trata como texto libre */
+      }
+    }
+    return raw.trim() ? { indicacionesGenerales: raw } : {};
+  }
+  return obj(raw);
+}
 
 /** Convierte la respuesta de Gemini (o cualquier JSON parecido) en un plan editable. */
 export function planFromAi(raw: unknown, now = Date.now()): NutritionistPlan {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const lim = (r.limites && typeof r.limites === 'object' ? r.limites : {}) as Record<string, unknown>;
+  const r = asRecord(raw);
+  const lim = obj(r.limites);
   const meals = (Array.isArray(r.comidas) ? r.comidas : []).map((m, i): PlanMeal => {
-    const mm = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+    const mm = obj(m);
     const comps = (Array.isArray(mm.componentes) ? mm.componentes : [])
       .map((c): PlanComponent | null => {
-        const cc = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
-        const label = str(cc.descripcion);
+        const cc = typeof c === 'string' ? { descripcion: c } : obj(c);
+        const label = str(cc.descripcion) || str(cc.nombre) || str(cc.alimento);
         if (!label) return null;
         const g = str(cc.grupo) as PlanGroup;
-        const options = (Array.isArray(cc.opciones) ? cc.opciones : []).map(str).filter(Boolean);
+        const options = strList(cc.opciones);
+        const grams = num(cc.gramos);
+        const ml = num(cc.ml);
+        const fromText = grams || ml ? {} : amountFromText(label);
         return {
           group: GROUPS.has(g) && g !== 'otro' ? g : classifyGroup(label),
           label,
-          ...(num(cc.gramos) ? { grams: num(cc.gramos) } : {}),
-          ...(num(cc.ml) ? { ml: num(cc.ml) } : {}),
+          ...(grams ? { grams } : {}),
+          ...(ml ? { ml } : {}),
+          ...fromText,
           ...(options.length > 1 ? { options } : {}),
         };
       })
@@ -348,19 +404,150 @@ export function planFromAi(raw: unknown, now = Date.now()): NutritionistPlan {
   });
   const sodium = num(lim.sodioMg);
   const liquids = num(lim.liquidosMaxMl);
+  const allowed = strList(r.alimentosPermitidos);
+  const guidelines = sentenceList(r.indicacionesGenerales);
+  const notes = [str(r.notas), ...guidelines].filter(Boolean).join('\n');
   return {
     name: str(r.nombrePlan) || 'Plan de mi profesional',
     ...(str(r.diagnostico) ? { diagnosis: str(r.diagnostico) } : {}),
     ...(sodium ? { sodiumMg: sodium } : {}),
-    noAddedSalt: lim.sinSalAgregada === true,
+    noAddedSalt: lim.sinSalAgregada === true || lim.sinSalAgregada === 'true',
     ...(liquids ? { maxLiquidsMl: liquids } : {}),
-    prohibited: (Array.isArray(r.alimentosProhibidos) ? r.alimentosProhibidos : []).map(str).filter(Boolean),
+    prohibited: strList(r.alimentosProhibidos),
+    ...(allowed.length ? { allowed } : {}),
     meals: meals.filter((m) => m.components.length > 0),
-    ...(str(r.notas) ? { notes: str(r.notas) } : {}),
+    ...(notes ? { notes } : {}),
     active: true,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Validador flexible + plantilla de 4 comidas (fallback determinista)
+// ---------------------------------------------------------------------------
+
+/** Reglas que se leen de un párrafo de pautas aunque Gemini no las haya puesto en "limites" o en las listas. */
+export function rulesFromText(text: string): Pick<NutritionistPlan, 'prohibited'> & { noAddedSalt: boolean; sodiumMg?: number; maxLiquidsMl?: number } {
+  const t = plain(text);
+  const noAddedSalt = /hiposodic|sin sal|bajo en sodio|baja en sodio|restringir (la )?sal|no agregar sal|sal ?0/.test(t);
+  const sodium = /(\d[\d.]*)\s*(mg)\s*(de )?sodio|sodio[^.\d]{0,20}(\d[\d.]*)\s*mg/.exec(t);
+  const sodiumMg = sodium ? num((sodium[1] ?? sodium[4]).replace(/\./g, '')) : undefined;
+  let maxLiquidsMl: number | undefined;
+  const liq = /(liquido|agua|hidric)(?:[^.\n\d]|\.(?=\d)){0,40}?(\d+(?:[.,]\d+)?)\s*(litros?|lts?|l|ml|cc)\b/.exec(t);
+  if (liq) {
+    const n = Number(liq[2].replace(',', '.'));
+    maxLiquidsMl = /^l/.test(liq[3]) ? Math.round(n * 1000) : Math.round(n);
+    if (!(maxLiquidsMl > 0)) maxLiquidsMl = undefined;
+  }
+  // "Evitar: embutidos, fiambres y quesos duros." → cada alimento hasta el punto.
+  const prohibited: string[] = [];
+  // Se lee del texto con tildes (sólo en minúsculas) para que "jamón" no quede "jamon".
+  const lower = text.toLowerCase();
+  const re = /(?:evitar|no consumir|prohibid[oa]s?|suprimir|no comer|eliminar)\s*:?\s*([^.\n]+)/g;
+  for (let m = re.exec(lower); m; m = re.exec(lower)) {
+    for (const item of m[1].split(/,|;|\sy\s|\so\s/)) {
+      const clean = item.replace(/^(el|la|los|las|de|del|consumo de|todo tipo de)\s+/g, '').trim();
+      if (clean && clean.split(/\s+/).length <= 4 && !prohibited.includes(clean)) prohibited.push(clean);
+    }
+  }
+  return { noAddedSalt, prohibited, ...(sodiumMg ? { sodiumMg } : {}), ...(maxLiquidsMl ? { maxLiquidsMl } : {}) };
+}
+
+/** ¿La lectura trajo al menos una regla útil (comida, permitido, prohibido, tope o pauta)? */
+export function hasClinicalContent(p: NutritionistPlan): boolean {
+  return p.meals.length > 0 || p.prohibited.length > 0 || (p.allowed?.length ?? 0) > 0 || p.noAddedSalt || !!p.sodiumMg || !!p.maxLiquidsMl || !!p.notes?.trim();
+}
+
+type Slot = { group: PlanGroup; label: string };
+const TEMPLATE: { id: string; label: string; time: string; slots: Slot[] }[] = [
+  { id: 'm1', label: 'Desayuno', time: '08:00', slots: [{ group: 'lacteo', label: 'Lácteo descremado' }, { group: 'pan', label: 'Pan o galletitas' }, { group: 'fruta', label: 'Fruta' }, { group: 'infusion', label: 'Infusión' }] },
+  { id: 'm2', label: 'Almuerzo', time: '13:00', slots: [{ group: 'proteina', label: 'Carne magra' }, { group: 'cereal', label: 'Guarnición' }, { group: 'verdura', label: 'Verduras' }, { group: 'aceite', label: 'Aceite' }] },
+  { id: 'm3', label: 'Merienda', time: '17:00', slots: [{ group: 'lacteo', label: 'Lácteo descremado' }, { group: 'pan', label: 'Pan o galletitas' }, { group: 'fruta', label: 'Fruta' }, { group: 'infusion', label: 'Infusión' }] },
+  { id: 'm4', label: 'Cena', time: '21:00', slots: [{ group: 'proteina', label: 'Carne magra' }, { group: 'verdura', label: 'Verduras' }, { group: 'cereal', label: 'Guarnición' }, { group: 'aceite', label: 'Aceite' }] },
+];
+
+/** Componentes de una comida de la plantilla: usa los alimentos permitidos de cada grupo y saca los grupos prohibidos. */
+function templateComponents(slots: Slot[], prohibitedTerms: string[][][], allowed: string[]): PlanComponent[] {
+  const out: PlanComponent[] = [];
+  for (const s of slots) {
+    const mine = allowed.filter((a) => classifyGroup(a) === s.group && !isProhibited(a, inferTags(a), prohibitedTerms));
+    const c: PlanComponent = mine.length > 1 ? { group: s.group, label: s.label, options: mine.map(capitalize) } : mine.length === 1 ? { group: s.group, label: capitalize(mine[0]) } : { group: s.group, label: s.label };
+    if (allowedOptions(c, prohibitedTerms).length) out.push(c);
+  }
+  return out;
+}
+
+/** Plantilla editable de Desayuno, Almuerzo, Merienda y Cena que respeta prohibidos y permitidos (sin inventar gramos). */
+export function buildMealTemplate(plan: Pick<NutritionistPlan, 'prohibited' | 'allowed'>): PlanMeal[] {
+  const terms = parseProhibited(plan.prohibited);
+  return TEMPLATE.map((t) => {
+    const components = templateComponents(t.slots, terms, plan.allowed ?? []);
+    return { id: t.id, label: t.label, time: t.time, components: components.length ? components : [{ group: 'otro' as const, label: 'Según la indicación de tu profesional' }] };
+  });
+}
+
+const slotsFor = (label: string): Slot[] => {
+  const t = normalizeText(label);
+  if (/desayuno|merienda/.test(t)) return TEMPLATE[0].slots;
+  if (/colacion/.test(t)) return [{ group: 'fruta', label: 'Fruta' }];
+  return TEMPLATE[1].slots;
+};
+
+export interface PrescriptionResult {
+  plan: NutritionistPlan;
+  /** Se armó (toda o en parte) la plantilla de comidas porque la indicación no las detallaba. */
+  usedTemplate: boolean;
+  /** Mensaje para la pantalla de revisión (nunca un error: siempre se puede editar y guardar). */
+  notice?: string;
+}
+
+/**
+ * Validador flexible del parser clínico: NUNCA rechaza una lectura. Completa con reglas leídas del texto,
+ * rellena comidas vacías y, si no vino ninguna comida, arma la plantilla de 4 comidas. Siempre devuelve un plan editable.
+ */
+export function parsePrescription(raw: unknown, now = Date.now()): PrescriptionResult {
+  const r = asRecord(raw);
+  const base = planFromAi(r, now);
+  const text = [base.notes ?? '', base.diagnosis ?? '', base.name].join('. ');
+  const fromText = rulesFromText(text);
+  const prohibited = [...base.prohibited];
+  for (const p of fromText.prohibited) if (!prohibited.some((x) => normalizeText(x) === normalizeText(p))) prohibited.push(p);
+  const plan: NutritionistPlan = {
+    ...base,
+    prohibited,
+    noAddedSalt: base.noAddedSalt || fromText.noAddedSalt,
+    ...(base.sodiumMg || fromText.sodiumMg ? { sodiumMg: base.sodiumMg ?? fromText.sodiumMg } : {}),
+    ...(base.maxLiquidsMl || fromText.maxLiquidsMl ? { maxLiquidsMl: base.maxLiquidsMl ?? fromText.maxLiquidsMl } : {}),
+  };
+  const terms = parseProhibited(plan.prohibited);
+
+  // Comidas que vinieron con nombre pero sin componentes legibles: se completan con la plantilla de ese momento del día.
+  const rawMeals = Array.isArray(r.comidas) ? r.comidas.map(obj) : [];
+  const emptyNamed = rawMeals
+    .map((m, i) => ({ id: `m${i + 1}`, label: str(m.nombre), time: str(m.hora) }))
+    .filter((m) => m.label && !plan.meals.some((x) => x.id === m.id));
+  const found = hasClinicalContent(plan) || emptyNamed.length > 0;
+  let usedTemplate = r.plantillaArmada === true;
+  if (emptyNamed.length) {
+    usedTemplate = true;
+    const filled = emptyNamed.map((m): PlanMeal => {
+      const comps = templateComponents(slotsFor(m.label), terms, plan.allowed ?? []);
+      return { id: m.id, label: m.label, ...(/^\d{2}:\d{2}$/.test(m.time) ? { time: m.time } : {}), components: comps.length ? comps : [{ group: 'otro', label: 'Según la indicación de tu profesional' }] };
+    });
+    plan.meals = [...plan.meals, ...filled].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  }
+  if (!plan.meals.length) {
+    usedTemplate = true;
+    plan.meals = buildMealTemplate(plan);
+  }
+
+  const notice = !found
+    ? 'No se pudo leer ninguna regla clara en la indicación. Te dejamos una plantilla de 4 comidas para completar a mano con lo que dice tu profesional.'
+    : usedTemplate
+      ? 'La indicación no detallaba todas las comidas: armamos una plantilla de Desayuno, Almuerzo, Merienda y Cena que respeta lo permitido y lo prohibido. Completá los gramos que te indicaron.'
+      : undefined;
+  return { plan, usedTemplate, ...(notice ? { notice } : {}) };
 }
 
 /** Plan vacío para cargar a mano. */

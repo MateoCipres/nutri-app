@@ -29,7 +29,7 @@ export interface ScanResult {
  * Redimensiona y exporta JPEG calidad 0.8 como data URL.
  * Etiquetas: máx. 1024 px de ancho (conserva el alto para leer letra chica). Platos: máx. 1024 px por lado.
  */
-export function compressImageToBase64(file: File, fit: 'width' | 'longest' = 'width', max = 1024): Promise<string> {
+export function compressImageToBase64(file: File, fit: 'width' | 'longest' = 'width', max = 1024, quality = 0.8): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -42,7 +42,7 @@ export function compressImageToBase64(file: File, fit: 'width' | 'longest' = 'wi
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('No se pudo procesar la imagen.');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.8));
+        resolve(canvas.toDataURL('image/jpeg', quality));
       } catch (err) {
         reject(err);
       } finally {
