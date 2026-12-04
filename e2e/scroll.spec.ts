@@ -99,8 +99,11 @@ test('modo Dieta Recetada (plan importado de un familiar): scroll con 1 dedo en 
 
   // Perfil → Dieta Recetada: botones para reenviar el plan y versión visible al pie.
   await tab(page, 'Perfil').click();
-  await expect(page.getByRole('link', { name: /Enviar plan listo por WhatsApp/ })).toHaveAttribute('href', /^https:\/\/wa\.me\/\?text=.*importClinicalPlan%3D/);
+  await expect(page.getByRole('img', { name: /Código QR del plan/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enviar por WhatsApp (1 toque)' })).toBeEnabled();
+  await expect(page.getByTestId('plan-share-code')).toHaveValue(/^[zj][A-Za-z0-9_-]{40,}$/);
   await expect(page.getByRole('button', { name: /Descargar plan \(\.json\)/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Recibir plan de un familiar' })).toBeVisible();
   await expect(page.getByTestId('app-version')).toHaveText(/^KCALA • v\d+\.\d+(\.\d+)? • DB v\d+$/);
 });
 
@@ -135,16 +138,20 @@ test('celular sin API Key: "Cargar plan de tu profesional" ofrece importar el pl
   const dialog = page.getByRole('dialog', { name: 'Cargar plan de tu profesional' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/no hace falta ninguna clave/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Importar plan recibido de un familiar' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '📷 Escanear QR de mi familiar' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '📋 Pegar código recibido' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '📂 Elegir archivo (.json)' })).toBeVisible();
+  // Android nunca lo muestra grisado: acepta cualquier tipo y se valida al leerlo.
+  await expect(dialog.getByTestId('import-plan-file')).toHaveAttribute('accept', '*/*');
   await expect(dialog.getByRole('button', { name: 'Cargar a mano' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Subir PDF' })).toHaveCount(0);
 
   // Importar el archivo .json que mandó el familiar.
   const raw = decodeURIComponent(familyLink().split('=')[1]).slice(1);
   const json = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-  await dialog.getByTestId('import-plan-file').setInputFiles({ name: 'plan-kcala.json', mimeType: 'application/json', buffer: json });
-  await expect(page.getByText(/Plan recibido ✅/)).toBeVisible();
+  await dialog.getByTestId('import-plan-file').setInputFiles({ name: 'plan-kcala.json', mimeType: '', buffer: json });
   await expect(dialog).toBeHidden();
+  await acceptImport(page, 2);
   await expect(tab(page, 'Recetas')).toBeVisible();
 });
 
@@ -489,4 +496,124 @@ test('enlace del plan a prueba de recargas: el script de index.html lo guarda an
     await page.waitForTimeout(300);
     await expectOneFingerScroll(context, page, `Tras recarga · ${name}`);
   }
+});
+
+test('plan en 1 toque: QR + código en el celular que comparte; "Pegar código recibido" en otro celular (Hoy) lo carga; sin portapapeles, se pega a mano', async ({ browser, context, page }) => {
+  await openApp(page, familyLink({ prohibited: ['fiambres', 'embutidos', 'caldos en cubo', 'sal light', 'enlatados', 'quesos duros', 'snacks', 'aceitunas', 'salchichas', 'banana'] }));
+  await acceptImport(page, 2);
+  await tab(page, 'Perfil').click();
+  await expect(page.getByTestId('plan-share-code')).toHaveValue(/^[zj][A-Za-z0-9_-]{40,}$/);
+  const code = await page.getByTestId('plan-share-code').inputValue();
+  const qr = page.getByTestId('plan-qr');
+  await expect(qr).toBeVisible();
+  // QR grande: ocupa casi todo el ancho del celular.
+  expect((await qr.boundingBox())!.width).toBeGreaterThan(280);
+  await page.getByRole('button', { name: 'Ver el QR más grande' }).click();
+  await expect(page.getByRole('dialog', { name: 'QR del plan en grande' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'QR del plan en grande' }).getByRole('button', { name: 'Cerrar' }).click();
+  expect(await overflowOffenders(page)).toEqual([]);
+
+  // Otro celular (el del familiar), con el plan viejo: "Recibir plan nuevo" desde Hoy y "Pegar código recibido".
+  const other = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+  await other.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost:4173' });
+  const phone = await other.newPage();
+  await openApp(phone, familyLink());
+  await acceptImport(phone, 2);
+  await phone.evaluate((c) => navigator.clipboard.writeText(c), code);
+  await phone.getByRole('button', { name: /Recibir plan nuevo/ }).click();
+  const sheet = phone.getByRole('dialog', { name: 'Recibir plan de un familiar' });
+  await sheet.getByRole('button', { name: '📋 Pegar código recibido' }).click();
+  await expect(sheet).toBeHidden();
+  await acceptImport(phone, 2);
+  // El plan nuevo trae la lista larga: el cartel de Hoy arranca colapsado.
+  await expect(phone.getByRole('button', { name: /Ver lista completa \(\d+ reglas\)/ })).toBeVisible();
+  await other.close();
+
+  // Sin permiso de portapapeles: aparece el cuadro para pegar a mano.
+  const third = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+  const p3 = await third.newPage();
+  await p3.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { readText: () => Promise.reject(new Error('denied')) } }));
+  await openApp(p3);
+  await tab(p3, 'Perfil').click();
+  await p3.getByRole('radio', { name: /Dieta Recetada/ }).click();
+  const wizard = p3.getByRole('dialog', { name: 'Cargar plan de tu profesional' });
+  await wizard.getByRole('button', { name: '📋 Pegar código recibido' }).click();
+  await wizard.getByLabel(/Pegá acá el código/).fill(`Te mando el plan:\n${code}`);
+  await wizard.getByRole('button', { name: 'Cargar plan' }).click();
+  await expect(wizard).toBeHidden();
+  await acceptImport(p3, 2);
+  await third.close();
+  void context;
+});
+
+test('Hoy: cartel de restricciones colapsado a 2 líneas, se despliega y se vuelve a colapsar', async ({ page }) => {
+  await openApp(
+    page,
+    familyLink({ prohibited: ['fiambres', 'embutidos', 'caldos en cubo', 'sal light', 'enlatados', 'quesos duros', 'snacks', 'aceitunas', 'salchichas', 'banana'] }),
+  );
+  await acceptImport(page, 2);
+  const banner = page.getByRole('note', { name: 'Restricción de sal' });
+  const toggle = banner.getByRole('button', { name: 'Ver lista completa (10 reglas)' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const text = banner.locator('p');
+  const lineHeight = await text.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  expect((await text.boundingBox())!.height).toBeLessThanOrEqual(lineHeight * 2 + 1);
+  const collapsedHeight = (await banner.boundingBox())!.height;
+  // Colapsado: 2 renglones + el botón, nada más (antes, con 10 alimentos, ocupaba 5 renglones).
+  expect(collapsedHeight).toBeLessThan(110);
+
+  await toggle.click();
+  await expect(banner.getByRole('button', { name: 'Ver menos' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(banner.getByRole('listitem')).toHaveCount(10);
+  await expect(banner.getByRole('listitem').last()).toHaveText('• Evitar salchichas');
+  expect((await banner.boundingBox())!.height).toBeGreaterThan(collapsedHeight);
+  expect(await overflowOffenders(page)).toEqual([]);
+  await banner.getByRole('button', { name: 'Ver menos' }).click();
+  await expect(banner.getByRole('button', { name: 'Ver lista completa (10 reglas)' })).toBeVisible();
+});
+
+test('escanear receta o cajas de medicamentos: Gemini copia, revisión editable y "Guardar medicamentos"', async ({ page }) => {
+  // Respuesta de Gemini simulada (sin red ni clave real).
+  let sentTemperature: unknown;
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    sentTemperature = JSON.parse(route.request().postData() ?? '{}').generationConfig?.temperature;
+    const meds = {
+      medicamentos: [
+        { nombre: 'Losartán 50 mg', dosis: '1 comprimido', horarios: ['08:00', '20:00'], frecuencia: '', indicaciones: '' },
+        { nombre: 'Omeprazol 20 mg', dosis: '1 cápsula', horarios: [], frecuencia: 'en ayunas', indicaciones: 'En ayunas' },
+        { nombre: 'Ibuprofeno 400 mg', dosis: '', horarios: [], frecuencia: 'según dolor', indicaciones: '' },
+      ],
+    };
+    await route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(meds) }] } }] } });
+  });
+  await openApp(page, familyLink());
+  await acceptImport(page, 2);
+  await tab(page, 'Perfil').click();
+  // Sin API Key no aparece el escáner.
+  await expect(page.getByRole('button', { name: /Escanear receta o cajas/ })).toHaveCount(0);
+  await page.getByLabel('API Key de Gemini').fill('clave-de-prueba-e2e');
+  await page.getByRole('button', { name: 'Guardar perfil' }).click();
+  await page.getByRole('button', { name: 'Agregar medicamento' }).click();
+  const editor = page.getByRole('dialog', { name: 'Nuevo medicamento' });
+  await editor.getByRole('button', { name: /Escanear receta o cajas de medicamentos/ }).click();
+  const scan = page.getByRole('dialog', { name: 'Escanear receta o cajas' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await scan.getByTestId('med-scan-photos').setInputFiles([{ name: 'receta.png', mimeType: 'image/png', buffer: png }]);
+  const items = scan.getByRole('listitem');
+  await expect(items).toHaveCount(3);
+  expect(sentTemperature).toBe(0);
+  await expect(items.nth(1).getByRole('note')).toContainText('La receta dice: "en ayunas"');
+  await expect(items.nth(1).getByLabel(/Horario 1 de Omeprazol/)).toHaveValue('07:00');
+  await expect(items.nth(2).getByRole('note')).toContainText('La receta no dice horarios');
+  // Se corrige un nombre y se deja afuera el ibuprofeno.
+  await items.nth(0).getByLabel('Nombre').fill('Losartán potásico 50 mg');
+  await items.nth(2).getByRole('checkbox').uncheck();
+  expect(await overflowOffenders(page)).toEqual([]);
+  await scan.getByRole('button', { name: 'Guardar medicamentos' }).click();
+  await expect(scan).toBeHidden();
+  await expect(page.getByRole('status').filter({ hasText: '✅ 2 medicamentos guardados' })).toBeVisible();
+  const list = page.getByRole('region', { name: 'Mi medicación' });
+  await expect(list.getByRole('button', { name: 'Editar Losartán potásico 50 mg' })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Editar Omeprazol 20 mg' })).toBeVisible();
+  await expect(list.getByRole('button', { name: /Ibuprofeno/ })).toHaveCount(0);
 });

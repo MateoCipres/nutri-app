@@ -16,6 +16,8 @@ import type { NutritionistPlan } from './types/nutrition';
 import { readSharedContent } from './services/sharedContent';
 import { pageStorage, readPendingImport, runPendingImport } from './services/pendingImport';
 import { ImportedPlanNotice } from './components/clinical/ImportedPlanNotice';
+import { ReceivePlanSheet } from './components/clinical/ReceivePlan';
+import type { ReceivedPlan } from './services/clinicalTransfer';
 import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -87,6 +89,13 @@ export default function App() {
   const [importDraft, setImportDraft] = useState<FoodDraft | null>(null);
   // Aviso grande al importar un plan por enlace.
   const [imported, setImported] = useState<{ planName: string; meds: number } | null>(null);
+  /** Plan recibido de un familiar (enlace, QR, código o archivo): aviso grande y a Hoy. */
+  const showImported = useCallback((r: ReceivedPlan) => {
+    setTab('diario');
+    setDate(toDateKey());
+    window.scrollTo(0, 0);
+    setImported(r);
+  }, []);
   // Contenido compartido desde otra app (Web Share Target).
   const [sharedInput, setSharedInput] = useState<{ text?: string; photo?: File | null } | null>(null);
   const [sharedImage, setSharedImage] = useState<File | null>(null);
@@ -184,6 +193,7 @@ export default function App() {
   const clinical = isClinical(profile);
   const [planWizard, setPlanWizard] = useState<{ initial: NutritionistPlan | null } | null>(null);
   const [openNewMed, setOpenNewMed] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
   useEffect(() => {
     if (!profile) return;
     if (clinical && (tab === 'alimentos' || tab === 'escanear' || tab === 'entrenos')) setTab('diario');
@@ -281,6 +291,7 @@ export default function App() {
             setTab('perfil');
             setOpenNewMed(true);
           }}
+          onReceivePlan={() => setReceiveOpen(true)}
         />
       )}
       {tab === 'recetas' && clinical && (
@@ -439,6 +450,7 @@ export default function App() {
           openNewMed={openNewMed}
           onMedsOpened={() => setOpenNewMed(false)}
           onPlanWizard={(initial) => setPlanWizard({ initial })}
+          onReceivePlan={() => setReceiveOpen(true)}
         />
       )}
       <PlanWizard
@@ -450,7 +462,9 @@ export default function App() {
           setToast(m);
           setTab('diario');
         }}
+        onImported={showImported}
       />
+      <ReceivePlanSheet open={receiveOpen} onClose={() => setReceiveOpen(false)} onImported={showImported} />
 
       <AddEntryModal
         open={addStage !== null}

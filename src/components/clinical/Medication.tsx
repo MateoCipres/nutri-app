@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Bell, BellOff, Check, Pill, Plus, Save, Trash2, Undo2, X } from 'lucide-react';
+import { Bell, BellOff, Camera, Check, Pill, Plus, Save, Trash2, Undo2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
+import { MedicationScanSheet } from './MedicationScan';
 import { db } from '../../db/database';
 import { daySchedule, saveMedication, setMedicationStatus, toMin, type ScheduleItem } from '../../services/medications';
 import type { Medication } from '../../types/nutrition';
@@ -114,7 +115,9 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
 }
 
 /** Gestor de medicamentos (Perfil): lista y editor. */
-export function MedicationManager({ autoOpen = false, onAutoOpened }: { autoOpen?: boolean; onAutoOpened?: () => void }) {
+export function MedicationManager({ autoOpen = false, onAutoOpened, apiKey }: { autoOpen?: boolean; onAutoOpened?: () => void; apiKey?: string }) {
+  const [scanOpen, setScanOpen] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const meds = useLiveQuery(() => db.medications.orderBy('createdAt').toArray(), []);
   const [editing, setEditing] = useState<Medication | 'new' | null>(null);
   // Pedido de alta desde Hoy: se abre una sola vez y se consume.
@@ -149,12 +152,34 @@ export function MedicationManager({ autoOpen = false, onAutoOpened }: { autoOpen
       <button type="button" className="btn-secondary w-full" onClick={() => setEditing('new')}>
         <Plus size={18} /> Agregar medicamento
       </button>
-      <MedicationEditor value={editing} onClose={() => setEditing(null)} />
+      {apiKey && (
+        <button type="button" className="btn-secondary w-full" onClick={() => setScanOpen(true)}>
+          <Camera size={18} /> Escanear receta o cajas de medicamentos 📷
+        </button>
+      )}
+      {saved && (
+        <p role="status" className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
+          {saved}. Se incluyen al compartir el plan con un familiar.
+        </p>
+      )}
+      <MedicationEditor
+        value={editing}
+        onClose={() => setEditing(null)}
+        onScan={
+          apiKey
+            ? () => {
+                setEditing(null);
+                setScanOpen(true);
+              }
+            : undefined
+        }
+      />
+      {apiKey && <MedicationScanSheet open={scanOpen} apiKey={apiKey} onClose={() => setScanOpen(false)} onSaved={setSaved} />}
     </section>
   );
 }
 
-function MedicationEditor({ value, onClose }: { value: Medication | 'new' | null; onClose: () => void }) {
+function MedicationEditor({ value, onClose, onScan }: { value: Medication | 'new' | null; onClose: () => void; onScan?: () => void }) {
   const [name, setName] = useState('');
   const [dose, setDose] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -218,6 +243,11 @@ function MedicationEditor({ value, onClose }: { value: Medication | 'new' | null
     >
       <div className="space-y-4">
         {confirmDelete && <p className="text-sm text-cream">Tocá ✓ otra vez para quitarlo. Su historial de tomas se conserva.</p>}
+        {!existing && onScan && (
+          <button type="button" className="btn-primary min-h-[56px] w-full" onClick={onScan}>
+            <Camera size={20} /> Escanear receta o cajas de medicamentos 📷
+          </button>
+        )}
         <label className="block">
           <span className="field-label">Nombre</span>
           <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. Enalapril" />

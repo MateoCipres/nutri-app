@@ -6,6 +6,10 @@ export type CameraStatus = 'off' | 'starting' | 'on';
 
 /** Configuración estable para EAN-13 horizontales en iOS y Android. */
 export const BARCODE_SCAN_CONFIG = { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.777 };
+/** QR del plan de un familiar: cuadro cuadrado grande (los QR del plan son densos). */
+export const QR_SCAN_CONFIG = { fps: 10, qrbox: (w: number, h: number) => { const side = Math.floor(Math.min(w, h) * 0.85); return { width: side, height: side }; }, aspectRatio: 1 };
+
+export type ScanKind = 'barcode' | 'qr';
 
 // Estados internos de html5-qrcode: 2 = escaneando, 3 = en pausa.
 const RUNNING_STATES = new Set([2, 3]);
@@ -32,11 +36,11 @@ function stopStream(stream: MediaStream | null) {
 
 const withTimeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<void>((r) => setTimeout(r, ms))]);
 
-async function createReader(elementId: string): Promise<Html5QrcodeInstance> {
+async function createReader(elementId: string, kind: ScanKind): Promise<Html5QrcodeInstance> {
   const { Html5Qrcode, Html5QrcodeSupportedFormats: F } = await import('html5-qrcode');
   return new Html5Qrcode(elementId, {
     verbose: false,
-    formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128],
+    formatsToSupport: kind === 'qr' ? [F.QR_CODE] : [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128],
     experimentalFeatures: { useBarCodeDetectorIfSupported: true },
   });
 }
@@ -57,7 +61,8 @@ async function findBackCameraId(): Promise<string | null> {
  * - además de `scanner.stop()` + `clear()`, se detienen a mano las pistas del stream;
  * - se apaga al desmontar, al cambiar de modo y cuando la app pasa a segundo plano.
  */
-export function useBarcodeCamera(elementId: string, onDecoded: (code: string) => void) {
+export function useBarcodeCamera(elementId: string, onDecoded: (code: string) => void, kind: ScanKind = 'barcode') {
+  const config = kind === 'qr' ? QR_SCAN_CONFIG : BARCODE_SCAN_CONFIG;
   const [status, setStatus] = useState<CameraStatus>('off');
   const readerRef = useRef<Html5QrcodeInstance | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -116,7 +121,7 @@ export function useBarcodeCamera(elementId: string, onDecoded: (code: string) =>
       await hardStop();
       if (!wantedRef.current) return;
       containerRef.current = document.getElementById(elementId);
-      const reader = await createReader(elementId);
+      const reader = await createReader(elementId, kind);
       readerRef.current = reader;
       const onSuccess = (decoded: string) => {
         wantedRef.current = false;
@@ -127,16 +132,16 @@ export function useBarcodeCamera(elementId: string, onDecoded: (code: string) =>
       };
       const noop = () => undefined;
       try {
-        await reader.start({ facingMode: 'environment' }, BARCODE_SCAN_CONFIG, onSuccess, noop);
+        await reader.start({ facingMode: 'environment' }, config, onSuccess, noop);
       } catch (err) {
         if (/permission|notallowed|denied/i.test(String((err as Error)?.message ?? err))) throw err;
         // Algunos equipos rechazan facingMode: se reintenta con la cámara trasera por id.
         const id = await findBackCameraId();
         if (!id) throw err;
         await hardStop();
-        const retry = await createReader(elementId);
+        const retry = await createReader(elementId, kind);
         readerRef.current = retry;
-        await retry.start(id, BARCODE_SCAN_CONFIG, onSuccess, noop);
+        await retry.start(id, config, onSuccess, noop);
       }
       const video = containerRef.current?.querySelector('video');
       streamRef.current = video?.srcObject instanceof MediaStream ? video.srcObject : null;
@@ -149,7 +154,7 @@ export function useBarcodeCamera(elementId: string, onDecoded: (code: string) =>
       await enqueue(hardStop);
       throw err;
     });
-  }, [elementId, enqueue, hardStop, killTracksNow]);
+  }, [elementId, enqueue, hardStop, killTracksNow, kind, config]);
 
   const restart = useCallback(() => {
     killTracksNow();
