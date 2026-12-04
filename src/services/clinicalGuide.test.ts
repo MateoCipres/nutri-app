@@ -8,6 +8,7 @@ import { fluidGoal, guideBest, guideLookup, splitFoods } from './foodGuide';
 import { inList } from './foodMatch';
 import type { NutritionistPlan, PlanDish } from '../types/nutrition';
 import { shiftDateKey } from '../utils/helpers';
+import { GUIDE_RESPONSE } from './__fixtures__/renalGuide';
 
 /**
  * Guía clínica renal "matricial": tabla de 9 grupos (Mejor elección / Con moderación — Con cuidado / Limitar o evitar),
@@ -15,73 +16,6 @@ import { shiftDateKey } from '../utils/helpers';
  * La respuesta de Gemini (temperatura 0) se arma con los ítems de la guía tal como figuran en el pedido; las reglas generales
  * se resumen. Gemini, además, puso los 2 litros en el campo de máximo: el texto "2 LITROS MINIMO" manda.
  */
-const GUIDE_RESPONSE = {
-  nombrePlan: 'Guía de alimentación — Enfermedad renal crónica',
-  diagnostico: 'Enfermedad renal crónica',
-  limites: { sodioMg: null, sinSalAgregada: true, liquidosMaxMl: 2000, liquidosMinMl: null },
-  alimentosProhibidos: [],
-  alimentosPermitidos: [],
-  metodosCoccion: [],
-  reemplazos: [],
-  procesamiento: [],
-  reglasGenerales: [
-    'Cociná sin sal y usá los condimentos de "Mejor elección".',
-    'Porción chica de carne: del tamaño de la palma de la mano.',
-    'Evitá los productos envasados, enlatados y los fiambres.',
-    'Seguí tus indicaciones personales de líquidos, potasio y fósforo.',
-  ],
-  porcionProteina: 'porción chica, tamaño de la palma de la mano',
-  condimentosPermitidos: ['limón', 'vinagre', 'ajo', 'cebolla', 'perejil', 'orégano', 'pimentón', 'comino', 'laurel', 'ají molido'],
-  guiaPorGrupos: [
-    {
-      grupo: 'Verduras y hortalizas',
-      mejorEleccion: ['zapallito', 'zanahoria', 'cebolla'],
-      conModeracion: [{ alimento: 'papa/batata', condicion: 'cortar en trozos chicos, remojar y hervir en abundante agua que se descarta si el potasio está alto' }],
-      evitar: [],
-    },
-    { grupo: 'Frutas', mejorEleccion: ['manzana', 'pera'], conModeracion: [], evitar: [] },
-    {
-      grupo: 'Carnes, pescados y huevos',
-      mejorEleccion: ['pollo sin piel', 'pescado', 'carne vacuna magra', 'cerdo magro', 'huevo'],
-      conModeracion: [],
-      evitar: [
-        { alimento: 'fiambres', motivo: 'tienen sodio y fósforo' },
-        { alimento: 'embutidos', motivo: 'tienen sodio y fósforo' },
-      ],
-    },
-    {
-      grupo: 'Lácteos',
-      mejorEleccion: [],
-      conModeracion: [{ alimento: 'Lácteos', condicion: 'hasta 1 porción por día' }],
-      evitar: [{ alimento: 'quesos duros/fundidos', motivo: 'tienen fósforo y sodio' }],
-    },
-    {
-      grupo: 'Legumbres, frutos secos y semillas',
-      mejorEleccion: [],
-      conModeracion: [{ alimento: 'Legumbres', condicion: 'remojalas y descartá el agua de cocción, cuentan como proteína del día' }],
-      evitar: [],
-    },
-    { grupo: 'Cereales, pan y pastas', mejorEleccion: ['arroz blanco', 'fideos', 'polenta'], conModeracion: [], evitar: [] },
-    { grupo: 'Grasas y aceites', mejorEleccion: ['aceite de oliva/girasol'], conModeracion: [], evitar: [{ alimento: 'frituras', motivo: null }] },
-    { grupo: 'Bebidas', mejorEleccion: [], conModeracion: [], evitar: [{ alimento: 'gaseosas cola', motivo: 'tienen fósforo' }] },
-    {
-      grupo: 'Sal, condimentos y envasados',
-      mejorEleccion: ['limón', 'vinagre', 'ajo', 'perejil', 'orégano', 'pimentón', 'comino', 'laurel', 'ají molido'],
-      conModeracion: [],
-      evitar: [
-        { alimento: 'caldos en cubo', motivo: 'tienen sodio' },
-        { alimento: 'sal light', motivo: 'tiene potasio' },
-        { alimento: 'sustitutos de sal con potasio', motivo: 'tienen potasio' },
-        { alimento: 'enlatados', motivo: 'tienen sodio' },
-      ],
-    },
-  ],
-  indicacionesPersonales: { liquidos: 'Líquidos por día: 2 LITROS MINIMO', potasio: 'sin restriccion', fosforo: 'sin restriccion', proximoControl: 'en 3 meses', otras: [] },
-  comidas: [],
-  plantillaArmada: false,
-  notas: null,
-};
-
 const { plan: GUIDE } = parsePrescription(GUIDE_RESPONSE);
 const BEST = guideBest(GUIDE);
 /** Condimentos y agregados que NO están en la guía: nunca pueden aparecer en un paso. */

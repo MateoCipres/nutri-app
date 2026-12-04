@@ -38,7 +38,7 @@ export function MobileShell({ tab, onTabChange, children, clinical = false }: Mo
           <span className="min-w-0 truncate text-[11px] font-medium text-creamMuted">Kilocalorías, Control, Alimentación y Logros Atléticos</span>
         </p>
       </header>
-      <main className="px-4 pt-3">{children}</main>
+      <main className="screen-content px-4 pt-3">{children}</main>
 
       <nav
         aria-label="Navegación principal"
@@ -89,6 +89,17 @@ export function lockPageScroll(): () => void {
       document.body.style.overflow = '';
     }
   };
+}
+
+/**
+ * Red de seguridad: si no hay ninguna hoja abierta, html y body no pueden quedar con overflow hidden
+ * (ej. después de importar un plan por enlace o de una recarga a mitad de un modal).
+ */
+export function releaseStrayScrollLock(): void {
+  if (scrollLocks > 0) return;
+  document.documentElement.style.overflowY = '';
+  document.documentElement.style.overflow = '';
+  document.body.style.overflow = '';
 }
 
 interface BottomSheetProps {

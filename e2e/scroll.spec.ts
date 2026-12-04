@@ -66,6 +66,19 @@ function familyLink(extra: Record<string, unknown> = {}): string {
   return `/?importClinicalPlan=j${b64}`;
 }
 
+/** Aviso grande del plan importado por enlace: se cierra con "Ver comidas de hoy" y no deja nada trabado. */
+async function acceptImport(page: Page, meds?: number) {
+  const notice = page.getByRole('alertdialog');
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole('heading')).toHaveText(/^✅ Plan médico (de .+|«.+») cargado correctamente$/);
+  if (meds) await expect(notice).toContainText(`con ${meds} medicamentos`);
+  await notice.getByRole('button', { name: 'Ver comidas de hoy' }).click();
+  await expect(notice).toBeHidden();
+  await expect(page.getByTestId('imported-plan-notice')).toHaveCount(0);
+  await expect(tab(page, 'Hoy')).toHaveAttribute('aria-current', 'page');
+  await expect.poll(() => page.evaluate(() => [document.documentElement.style.overflowY, document.documentElement.style.overflow, document.body.style.overflow].join('|'))).toBe('||');
+}
+
 async function openApp(page: Page, path = '/') {
   await page.goto(path);
   await expect(tab(page, 'Hoy')).toBeVisible();
@@ -73,7 +86,7 @@ async function openApp(page: Page, path = '/') {
 
 test('modo Dieta Recetada (plan importado de un familiar): scroll con 1 dedo en Hoy, Recetas, Progreso y Perfil', async ({ context, page }) => {
   await openApp(page, familyLink());
-  await expect(page.getByText(/Plan recibido ✅ con 2 medicamentos/)).toBeVisible();
+  await acceptImport(page, 2);
   // La URL queda limpia y no se pidió ninguna API Key.
   expect(new URL(page.url()).search).toBe('');
   await expect(tab(page, 'Recetas')).toBeVisible();
@@ -93,7 +106,7 @@ test('modo Dieta Recetada (plan importado de un familiar): scroll con 1 dedo en 
 
 test('después de abrir y cerrar una hoja el scroll con 1 dedo sigue andando', async ({ context, page }) => {
   await openApp(page, familyLink());
-  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+  await acceptImport(page);
   await tab(page, 'Perfil').click();
   await page.getByRole('button', { name: 'Ver / editar' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Editar mi plan' });
@@ -172,7 +185,7 @@ async function expandAllGuides(page: Page) {
 
 test('Dieta Recetada: ingredientes, aviso de restricciones y "Cómo cocinarlo paso a paso" con casillas; sin desbordes a 360 px (texto Normal y Grande)', async ({ page }) => {
   await openApp(page, familyLink());
-  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+  await acceptImport(page);
 
   // Hoy: ingredientes con gramos → aviso fijo → paso a paso desplegable con casillas.
   const first = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /Cómo cocinarlo paso a paso/ }) }).first();
@@ -212,7 +225,7 @@ const TOOLS_PLAN = {
 test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer esto?, líquidos y resumen para el médico; sin desbordes a 360 px', async ({ context, page }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openApp(page, familyLink(TOOLS_PLAN));
-  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+  await acceptImport(page);
 
   // Sodio fijo arriba de Hoy.
   await expect(page.getByRole('note', { name: 'Restricción de sal' })).toContainText('🧂 Sin sal agregada');
@@ -313,7 +326,7 @@ test('Dieta renal: etiqueta de procesamiento especial, protocolo paso a paso, �
       ],
     }),
   );
-  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+  await acceptImport(page);
 
   const safety = page.getByRole('region', { name: '¿Puede comer esto?' });
   await safety.getByRole('searchbox').fill('papa');
@@ -369,7 +382,7 @@ test('Guía renal por grupos: líquidos como meta MÍNIMA, semáforo de 4 nivele
       ],
     }),
   );
-  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+  await acceptImport(page);
 
   const fluids = page.getByRole('region', { name: 'Líquidos del día' });
   await expect(fluids).toHaveAttribute('data-fluid-type', 'min');
@@ -420,4 +433,60 @@ test('Guía renal por grupos: líquidos como meta MÍNIMA, semáforo de 4 nivele
     await expect(dialog).toBeHidden();
   }
   await expectOneFingerScroll(context, page, 'Perfil tras la guía');
+});
+
+test('enlace del plan a prueba de recargas: el script de index.html lo guarda antes que React y se importa tras recargar sin el parámetro', async ({ context, page }) => {
+  // 1) Abre el enlace pero la app no llega a arrancar (como un service worker viejo que recarga enseguida).
+  await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort());
+  const link = familyLink();
+  await page.goto(link);
+  const code = link.split('=')[1];
+  expect(await page.evaluate(() => sessionStorage.getItem('kcal_pending_clinical_import'))).toBe(code);
+  await page.unroute(/\/assets\/index-[^/]+\.js$/);
+
+  // 2) La recarga vuelve sin ?importClinicalPlan (el peor caso): el plan se importa igual desde sessionStorage.
+  await openApp(page, '/');
+  await acceptImport(page, 2);
+  expect(new URL(page.url()).search).toBe('');
+  expect(await page.evaluate(() => sessionStorage.getItem('kcal_pending_clinical_import'))).toBeNull();
+  await expect(tab(page, 'Recetas')).toBeVisible();
+
+  // 3) Recargar otra vez no lo vuelve a importar ni a mostrar el aviso.
+  await page.reload();
+  await expect(tab(page, 'Hoy')).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+  // 4) Android: pan-y explícito en el contenido y en las tarjetas; sin backdrops ni contenedores de alto fijo que corten.
+  const audit = await page.evaluate(() => {
+    const main = document.querySelector('main')!;
+    const fixedFullScreen = [...document.querySelectorAll<HTMLElement>('body *')].filter((el) => {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return cs.position === 'fixed' && r.height >= window.innerHeight * 0.9 && cs.pointerEvents !== 'none' && cs.display !== 'none';
+    }).length;
+    let tall = 0;
+    for (let el: HTMLElement | null = main; el; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      if (el !== document.documentElement && /hidden/.test(cs.overflowY) && Math.abs(el.clientHeight - window.innerHeight) < 2) tall++;
+    }
+    return {
+      main: getComputedStyle(main).touchAction,
+      cards: [...document.querySelectorAll('main .card')].map((c) => getComputedStyle(c).touchAction),
+      fixedFullScreen,
+      tall,
+      overflow: [getComputedStyle(document.documentElement).overflowY, getComputedStyle(document.body).overflowY],
+    };
+  });
+  expect(audit.main).toBe('pan-y');
+  expect(audit.cards.length).toBeGreaterThan(0);
+  expect(new Set(audit.cards)).toEqual(new Set(['pan-y']));
+  expect(audit.fixedFullScreen).toBe(0);
+  expect(audit.tall).toBe(0);
+  expect(audit.overflow).toEqual(['auto', 'visible']);
+  for (const name of ['Hoy', 'Recetas', 'Progreso', 'Perfil']) {
+    await tab(page, name).click();
+    await page.waitForTimeout(300);
+    await expectOneFingerScroll(context, page, `Tras recarga · ${name}`);
+  }
 });

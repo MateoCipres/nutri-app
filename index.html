@@ -15,6 +15,16 @@
     />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>KCALA — Kilocalorías, Control, Alimentación y Logros Atléticos</title>
+    <script>
+      // v11.3: el plan compartido por enlace (?importClinicalPlan=…) se copia a sessionStorage ANTES de que cargue
+      // React o el service worker. Si la app se recarga por una versión nueva, el plan se importa igual.
+      (function () {
+        try {
+          var m = /(?:^|[?&#])importClinicalPlan=([A-Za-z0-9_-]+)/.exec(location.search) || /(?:^|[?&#])importClinicalPlan=([A-Za-z0-9_-]+)/.exec(location.hash);
+          if (m) sessionStorage.setItem('kcal_pending_clinical_import', m[1]);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

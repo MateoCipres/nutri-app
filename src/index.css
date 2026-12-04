@@ -33,6 +33,17 @@ body,
   overflow-y: visible;
 }
 
+/*
+ * v11.3 (Android Chrome / PWA instalada): el contenido de las pestañas y las tarjetas (comidas incluidas) declaran
+ * pan-y explícito, así el arrastre vertical de 1 dedo siempre lo toma el navegador. Las filas con scroll horizontal
+ * de adentro siguen andando (Chrome las resuelve en su propio contenedor). Ningún contenedor de pestaña lleva
+ * height: 100vh/100dvh con overflow: hidden: lo controla e2e/scroll.spec.ts.
+ */
+.screen-content,
+.card {
+  touch-action: pan-y;
+}
+
 html,
 body {
   background-color: #1c1c1c;

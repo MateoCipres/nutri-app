@@ -14,7 +14,8 @@ import { useMedicationReminders } from './hooks/useMedicationReminders';
 import { isClinical, setAppMode, useActivePlan } from './hooks/useClinical';
 import type { NutritionistPlan } from './types/nutrition';
 import { readSharedContent } from './services/sharedContent';
-import { CLINICAL_SHARE_PARAM, decodeClinicalShare, friendlyImportError, importClinicalShare } from './services/clinicalShare';
+import { pageStorage, readPendingImport, runPendingImport } from './services/pendingImport';
+import { ImportedPlanNotice } from './components/clinical/ImportedPlanNotice';
 import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -28,7 +29,7 @@ import { decodeFoodShare } from './utils/foodShare';
 import { useReminders } from './hooks/useReminders';
 import { useWeeklyCheckIn } from './hooks/useWeeklyCheckIn';
 import { markSupplementTaken } from './services/supplementStock';
-import { MobileShell, type TabId } from './components/layout/MobileShell';
+import { MobileShell, releaseStrayScrollLock, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
 import { MealStageSection } from './components/dashboard/MealStageSection';
 import { AddEntryModal } from './components/dashboard/AddEntryModal';
@@ -84,6 +85,8 @@ export default function App() {
     setUndo({ entries: list, message: list.length === 1 ? `Eliminado: ${list[0].foodName}` : 'Comida eliminada' });
   };
   const [importDraft, setImportDraft] = useState<FoodDraft | null>(null);
+  // Aviso grande al importar un plan por enlace.
+  const [imported, setImported] = useState<{ planName: string; meds: number } | null>(null);
   // Contenido compartido desde otra app (Web Share Target).
   const [sharedInput, setSharedInput] = useState<{ text?: string; photo?: File | null } | null>(null);
   const [sharedImage, setSharedImage] = useState<File | null>(null);
@@ -101,25 +104,26 @@ export default function App() {
     const action = params.get('action');
     const importFood = params.get('importFood');
     const shared = params.get('shared');
-    const clinicalPlan = params.get(CLINICAL_SHARE_PARAM);
+    const clinicalPlan = readPendingImport(window.location, pageStorage());
     if (!action && !importFood && !shared && !clinicalPlan) return;
     startupActionHandled = true;
-    // Se limpia la URL enseguida: recargar o volver atrás no repite la importación.
-    window.history.replaceState(null, '', window.location.pathname);
     const today = toDateKey();
     if (clinicalPlan) {
       // Plan enviado por un familiar: queda activo en modo Dieta Recetada, offline y sin pedir ninguna API Key.
-      decodeClinicalShare(clinicalPlan)
-        .then((payload) => importClinicalShare(payload))
-        .then(({ medsAdded, medsUpdated }) => {
-          const meds = medsAdded + medsUpdated;
-          setTab('diario');
-          setDate(today);
-          setToast(`Plan recibido ✅${meds ? ` con ${meds} medicamento${meds === 1 ? '' : 's'}` : ''}. Ya tenés tu menú de hoy.`);
-        })
-        .catch((err) => setToast(friendlyImportError(err)));
+      // La URL y sessionStorage se limpian recién cuando el plan quedó guardado (una recarga a mitad no lo pierde).
+      runPendingImport({ loc: window.location, storage: pageStorage(), history: window.history }).then((r) => {
+        if (!r) return;
+        if (!r.ok) return setToast(r.error);
+        setTab('diario');
+        setDate(toDateKey());
+        window.scrollTo(0, 0);
+        releaseStrayScrollLock();
+        setImported({ planName: r.planName, meds: r.medsAdded + r.medsUpdated });
+      });
       return;
     }
+    // Se limpia la URL enseguida: recargar o volver atrás no repite la importación.
+    window.history.replaceState(null, '', window.location.pathname);
     if (shared) {
       // Web Share Target: el service worker dejó la imagen/texto en Cache Storage; se lee una vez y se borra.
       readSharedContent().then((content) => {
@@ -501,6 +505,16 @@ export default function App() {
       />
       <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} onDelete={deleteWithUndo} />
       <ImportFoodSheet draft={importDraft} onClose={() => setImportDraft(null)} onDone={setToast} />
+      <ImportedPlanNotice
+        info={imported}
+        onClose={() => {
+          setImported(null);
+          releaseStrayScrollLock();
+          setTab('diario');
+          setDate(toDateKey());
+          window.scrollTo(0, 0);
+        }}
+      />
       <UpdateBanner />
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
