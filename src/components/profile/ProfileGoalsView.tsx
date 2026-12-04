@@ -1,7 +1,8 @@
+import { resolveGeminiApiKey } from '../../db/seedData';
 import { ActivityGoalsCard, CalorieCyclingCard, OutOfHomeDaysCard, ReadingSizeCard } from './PreferenceCards';
 import { ModeSelectorCard } from '../clinical/ClinicalViews';
 import { MedicationManager } from '../clinical/Medication';
-import { ClipboardList, PencilLine } from 'lucide-react';
+import { ClipboardList, Inbox, PencilLine } from 'lucide-react';
 import { ReminderSettingsCard } from './ReminderSettingsCard';
 import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
@@ -27,6 +28,8 @@ interface ProfileGoalsViewProps {
   openNewMed?: boolean;
   onMedsOpened?: () => void;
   onPlanWizard?: (initial: NutritionistPlan | null) => void;
+  /** Recibir un plan nuevo de un familiar (QR, código o archivo). */
+  onReceivePlan?: () => void;
 }
 
 const GOALS: { id: GoalType; label: string }[] = [
@@ -35,7 +38,7 @@ const GOALS: { id: GoalType; label: string }[] = [
   { id: 'superavit', label: 'Superávit' },
 ];
 
-export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = false, onMedsOpened, onPlanWizard }: ProfileGoalsViewProps) {
+export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = false, onMedsOpened, onPlanWizard, onReceivePlan }: ProfileGoalsViewProps) {
   const clinical = profile.appMode === 'recetada';
   const modeCard = <ModeSelectorCard profile={profile} hasPlan={!!plan} onNeedPlan={() => onPlanWizard?.(null)} />;
   const goalData = useGoalData(profile, goals);
@@ -156,14 +159,26 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
                 <ShoppingListButton plan={plan} />
                 <DoctorSummaryButton plan={plan} />
                 <ClinicalShareActions plan={plan} />
+                {onReceivePlan && (
+                  <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={onReceivePlan}>
+                    <Inbox size={18} /> Recibir plan de un familiar
+                  </button>
+                )}
               </>
             ) : (
-              <button type="button" className="btn-primary w-full" onClick={() => onPlanWizard?.(null)}>
-                Cargar mi plan 📋
-              </button>
+              <>
+                <button type="button" className="btn-primary w-full" onClick={() => onPlanWizard?.(null)}>
+                  Cargar mi plan 📋
+                </button>
+                {onReceivePlan && (
+                  <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={onReceivePlan}>
+                    <Inbox size={18} /> Recibir plan de un familiar
+                  </button>
+                )}
+              </>
             )}
           </section>
-          <MedicationManager autoOpen={openNewMed} onAutoOpened={onMedsOpened} />
+          <MedicationManager autoOpen={openNewMed} onAutoOpened={onMedsOpened} apiKey={resolveGeminiApiKey(profile)} />
         </>
       )}
 

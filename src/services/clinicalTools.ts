@@ -305,6 +305,30 @@ export function sodiumBanner(plan: Pick<NutritionistPlan, 'noAddedSalt' | 'sodiu
   return `🧂 ${parts.join(' • ')}`;
 }
 
+/** Desde cuántos caracteres el cartel de Hoy arranca colapsado a 2 líneas (en 360 px entran ~45 por línea). */
+export const BANNER_COLLAPSE_CHARS = 90;
+
+export interface RestrictionsBanner {
+  /** El texto de siempre (colapsado: 2 líneas como máximo). */
+  text: string;
+  /** Una regla por renglón para la lista completa: sal, sodio y cada alimento a evitar. */
+  rules: string[];
+  collapsible: boolean;
+}
+
+/** Cartel de restricciones de Hoy: texto corto + lista completa para desplegar cuando es largo. */
+export function restrictionsBanner(plan: Pick<NutritionistPlan, 'noAddedSalt' | 'sodiumMg' | 'prohibited'>): RestrictionsBanner | null {
+  const text = sodiumBanner(plan);
+  if (!text) return null;
+  const salty = plan.prohibited.filter((p) => SODIUM_WORDS.test(normalizeText(p)));
+  const rules = [
+    plan.noAddedSalt ? 'Sin sal agregada' : 'Sal controlada',
+    ...(plan.sodiumMg ? [`Sodio máx. ${plan.sodiumMg} mg/día`] : []),
+    ...(salty.length ? salty.map((f) => `Evitar ${f}`) : ['Evitar envasados/fiambres']),
+  ];
+  return { text, rules, collapsible: text.length > BANNER_COLLAPSE_CHARS };
+}
+
 // ---------------------------------------------------------------------------
 // 5. Tolerancia
 // ---------------------------------------------------------------------------

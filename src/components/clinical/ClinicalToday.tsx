@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeftRight, Check, ClipboardList, Droplet, RefreshCw, Undo2 } from 'lucide-react';
+import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, RefreshCw, Undo2 } from 'lucide-react';
 import { db } from '../../db/database';
 import { ensurePlanDay, setDishEaten, substituteDayItem, swapDayDish } from '../../hooks/useClinical';
 import { eatenDishLiquidsMl, fluidLevel, substitutesFor } from '../../services/clinicalTools';
@@ -17,10 +17,12 @@ interface ClinicalTodayProps {
   plan: NutritionistPlan | null;
   onLoadPlan: () => void;
   onManageMeds: () => void;
+  /** Recibir un plan nuevo de un familiar (QR, código o archivo). */
+  onReceivePlan?: () => void;
 }
 
 /** Hoy en modo Dieta Recetada: medicación, plan del día, topes y bienestar. */
-export function ClinicalToday({ plan, onLoadPlan, onManageMeds }: ClinicalTodayProps) {
+export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan }: ClinicalTodayProps) {
   const today = toDateKey();
   const raw = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
   const longDate = raw.charAt(0).toUpperCase() + raw.slice(1);
@@ -38,6 +40,11 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds }: ClinicalTodayP
           <PlanTodayCard plan={plan} date={today} />
           <LimitsCard plan={plan} date={today} />
           <SafetyCheckCard plan={plan} />
+          {onReceivePlan && (
+            <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={onReceivePlan}>
+              <Inbox size={18} /> ¿El médico cambió la dieta? Recibir plan nuevo
+            </button>
+          )}
         </>
       ) : (
         <section className="card space-y-3 p-4">
@@ -48,6 +55,11 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds }: ClinicalTodayP
           <button type="button" className="btn-primary w-full" onClick={onLoadPlan}>
             Cargar mi plan 📋
           </button>
+          {onReceivePlan && (
+            <button type="button" className="btn-secondary min-h-[56px] w-full" onClick={onReceivePlan}>
+              <Inbox size={20} /> Recibir plan de un familiar
+            </button>
+          )}
         </section>
       )}
       <WellbeingCard date={today} />

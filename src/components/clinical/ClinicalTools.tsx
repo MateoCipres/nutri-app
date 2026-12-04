@@ -14,7 +14,8 @@ import {
   shoppingListText,
   shoppingQuantity,
   shoppingReminder,
-  sodiumBanner,
+  restrictionsBanner,
+  type RestrictionsBanner,
   type ShoppingCategory,
   type ShoppingItem,
 } from '../../services/clinicalTools';
@@ -203,13 +204,35 @@ export function SafetyCheckCard({ plan }: { plan: NutritionistPlan }) {
 // 4. Sal / sodio (indicador fijo)
 // ---------------------------------------------------------------------------
 
+/** Cartel de restricciones de Hoy: colapsado a 2 líneas si es largo, con "Ver lista completa (X reglas)". */
 export function SodiumBanner({ plan }: { plan: NutritionistPlan }) {
-  const text = sodiumBanner(plan);
-  if (!text) return null;
+  const [expanded, setExpanded] = useState(false);
+  const model = restrictionsBanner(plan);
+  if (!model) return null;
+  return <RestrictionsBannerView model={model} expanded={expanded} onToggle={() => setExpanded((x) => !x)} />;
+}
+
+export function RestrictionsBannerView({ model, expanded, onToggle }: { model: RestrictionsBanner; expanded: boolean; onToggle: () => void }) {
+  const open = model.collapsible && expanded;
   return (
-    <p role="note" aria-label="Restricción de sal" className="rounded-xl border border-golden/60 bg-golden/10 px-3 py-2 text-sm font-semibold leading-snug text-cream break-words">
-      {text}
-    </p>
+    <div role="note" aria-label="Restricción de sal" className="rounded-xl border border-golden/60 bg-golden/10 px-3 py-2 text-sm font-semibold leading-snug text-cream" data-expanded={open ? 'true' : 'false'}>
+      {open ? (
+        <ul id="restrictions-list" className="space-y-1 break-words">
+          {model.rules.map((r, i) => (
+            <li key={r}>{i === 0 ? `🧂 ${r}` : `• ${r}`}</li>
+          ))}
+        </ul>
+      ) : (
+        <p id="restrictions-list" className={`break-words ${model.collapsible ? 'line-clamp-2' : ''}`}>
+          {model.text}
+        </p>
+      )}
+      {model.collapsible && (
+        <button type="button" aria-expanded={open} aria-controls="restrictions-list" onClick={onToggle} className="-mb-1 min-h-[44px] text-sm font-bold text-golden underline decoration-dotted underline-offset-4">
+          {open ? 'Ver menos' : `Ver lista completa (${model.rules.length} reglas)`}
+        </button>
+      )}
+    </div>
   );
 }
 

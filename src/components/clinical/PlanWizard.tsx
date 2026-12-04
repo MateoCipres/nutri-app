@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, FileText, Inbox, Loader2, PencilLine, Plus, Save, Trash2, X } from 'lucide-react';
+import { Camera, CheckCircle2, FileText, Loader2, PencilLine, Plus, Save, Trash2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { askGeminiMedia, compressImageToBase64 } from '../../services/ocrService';
 import { COOKING_METHODS, GROUP_LABELS, PRESCRIPTION_GEMINI_OPTIONS, isPlaceholder, PRESCRIPTION_PROMPT, blankPlan, classifyGroup, parsePrescription } from '../../services/planGenerator';
-import { friendlyImportError, importClinicalShare, readClinicalShareFile } from '../../services/clinicalShare';
+import { ReceivePlanPanel } from './ReceivePlan';
+import type { ReceivedPlan } from '../../services/clinicalTransfer';
 import { ClinicalShareActions } from './ClinicalShare';
 import { savePlan } from '../../hooks/useClinical';
 import { fluidGoal, splitFoods } from '../../services/foodGuide';
@@ -18,6 +19,8 @@ interface PlanWizardProps {
   initial: NutritionistPlan | null;
   onClose: () => void;
   onSaved: (message: string) => void;
+  /** Plan recibido de un familiar (QR, código o archivo): lo muestra el aviso grande de la app. */
+  onImported?: (r: ReceivedPlan) => void;
 }
 
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
@@ -34,13 +37,12 @@ const readAsDataUrl = (file: File) =>
   });
 
 /** Asistente: subir la indicación (PDF o fotos) o cargarla a mano, revisar y confirmar. */
-export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWizardProps) {
+export function PlanWizard({ open, apiKey, initial, onClose, onSaved, onImported }: PlanWizardProps) {
   const [step, setStep] = useState<'source' | 'loading' | 'review' | 'done'>('source');
   const [draft, setDraft] = useState<NutritionistPlan | null>(null);
   const [saved, setSaved] = useState<NutritionistPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const importRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const pdfRef = useRef<HTMLInputElement>(null);
   const photosRef = useRef<HTMLInputElement>(null);
@@ -112,21 +114,6 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
     }
   }
 
-  async function importFromFamily(file: File | undefined) {
-    if (!file) return;
-    setError(null);
-    setStep('loading');
-    try {
-      const { medsAdded, medsUpdated } = await importClinicalShare(await readClinicalShareFile(file));
-      const meds = medsAdded + medsUpdated;
-      onSaved(`Plan recibido ✅${meds ? ` con ${meds} medicamento${meds === 1 ? '' : 's'}` : ''}. Ya tenés tu menú de hoy.`);
-      onClose();
-    } catch (err) {
-      setError(friendlyImportError(err));
-      setStep('source');
-    }
-  }
-
   const footer =
     step === 'done' ? (
       <button type="button" className="btn-secondary w-full" onClick={onClose}>
@@ -159,9 +146,16 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
                 ¿Un familiar te mandó tu plan? Importalo acá: <span className="font-bold">no hace falta ninguna clave</span> ni internet. Si no, cargalo a mano.
               </p>
             )}
-            <button type="button" className={`${apiKey ? 'btn-secondary' : 'btn-primary'} min-h-[56px] w-full`} onClick={() => importRef.current?.click()}>
-              <Inbox size={20} /> Importar plan recibido de un familiar
-            </button>
+            <div className="space-y-2 rounded-2xl border border-line p-3">
+              <h3 className="text-sm font-bold text-cream">¿Te lo mandó un familiar?</h3>
+              <ReceivePlanPanel
+                onImported={(r) => {
+                  onClose();
+                  if (onImported) onImported(r);
+                  else onSaved(`Plan recibido ✅${r.meds ? ` con ${r.meds} medicamento${r.meds === 1 ? '' : 's'}` : ''}. Ya tenés tu menú de hoy.`);
+                }}
+              />
+            </div>
             <button
               type="button"
               className="btn-secondary min-h-[56px] w-full"
@@ -175,7 +169,6 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved }: PlanWiza
             </button>
             <input ref={pdfRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void read(f, 'pdf'); }} />
             <input ref={photosRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void read(f, 'fotos'); }} />
-            <input ref={importRef} type="file" accept="application/json,.json" className="hidden" aria-label="Archivo del plan recibido" data-testid="import-plan-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void importFromFamily(f); }} />
             <p className="text-xs text-creamMuted">
               {apiKey
                 ? 'El PDF o las fotos se envían a Gemini (Google) con tu clave sólo para leerlos; no se guardan en KCALA.'
