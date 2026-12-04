@@ -10,7 +10,7 @@ import {
   SHOPPING_CATEGORY_LABELS,
   SYMPTOM_LABELS,
   buildShoppingList,
-  canEat,
+  canEatPhrase,
   shoppingListText,
   shoppingQuantity,
   shoppingReminder,
@@ -19,6 +19,7 @@ import {
   type ShoppingCategory,
   type ShoppingItem,
 } from '../../services/clinicalTools';
+import type { PhraseResult } from '../../services/clinicalTools';
 import type { NutritionistPlan, PlanDish, ToleranceSymptom } from '../../types/nutrition';
 import { shiftDateKey, toDateKey } from '../../utils/helpers';
 
@@ -168,35 +169,81 @@ const SAFETY_STYLE = {
   'no-figura': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
 } as const;
 
+export const SAFETY_EXAMPLES = ['dos tomates a la mañana', 'arroz con pollo', 'fideos con queso rallado'];
+
 export function SafetyCheckCard({ plan }: { plan: NutritionistPlan }) {
   const [q, setQ] = useState('');
-  const result = useMemo(() => canEat(q, plan), [q, plan]);
-  const st = result ? SAFETY_STYLE[result.status] : null;
+  const result = useMemo(() => canEatPhrase(q, plan), [q, plan]);
   return (
     <section className="card space-y-3 p-4" aria-label="¿Puede comer esto?">
       <h2 className="text-base font-bold text-cream">¿Puede comer esto? 🚦</h2>
       <label className="relative block">
-        <span className="sr-only">Alimento, condimento o producto</span>
+        <span className="sr-only">Alimento, comida o frase</span>
         <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
-        <input className="field pl-10" type="search" enterKeyHint="search" placeholder="Ej. caldo en cubos, zapallo" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="field pl-10" type="search" enterKeyHint="search" placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"' value={q} onChange={(e) => setQ(e.target.value)} />
       </label>
-      {result && st ? (
-        <div role="status" aria-live="polite" data-status={result.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
-          <p className={`text-base font-extrabold ${st.title}`}>
-            {st.emoji} {result.title}
-          </p>
-          <ul className="mt-1 space-y-0.5 text-sm text-cream">
-            {result.details.map((d) => (
-              <li key={d} className="break-words">
-                {d}
-              </li>
-            ))}
-          </ul>
+      {!q.trim() && (
+        <div className="flex flex-wrap gap-2" aria-label="Ejemplos">
+          {SAFETY_EXAMPLES.map((ex) => (
+            <button key={ex} type="button" onClick={() => setQ(ex)} className="min-h-[44px] rounded-full border border-white/15 bg-white/5 px-3 text-sm font-semibold text-cream">
+              {ex}
+            </button>
+          ))}
         </div>
-      ) : (
-        <p className="text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>
       )}
+      {result ? <PhraseResultView result={result} /> : <p className="text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>}
     </section>
+  );
+}
+
+/** Un alimento: el resultado de siempre. Varios: veredicto global (gana el peor) y una línea por ingrediente. */
+export function PhraseResultView({ result }: { result: PhraseResult }) {
+  if (result.parts.length === 1) {
+    const p = result.parts[0];
+    const st = SAFETY_STYLE[p.status];
+    return (
+      <div role="status" aria-live="polite" data-status={p.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
+        <p className={`text-base font-extrabold ${st.title}`}>
+          {st.emoji} {p.result.title}
+        </p>
+        <p className="mt-0.5 text-sm font-bold text-cream">
+          {p.label}
+          {p.amount ? ` (${p.amount})` : ''}
+        </p>
+        <ul className="mt-1 space-y-0.5 text-sm text-cream">
+          {[...new Set([...p.result.details, ...p.extra])].map((d) => (
+            <li key={d} className="break-words">
+              {d}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  const st = SAFETY_STYLE[result.status];
+  return (
+    <div role="status" aria-live="polite" data-status={result.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
+      <p className={`text-base font-extrabold leading-snug ${st.title}`}>
+        {st.emoji} {result.title}
+      </p>
+      <ul className="mt-2 space-y-2 text-sm text-cream" aria-label="Ingrediente por ingrediente">
+        {result.parts.map((p) => (
+          <li key={p.text} data-part-status={p.status} className="break-words rounded-lg bg-black/20 px-2 py-1.5">
+            <span className="font-bold">
+              {SAFETY_STYLE[p.status].emoji} {p.label}
+              {p.amount ? ` (${p.amount})` : ''}
+            </span>{' '}
+            → {p.indication}
+            {p.extra.map((x) => (
+              <span key={x} className="mt-0.5 block text-creamMuted">
+                {x}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>
+    </div>
   );
 }
 

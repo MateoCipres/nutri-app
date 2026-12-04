@@ -426,7 +426,8 @@ test('Guía renal por grupos: líquidos como meta MÍNIMA, semáforo de 4 nivele
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
     await expect(guide).toContainText('🟠 Legumbres: remojalas y descartá el agua de cocción');
     await expandAllGuides(page);
-    await expect(page.getByText(/condimentá solo con limón, ajo, perejil u orégano/).first()).toBeVisible();
+    // Cada receta del recetario usa 2–3 condimentos de la guía (y sólo esos).
+    await expect(page.getByText(/Condimentá solo con (limón|ajo|perejil|orégano)((, | y )(limón|ajo|perejil|orégano)){1,2} \(de tu guía\), sin sal\.$/).first()).toBeVisible();
     expect(await overflowOffenders(page), `Recetas con guía · ${size}`).toEqual([]);
     await tab(page, 'Perfil').click();
     await page.getByRole('button', { name: 'Ver / editar' }).first().click();
@@ -616,4 +617,126 @@ test('escanear receta o cajas de medicamentos: Gemini copia, revisión editable 
   await expect(list.getByRole('button', { name: 'Editar Losartán potásico 50 mg' })).toBeVisible();
   await expect(list.getByRole('button', { name: 'Editar Omeprazol 20 mg' })).toBeVisible();
   await expect(list.getByRole('button', { name: /Ibuprofeno/ })).toHaveCount(0);
+});
+
+/** Guía con varias proteínas y cereales, sin colación indicada por el médico (KCALA suma la de media mañana). */
+const CATALOG_PLAN = {
+  allowed: ['Pollo sin piel', 'Pescado', 'Carne vacuna magra', 'Huevo', 'Arroz blanco', 'Fideos', 'Polenta', 'Zapallito', 'Zanahoria', 'Manzana', 'Pera', 'Aceite de oliva'],
+  allowedSeasonings: ['limón', 'ajo', 'perejil', 'orégano'],
+  proteinPortion: 'porción chica, tamaño de la palma de la mano',
+  meals: [
+    { id: 'm1', label: 'Desayuno', time: '08:00', components: [{ group: 'huevo', label: 'Huevo' }, { group: 'fruta', label: 'Fruta', options: ['Manzana', 'Pera'] }] },
+    { id: 'm2', label: 'Almuerzo', time: '13:00', components: [{ group: 'proteina', label: 'Proteína', options: ['Pollo sin piel', 'Pescado', 'Carne vacuna magra'] }, { group: 'cereal', label: 'Guarnición', options: ['Arroz blanco', 'Fideos', 'Polenta'] }, { group: 'verdura', label: 'Verdura', options: ['Zapallito', 'Zanahoria'] }, { group: 'aceite', label: 'Aceite', options: ['Aceite de oliva'] }] },
+    { id: 'm3', label: 'Cena', time: '21:00', components: [{ group: 'proteina', label: 'Proteína', options: ['Pollo sin piel', 'Pescado', 'Carne vacuna magra'] }, { group: 'cereal', label: 'Guarnición', options: ['Arroz blanco', 'Fideos', 'Polenta'] }, { group: 'verdura', label: 'Verdura', options: ['Zapallito', 'Zanahoria'] }, { group: 'aceite', label: 'Aceite', options: ['Aceite de oliva'] }] },
+  ],
+  foodGuide: [
+    { group: 'Verduras y hortalizas', allowed: ['zapallito', 'zanahoria'], conditionalOrModeration: [{ food: 'tomate', condition: 'pelado y sin semillas; moderar cantidad si el potasio está alto' }], avoid: [] },
+    { group: 'Frutas', allowed: ['manzana', 'pera'], conditionalOrModeration: [], avoid: [] },
+    { group: 'Carnes, pescados y huevos', allowed: ['pollo sin piel', 'pescado', 'carne vacuna magra', 'huevo'], conditionalOrModeration: [], avoid: [{ food: 'milanesas industriales o fritas' }, { food: 'fiambres', reason: 'tienen sodio y fósforo' }] },
+    { group: 'Cereales, pan y pastas', allowed: ['arroz blanco', 'fideos', 'polenta'], conditionalOrModeration: [], avoid: [] },
+    { group: 'Grasas y aceites', allowed: ['aceite de oliva'], conditionalOrModeration: [], avoid: [] },
+    { group: 'Sal, condimentos y envasados', allowed: ['limón', 'ajo', 'perejil', 'orégano'], conditionalOrModeration: [], avoid: [{ food: 'caldos en cubo' }] },
+  ],
+};
+
+test('Hoy: colación opcional, "Cambiar plato 🔄" con filtros, armador sólo con lo autorizado + favorito, y semáforo con frases; sin desbordes a 360 px', async ({ page }) => {
+  await openApp(page, familyLink(CATALOG_PLAN));
+  await acceptImport(page, 2);
+  const planCard = page.getByRole('region', { name: 'Plan del día' });
+
+  // Colación (media mañana) entre Desayuno y Almuerzo; "Hoy no hice colación" no cambia el contador.
+  const meals = planCard.locator('li[data-meal]');
+  await expect(meals).toHaveCount(4);
+  await expect(meals.nth(1)).toHaveAttribute('data-meal', 'colacion');
+  await expect(meals.nth(1)).toContainText('Colación (media mañana)');
+  await expect(planCard).toContainText('0/3 comidas');
+  await meals.nth(1).getByRole('button', { name: 'Hoy no hice colación' }).click();
+  await expect(meals.nth(1)).toContainText('Hoy no hiciste colación');
+  await expect(planCard).toContainText('0/3 comidas');
+  await meals.nth(1).getByRole('button', { name: /deshacer/ }).click();
+  await expect(meals.nth(1).getByRole('button', { name: 'Hoy no hice colación' })).toBeVisible();
+
+  // "Cambiar plato 🔄" en Almuerzo: catálogo con filtros; elegir uno de pescado actualiza ingredientes y pasos.
+  const lunch = planCard.locator('li[data-meal="m2"]');
+  await lunch.getByRole('button', { name: 'Cambiar plato de Almuerzo' }).click();
+  const chooser = page.getByRole('dialog', { name: 'Cambiar plato · Almuerzo' });
+  await expect(chooser.getByRole('list', { name: 'Opciones de plato' }).getByRole('button')).toHaveCount(12);
+  for (const f of ['Pollo', 'Carne', 'Pescado', 'Pastas/Arroz', 'Sin carne']) await expect(chooser.getByRole('button', { name: f, exact: true })).toBeVisible();
+  expect(await overflowOffenders(page), 'Cambiar plato').toEqual([]);
+  await chooser.getByRole('button', { name: 'Pescado', exact: true }).click();
+  const fish = chooser.getByRole('list', { name: 'Opciones de plato' }).getByRole('button').first();
+  const fishName = ((await fish.locator('span').first().textContent()) ?? '').trim();
+  expect(fishName).toMatch(/^Pescado /);
+  await fish.click();
+  await expect(chooser).toBeHidden();
+  await expect(lunch).toContainText(fishName);
+  await expect(lunch.getByRole('list', { name: /Ingredientes de/ })).toContainText('Pescado');
+
+  // Armador: sólo lo de la guía (🔴 visibles pero no elegibles), pasos al instante, favorito y guardar como Cena.
+  await planCard.getByRole('button', { name: 'Armar comida / Elegir alimentos' }).click();
+  const builder = page.getByRole('dialog', { name: 'Armar comida' });
+  await builder.getByRole('group', { name: 'Comida' }).getByRole('button', { name: 'Cena', exact: true }).click();
+  await expect(builder.getByRole('button', { name: /Fiambres/i })).toHaveCount(0);
+  await expect(builder).toContainText('🔴 No se pueden elegir: milanesas industriales o fritas, fiambres.');
+  await expect(builder.getByRole('button', { name: /Tomate/ })).toHaveCount(0);
+  await builder.getByRole('button', { name: '🟢 Carne vacuna magra' }).click();
+  await builder.getByRole('button', { name: '🟢 Polenta' }).click();
+  await builder.getByRole('button', { name: '🟢 Orégano' }).click();
+  await builder.getByRole('spinbutton', { name: 'Gramos de Polenta' }).fill('150');
+  const steps = builder.getByRole('region', { name: 'Cómo cocinarlo paso a paso' });
+  await expect(steps).toContainText('Carne vacuna magra a la plancha con orégano + polenta');
+  await expect(steps).toContainText('Separá una porción de carne vacuna magra: porción chica, tamaño de la palma de la mano.');
+  await expect(steps).toContainText('Condimentá solo con orégano (de tu guía), sin sal.');
+  await expect(steps).not.toContainText('limón');
+  expect(await overflowOffenders(page), 'Armador').toEqual([]);
+  await builder.getByRole('button', { name: /Favorito/ }).click();
+  await expect(builder.getByRole('status')).toContainText('Guardada en tus favoritas');
+  await expect(builder.getByRole('region', { name: 'Mis combinaciones favoritas del plan' })).toContainText('Carne vacuna magra a la plancha con orégano + polenta');
+  await builder.getByRole('button', { name: 'Guardar como Cena de hoy' }).click();
+  await expect(builder).toBeHidden();
+  const dinner = planCard.locator('li[data-meal="m3"]');
+  await expect(dinner).toContainText('Carne vacuna magra a la plancha con orégano + polenta');
+  await expect(dinner).toContainText('armada por vos');
+  await expect(dinner.getByRole('list', { name: /Ingredientes de/ })).toContainText('150 g');
+  // El favorito queda para otro día: 1 toque lo vuelve a cargar.
+  await lunch.getByRole('button', { name: 'Armar comida de Almuerzo' }).click();
+  await builder.getByRole('region', { name: 'Mis combinaciones favoritas del plan' }).getByRole('button', { name: /^Carne vacuna magra/ }).click();
+  await expect(builder.getByRole('region', { name: 'Cómo cocinarlo paso a paso' })).toContainText('Carne vacuna magra a la plancha con orégano + polenta');
+  await builder.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(builder).toBeHidden();
+
+  // Semáforo con frases completas: ejemplos tocables y desglose por ingrediente.
+  const safety = page.getByRole('region', { name: '¿Puede comer esto?' });
+  await expect(safety.getByRole('searchbox')).toHaveAttribute('placeholder', 'Ej: "dos tomates a la mañana" o "arroz con pollo"');
+  await safety.getByRole('button', { name: 'dos tomates a la mañana' }).click();
+  await expect(safety.getByRole('status')).toHaveAttribute('data-status', 'moderacion');
+  await expect(safety.getByRole('status')).toContainText('Tomate (dos)');
+  await safety.getByRole('searchbox').fill('una porción de arroz y una milanesa');
+  const verdict = safety.getByRole('status');
+  await expect(verdict).toHaveAttribute('data-status', 'prohibido');
+  await expect(verdict).toContainText('🔴 NO recomendado así como está (tiene un alimento a evitar)');
+  await expect(verdict).toContainText('🟢 Arroz blanco (una porción) → Mejor elección (permitido).');
+  await expect(verdict).toContainText('🔴 Milanesa → Evitar milanesas industriales o fritas.');
+  await expect(verdict).toContainText('Si es casera de pollo sin piel o carne vacuna magra (porción chica, tamaño de la palma de la mano)');
+  await safety.getByRole('searchbox').fill('pollo sin piel con zapallito y oregano');
+  await expect(safety.getByRole('status')).toHaveAttribute('data-status', 'permitido');
+  await expect(safety.locator('[data-part-status="permitido"]')).toHaveCount(3);
+
+  // Recetas: colación incluida y "Ver las 12 ideas" con filtros.
+  await tab(page, 'Recetas').click();
+  await expect(page.getByRole('region', { name: 'Ideas para Colación (media mañana)' })).toBeVisible();
+  const lunchIdeas = page.getByRole('region', { name: 'Ideas para Almuerzo' });
+  await lunchIdeas.getByRole('button', { name: 'Ver las 12 ideas' }).click();
+  await lunchIdeas.getByRole('group', { name: /Filtrar ideas/ }).getByRole('button', { name: 'Pescado' }).click();
+  await expect(lunchIdeas.locator('li').filter({ hasText: /^Pescado|Pescado / }).first()).toBeVisible();
+
+  for (const size of ['Normal', 'Grande']) {
+    await tab(page, 'Perfil').click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    for (const name of ['Hoy', 'Recetas']) {
+      await tab(page, name).click();
+      await page.waitForTimeout(300);
+      expect(await overflowOffenders(page), `${name} · texto ${size}`).toEqual([]);
+    }
+  }
 });

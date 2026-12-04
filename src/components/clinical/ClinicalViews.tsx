@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ClipboardList, PencilLine, RefreshCw, Sparkles, Stethoscope, Dumbbell } from 'lucide-react';
 import { db } from '../../db/database';
-import { ideasFor } from '../../services/planGenerator';
+import { DISH_FILTERS, dishTags, effectiveMeals, ideasFor, mealCatalog, type DishFilter } from '../../services/planGenerator';
 import { FEELING_LABELS, dietCompliance, medicationCompliance } from '../../services/medications';
 import { SYMPTOM_LABELS } from '../../services/clinicalTools';
 import { setAppMode } from '../../hooks/useClinical';
@@ -62,6 +62,8 @@ export function ModeSelectorCard({ profile, hasPlan, onNeedPlan }: { profile: Us
 
 export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: NutritionistPlan | null; onLoadPlan: () => void; onEditPlan: () => void }) {
   const [salt, setSalt] = useState<Record<string, number>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [filters, setFilters] = useState<Record<string, DishFilter | undefined>>({});
   if (!plan) {
     return (
       <div className="space-y-4">
@@ -102,20 +104,41 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
       </section>
       <GuideCard plan={plan} />
       <SafetyCheckCard plan={plan} />
-      {plan.meals.map((meal) => {
-        const ideas = ideasFor(plan, meal, 3, salt[meal.id] ?? 0);
+      {effectiveMeals(plan).map((meal) => {
+        const all = mealCatalog(plan, meal);
+        const open = expanded[meal.id];
+        const f = filters[meal.id];
+        const tags = DISH_FILTERS.filter((x) => all.some((d) => dishTags(d).includes(x.id)));
+        const ideas = open ? (f ? all.filter((d) => dishTags(d).includes(f)) : all) : ideasFor(plan, meal, 3, salt[meal.id] ?? 0);
         return (
           <section key={meal.id} className="card p-4" aria-label={`Ideas para ${meal.label}`}>
             <div className="flex items-center gap-2">
               <h2 className="flex-1 text-base font-bold text-cream">{meal.label}</h2>
-              <button
-                type="button"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-golden"
-                onClick={() => setSalt((s) => ({ ...s, [meal.id]: (s[meal.id] ?? 0) + 1 }))}
-              >
-                <RefreshCw size={16} /> Más ideas
-              </button>
+              {!open && all.length > 3 && (
+                <button
+                  type="button"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-golden"
+                  onClick={() => setSalt((s) => ({ ...s, [meal.id]: (s[meal.id] ?? 0) + 1 }))}
+                >
+                  <RefreshCw size={16} /> Más ideas
+                </button>
+              )}
             </div>
+            {open && tags.length > 1 && (
+              <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={`Filtrar ideas de ${meal.label}`}>
+                {[{ id: undefined as DishFilter | undefined, label: 'Todos' }, ...tags].map((t) => (
+                  <button
+                    key={t.label}
+                    type="button"
+                    aria-pressed={f === t.id}
+                    onClick={() => setFilters((s) => ({ ...s, [meal.id]: t.id }))}
+                    className={`min-h-[44px] rounded-full border px-3 text-sm font-semibold ${f === t.id ? 'border-golden bg-golden text-charcoal' : 'border-white/15 bg-white/5 text-cream'}`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <ul className="mt-2 space-y-2">
               {ideas.map((d) => (
                 <li key={d.name} className="rounded-xl bg-surfaceHover p-3">
@@ -133,6 +156,11 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
                 </li>
               ))}
             </ul>
+            {all.length > 3 && (
+              <button type="button" className="mt-2 min-h-[44px] text-sm font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => setExpanded((s) => ({ ...s, [meal.id]: !open }))}>
+                {open ? 'Ver menos' : `Ver las ${all.length} ideas`}
+              </button>
+            )}
           </section>
         );
       })}
