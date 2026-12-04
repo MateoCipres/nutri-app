@@ -2,7 +2,7 @@ import { db } from '../db/database';
 import { savePlan } from '../hooks/useClinical';
 import { normalizeTimes } from './medications';
 import { COOKING_METHODS, withCookingSteps } from './planGenerator';
-import type { AuthorizedSubstitution, CookingMethod, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal, ToleranceLog, ToleranceSymptom } from '../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, ProcessingRule, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal, ToleranceLog, ToleranceSymptom } from '../types/nutrition';
 
 /**
  * Plan clínico listo para un familiar (v11.1).
@@ -31,7 +31,7 @@ export interface ClinicalSharePayload {
   v: 1;
   plan: Pick<
     NutritionistPlan,
-    'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'cookingMethods' | 'authorizedSubstitutions' | 'shoppingChecked' | 'meals' | 'notes'
+    'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'cookingMethods' | 'authorizedSubstitutions' | 'processingRules' | 'shoppingChecked' | 'meals' | 'notes'
   >;
   medications: SharedMedication[];
   /** Registro de tolerancia ("No cayó bien / Náuseas / Acidez") para que el familiar vea lo mismo. */
@@ -80,6 +80,29 @@ function cleanSubstitution(x: unknown): AuthorizedSubstitution | null {
   return { from, to, ...posOpt('fromGrams', r.fromGrams), ...posOpt('fromMl', r.fromMl), ...posOpt('toGrams', r.toGrams), ...posOpt('toMl', r.toMl) } as AuthorizedSubstitution;
 }
 
+function cleanProcessing(x: unknown): ProcessingRule | null {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const foods = texts(r.foods, 30).map((f) => f.slice(0, 80));
+  if (!foods.length) return null;
+  const flag = (k: string) => (r[k] === true ? { [k]: true } : {});
+  const avoidMethods = (Array.isArray(r.avoidMethods) ? r.avoidMethods : []).filter((m): m is CookingMethod => COOKING_METHODS.includes(m as CookingMethod));
+  const hours = pos(r.soakHours);
+  const rule = {
+    foods,
+    ...flag('peel'),
+    ...flag('removeSeeds'),
+    ...flag('smallCuts'),
+    ...flag('soak'),
+    ...(hours && hours < 72 ? { soakHours: hours } : {}),
+    ...flag('boilDiscard'),
+    ...flag('doubleBoil'),
+    ...(avoidMethods.length ? { avoidMethods } : {}),
+    ...flag('avoidMicrowave'),
+    ...(text(r.text, 400) ? { text: text(r.text, 400) } : {}),
+  } as ProcessingRule;
+  return Object.keys(rule).some((k) => k !== 'foods' && k !== 'text') ? rule : null;
+}
+
 const SYMPTOMS: ToleranceSymptom[] = ['no-cayo-bien', 'nauseas', 'acidez'];
 function cleanTolerance(x: unknown): SharedTolerance | null {
   const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
@@ -103,6 +126,7 @@ function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
   const meals = (Array.isArray(r.meals) ? r.meals : []).map(cleanMeal).filter((m): m is PlanMeal => !!m).slice(0, 12);
   const allowed = texts(r.allowed);
   const authorizedSubstitutions = (Array.isArray(r.authorizedSubstitutions) ? r.authorizedSubstitutions : []).map(cleanSubstitution).filter((x): x is AuthorizedSubstitution => !!x).slice(0, 60);
+  const processingRules = (Array.isArray(r.processingRules) ? r.processingRules : []).map(cleanProcessing).filter((x): x is ProcessingRule => !!x).slice(0, 40);
   const shoppingChecked = texts(r.shoppingChecked, 300).filter((k) => /^\d{4}-\d{2}-\d{2}\|/.test(k));
   const cookingMethods = (Array.isArray(r.cookingMethods) ? r.cookingMethods : []).filter((m): m is CookingMethod => COOKING_METHODS.includes(m as CookingMethod));
   return {
@@ -115,6 +139,7 @@ function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
     ...(allowed.length ? { allowed } : {}),
     ...(cookingMethods.length ? { cookingMethods } : {}),
     ...(authorizedSubstitutions.length ? { authorizedSubstitutions } : {}),
+    ...(processingRules.length ? { processingRules } : {}),
     ...(shoppingChecked.length ? { shoppingChecked } : {}),
     meals,
     ...(text(r.notes, 3000) ? { notes: text(r.notes, 3000) } : {}),

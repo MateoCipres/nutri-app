@@ -348,6 +348,8 @@ export interface NutritionistPlan {
   cookingMethods?: CookingMethod[];
   /** Reemplazos equivalentes que escribió el profesional ("120 g merluza ↔ 120 g pechuga sin piel"). Valen en los dos sentidos. */
   authorizedSubstitutions?: AuthorizedSubstitution[];
+  /** Procesamiento obligatorio que indica el profesional (pelar, remojar, hervir y tirar el agua…), por alimento. */
+  processingRules?: ProcessingRule[];
   /** Lista de compras: productos ya comprados ("aaaa-mm-dd|clave", la fecha es el inicio de la semana). */
   shoppingChecked?: string[];
   meals: PlanMeal[];
@@ -365,6 +367,34 @@ export interface PlanDishItem {
   ml?: number;
   /** Si se cambió por un equivalente del médico: lo que había antes (para poder volver). */
   substitutedFrom?: { food: string; grams?: number; ml?: number };
+}
+
+/**
+ * Procesamiento obligatorio escrito por el profesional para ciertos alimentos (ej. dieta renal / baja en potasio):
+ * "papa y batata peladas, en cubos chicos, hervidas en abundante agua; tirar el agua y volver a hervir".
+ */
+export interface ProcessingRule {
+  /** Alimentos o grupos a los que se aplica, como los escribió el profesional ("papa", "tomate", "verduras", "carnes"). */
+  foods: string[];
+  /** Pelar por completo. */
+  peel?: boolean;
+  /** Quitar todas las semillas. */
+  removeSeeds?: boolean;
+  /** Cortar en trozos chicos (más superficie de contacto con el agua). */
+  smallCuts?: boolean;
+  /** Remojo previo en agua (que se tira). */
+  soak?: boolean;
+  soakHours?: number;
+  /** Hervir en abundante agua y tirar TODA el agua de cocción (nunca para sopas, salsas ni purés). */
+  boilDiscard?: boolean;
+  /** Segundo hervor en agua limpia (también se tira). */
+  doubleBoil?: boolean;
+  /** Cocciones que el profesional no permite para estos alimentos. */
+  avoidMethods?: CookingMethod[];
+  /** Tampoco microondas directo. */
+  avoidMicrowave?: boolean;
+  /** Texto original de la indicación (se muestra tal cual). */
+  text?: string;
 }
 
 /** Reemplazo equivalente autorizado por el profesional. */

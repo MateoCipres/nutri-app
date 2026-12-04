@@ -302,3 +302,49 @@ test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer est
   await expect(again).toBeHidden();
   await expectOneFingerScroll(context, page, 'Perfil tras las herramientas');
 });
+
+test('Dieta renal: etiqueta de procesamiento especial, protocolo paso a paso, 🟠 en "¿Puede comer esto?" y editor en la revisión; sin desbordes a 360 px', async ({ context, page }) => {
+  await openApp(
+    page,
+    familyLink({
+      allowed: ['Leche descremada', 'Pan sin sal', 'Manzana', 'Pechuga de pollo', 'Merluza', 'Papa', 'Zanahoria', 'Yogur descremado', 'Aceite de oliva'],
+      processingRules: [
+        { foods: ['papa', 'zanahoria'], peel: true, smallCuts: true, boilDiscard: true, doubleBoil: true, avoidMethods: ['al vapor'], text: 'Papa y zanahoria: pelar, cubos chicos, hervir y descartar el agua; segundo hervor' },
+      ],
+    }),
+  );
+  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+
+  const safety = page.getByRole('region', { name: '¿Puede comer esto?' });
+  await safety.getByRole('searchbox').fill('papa');
+  await expect(safety.getByRole('status')).toHaveAttribute('data-status', 'procesamiento');
+  await expect(safety.getByRole('status')).toContainText('🟠 Permitido SOLO con procesamiento especial');
+  await expect(safety.getByRole('status')).toContainText('Permitido únicamente pelado, cortado chico, hervido en abundante agua y descartando el agua de cocción');
+
+  for (const size of ['Normal', 'Grande']) {
+    await tab(page, 'Perfil').click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    for (const name of ['Hoy', 'Recetas']) {
+      await tab(page, name).click();
+      await page.waitForTimeout(300);
+      const alerts = page.getByTestId('processing-alert');
+      expect(await alerts.count(), `${name}: tiene que haber comidas con procesamiento especial`).toBeGreaterThan(0);
+      await expect(alerts.first()).toContainText('⚠️ Requiere procesamiento especial (descartar agua de cocción / doble hervor / pelar / cortar chico)');
+      await expandAllGuides(page);
+      await expect(page.getByText('Tirá TODA el agua de cocción: no la reutilices (no sirve para sopas, salsas, purés ni caldos).').first()).toBeVisible();
+      expect(await overflowOffenders(page), `${name} con procesamiento · ${size}`).toEqual([]);
+    }
+    await tab(page, 'Perfil').click();
+    await page.getByRole('button', { name: 'Ver / editar' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Editar mi plan' });
+    const editor = dialog.getByRole('group', { name: /Procesamiento especial \(1\)/ });
+    await expect(editor.getByRole('textbox', { name: 'Alimentos a los que se aplica' })).toHaveValue('papa, zanahoria');
+    await expect(editor.getByRole('button', { name: 'Hervir y tirar el agua' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(editor.getByRole('button', { name: 'Vapor' })).toHaveAttribute('aria-pressed', 'true');
+    await editor.scrollIntoViewIfNeeded();
+    expect(await overflowOffenders(page), `Editor de procesamiento · ${size}`).toEqual([]);
+    await dialog.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  await expectOneFingerScroll(context, page, 'Perfil tras el editor de procesamiento');
+});

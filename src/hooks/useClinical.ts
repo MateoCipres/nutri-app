@@ -21,7 +21,11 @@ export const setAppMode = (mode: 'estandar' | 'recetada') =>
 /** Guarda el plan como activo y desactiva los anteriores (quedan en el historial). Devuelve el id. */
 export async function savePlan(input: NutritionistPlan): Promise<number> {
   // Cada comida se guarda con su preparación paso a paso (la del profesional tal cual; la de KCALA, recalculada).
-  const plan = withCookingSteps(input);
+  // Reglas de procesamiento sin ningún alimento (quedaron a medio cargar) no se guardan.
+  const rules = input.processingRules?.filter((r) => r.foods.some((f) => f.trim()));
+  const { processingRules: _rules, ...rest } = input;
+  void _rules;
+  const plan = withCookingSteps(rules?.length ? { ...rest, processingRules: rules } : rest);
   return db.transaction('rw', db.nutritionistPlans, db.planDays, async () => {
     const now = Date.now();
     const others = await db.nutritionistPlans.toArray();

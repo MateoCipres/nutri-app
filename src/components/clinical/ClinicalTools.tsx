@@ -160,6 +160,7 @@ function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: Nutri
 
 const SAFETY_STYLE = {
   permitido: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15', title: 'text-emerald-300' },
+  procesamiento: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
   prohibido: { emoji: '🔴', box: 'border-red-400 bg-red-500/15', title: 'text-red-300' },
   'no-figura': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
 } as const;

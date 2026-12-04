@@ -11,7 +11,9 @@ import {
   lowerFirst,
   parseProhibited,
   short,
+  classifyGroup,
 } from './planGenerator';
+import { describeProcessing, namedFoods, processingFor, processingWarnings } from './processing';
 
 /**
  * Herramientas del modo Dieta Recetada (v11.1). Todo es local, offline y sin API Key.
@@ -173,7 +175,7 @@ export function applySubstitution(dish: PlanDish, itemIndex: number, choice: Sub
 // 3. "¿Puede comer esto?" (semáforo)
 // ---------------------------------------------------------------------------
 
-export type SafetyStatus = 'permitido' | 'prohibido' | 'no-figura';
+export type SafetyStatus = 'permitido' | 'procesamiento' | 'prohibido' | 'no-figura';
 export interface SafetyResult {
   status: SafetyStatus;
   title: string;
@@ -216,6 +218,15 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
     }
   const inAllowed = inList(q, plan.allowed ?? []);
   const subs = (plan.authorizedSubstitutions ?? []).filter((s) => inList(q, [s.from]) || inList(q, [s.to]));
+  // 🟠 En la receta, pero sólo con el procesamiento que indica el médico (o nombrado en esa misma regla).
+  const rule = processingFor(plan, q, classifyGroup(q));
+  const namedInRule = (plan.processingRules ?? []).some((r) => inList(q, namedFoods(r)));
+  if (rule && (where.length || inAllowed || subs.length || namedInRule)) {
+    const details = [`Permitido únicamente ${describeProcessing(rule) || 'con la preparación que indica tu médico'}.`, ...processingWarnings(rule), ...where];
+    if (rule.text) details.push(`Indicación: “${rule.text}”`);
+    if (plan.noAddedSalt) details.push('Sin sal agregada.');
+    return { status: 'procesamiento', title: 'Permitido SOLO con procesamiento especial', details };
+  }
   if (where.length || inAllowed || subs.length) {
     const details = [...where];
     if (inAllowed) details.push('Está en tu lista de alimentos permitidos.');

@@ -8,7 +8,7 @@ import { friendlyImportError, importClinicalShare, readClinicalShareFile } from 
 import { ClinicalShareActions } from './ClinicalShare';
 import { savePlan } from '../../hooks/useClinical';
 import { parseLocaleNumber } from '../../services/nutritionMath';
-import type { AuthorizedSubstitution, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, NutritionistPlan, ProcessingRule, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
 
 interface PlanWizardProps {
   open: boolean;
@@ -324,6 +324,8 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
 
       <SubstitutionsEditor value={p.authorizedSubstitutions ?? []} onChange={(v) => set({ authorizedSubstitutions: v.length ? v : undefined })} />
 
+      <ProcessingEditor value={p.processingRules ?? []} onChange={(v) => set({ processingRules: v.length ? v : undefined })} />
+
       {p.meals.map((m, i) => (
         <fieldset key={m.id} className="space-y-2 rounded-2xl border border-line p-3">
           <legend className="sr-only">{m.label}</legend>
@@ -504,5 +506,84 @@ function SubstitutionsEditor({ value, onChange }: { value: AuthorizedSubstitutio
         <Plus size={16} /> Sumar reemplazo
       </button>
     </fieldset>
+  );
+}
+
+const PROCESSING_FLAGS: { key: 'peel' | 'removeSeeds' | 'smallCuts' | 'soak' | 'boilDiscard' | 'doubleBoil'; label: string }[] = [
+  { key: 'peel', label: 'Pelar' },
+  { key: 'removeSeeds', label: 'Quitar semillas' },
+  { key: 'smallCuts', label: 'Cortar chico' },
+  { key: 'soak', label: 'Remojo previo' },
+  { key: 'boilDiscard', label: 'Hervir y tirar el agua' },
+  { key: 'doubleBoil', label: 'Doble hervor' },
+];
+const AVOID: { m: CookingMethod; label: string }[] = [
+  { m: 'al vapor', label: 'Vapor' },
+  { m: 'al horno', label: 'Horno' },
+  { m: 'a la plancha', label: 'Plancha' },
+];
+
+/**
+ * Procesamiento obligatorio por alimento (dieta renal / baja en potasio): lo que leyó KCALA de la indicación, para revisar
+ * y corregir antes de guardar. Sólo lo que dice el profesional.
+ */
+function ProcessingEditor({ value, onChange }: { value: ProcessingRule[]; onChange: (v: ProcessingRule[]) => void }) {
+  const update = (k: number, patch: Partial<ProcessingRule>) => onChange(value.map((r, i) => (i === k ? { ...r, ...patch } : r)));
+  return (
+    <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Procesamiento especial ({value.length})</legend>
+      <p className="text-xs text-creamMuted">Sólo si tu médico lo indica (ej. dieta renal: pelar, cortar chico, hervir y tirar el agua de cocción).</p>
+      {value.map((r, k) => (
+        <ProcessingRow key={`${k}-${r.foods.join('|')}`} rule={r} onChange={(patch) => update(k, patch)} onRemove={() => onChange(value.filter((_, i) => i !== k))} />
+      ))}
+      <button type="button" className="btn-secondary w-full" onClick={() => onChange([...value, { foods: [] }])}>
+        <Plus size={16} /> Sumar regla de procesamiento
+      </button>
+    </fieldset>
+  );
+}
+
+function ProcessingRow({ rule, onChange, onRemove }: { rule: ProcessingRule; onChange: (p: Partial<ProcessingRule>) => void; onRemove: () => void }) {
+  const [foods, setFoods] = useState(rule.foods.join(', '));
+  const commit = () => onChange({ foods: foods.split(/,|;/).map((f) => f.trim()).filter(Boolean) });
+  return (
+    <div className="space-y-2 rounded-xl bg-surfaceHover p-2" aria-label={`Procesamiento de ${rule.foods.join(', ') || 'alimentos'}`}>
+      <div className="flex gap-2">
+        <input aria-label="Alimentos a los que se aplica" className="field min-w-0 flex-1" placeholder="Ej. papa, batata, tomate" value={foods} onChange={(e) => setFoods(e.target.value)} onBlur={commit} />
+        <button type="button" aria-label="Quitar regla" className="flex h-11 w-11 shrink-0 items-center justify-center text-creamMuted" onClick={onRemove}>
+          <X size={16} />
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {PROCESSING_FLAGS.map(({ key, label }) => (
+          <button key={key} type="button" aria-pressed={!!rule[key]} className={`chip min-h-[44px] ${rule[key] ? 'chip-on' : 'chip-off'}`} onClick={() => onChange({ [key]: !rule[key] || undefined, ...(key === 'doubleBoil' && !rule.doubleBoil ? { boilDiscard: true } : {}) })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {rule.soak && (
+        <label className="flex items-center gap-2 text-sm text-cream">
+          Horas de remojo
+          <input className="field w-20 tabular-nums" inputMode="numeric" placeholder="—" value={numText(rule.soakHours)} onChange={(e) => onChange({ soakHours: toNum(e.target.value) })} />
+        </label>
+      )}
+      <div>
+        <span className="field-label">No cocinar así</span>
+        <div className="flex flex-wrap gap-2">
+          {AVOID.map(({ m, label }) => {
+            const on = rule.avoidMethods?.includes(m) ?? false;
+            return (
+              <button key={m} type="button" aria-pressed={on} className={`chip min-h-[44px] ${on ? 'chip-on' : 'chip-off'}`} onClick={() => { const next = on ? (rule.avoidMethods ?? []).filter((x) => x !== m) : [...(rule.avoidMethods ?? []), m]; onChange({ avoidMethods: next.length ? next : undefined }); }}>
+                {label}
+              </button>
+            );
+          })}
+          <button type="button" aria-pressed={!!rule.avoidMicrowave} className={`chip min-h-[44px] ${rule.avoidMicrowave ? 'chip-on' : 'chip-off'}`} onClick={() => onChange({ avoidMicrowave: !rule.avoidMicrowave || undefined })}>
+            Microondas
+          </button>
+        </div>
+      </div>
+      {rule.text && <p className="break-words text-xs text-creamMuted">Indicación: “{rule.text}”</p>}
+    </div>
   );
 }

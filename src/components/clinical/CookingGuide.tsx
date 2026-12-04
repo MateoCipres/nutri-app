@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChefHat, ChevronDown } from 'lucide-react';
 import { cookingRestrictions, dishCookingSteps } from '../../services/planGenerator';
+import { processingAlert } from '../../services/processing';
 import type { NutritionistPlan, PlanDish } from '../../types/nutrition';
 
 const amount = (i: { grams?: number; ml?: number }) => (i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : 'según tu plan');
@@ -25,6 +26,18 @@ export function CookingRestrictionsBanner({ plan }: { plan: NutritionistPlan }) 
   return (
     <p role="note" className="mt-3 rounded-xl border border-golden/50 bg-golden/10 px-3 py-2 text-sm font-semibold leading-snug text-cream break-words">
       ⚠️ {cookingRestrictions(plan).join(' • ')}
+    </p>
+  );
+}
+
+/** Etiqueta visible cuando algún alimento de la comida requiere el procesamiento que indicó el médico. */
+export function ProcessingAlert({ plan, dish }: { plan: NutritionistPlan; dish: PlanDish }) {
+  const alert = processingAlert(plan, dish.items);
+  if (!alert) return null;
+  return (
+    <p role="alert" data-testid="processing-alert" className="mt-3 rounded-xl border-2 border-amber-400 bg-amber-400/15 px-3 py-2 text-sm font-bold leading-snug text-cream break-words">
+      {alert.label}
+      <span className="mt-0.5 block text-xs font-semibold text-creamMuted">Para: {alert.foods.join(', ')}. Seguí los pasos de abajo sin saltear ninguno.</span>
     </p>
   );
 }
@@ -64,6 +77,7 @@ export function CookingGuide({ plan, dish, storageKey }: { plan: NutritionistPla
 
   return (
     <div>
+      <ProcessingAlert plan={plan} dish={dish} />
       <CookingRestrictionsBanner plan={plan} />
       <div className="mt-2 rounded-xl border border-line">
         <button
