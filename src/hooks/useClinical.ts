@@ -1,7 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { generateDay, swapDish, withCookingSteps } from '../services/planGenerator';
-import type { NutritionistPlan, PlanDay, UserProfile } from '../types/nutrition';
+import { applySubstitution, type SubstituteOption } from '../services/clinicalTools';
+import type { NutritionistPlan, PlanDay, ToleranceLog, UserProfile } from '../types/nutrition';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 export const isClinical = (p: Pick<UserProfile, 'appMode'> | null | undefined) => p?.appMode === 'recetada';
@@ -81,4 +82,55 @@ export const swapDayDish = (plan: NutritionistPlan, date: string, mealId: string
     const recent = await db.planDays.where('date').between(shiftDateKey(date, -3), date, true, false).sortBy('date');
     const next = swapDish(plan, meal, cur, day.dishes, recent.map((d) => d.dishes));
     await db.planDays.update(day.id!, { dishes: day.dishes.map((d) => (d.mealId === mealId ? next : d)) });
+  });
+
+// ---------------------------------------------------------------------------
+// Herramientas del modo Dieta Recetada (v11.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Menús de los próximos días (hoy incluido), en orden: se generan y se guardan igual que cuando se abre cada día,
+ * así la lista de compras coincide exactamente con lo que se va a ver en Hoy.
+ */
+export async function ensureWeek(plan: NutritionistPlan, start = toDateKey(), days = 7): Promise<PlanDay[]> {
+  const out: PlanDay[] = [];
+  for (let i = 0; i < days; i++) out.push(await ensurePlanDay(plan, shiftDateKey(start, i)));
+  return out;
+}
+
+/** Cambia un ingrediente del plato del día por un equivalente del médico (lo valida applySubstitution). */
+export const substituteDayItem = (plan: NutritionistPlan, date: string, mealId: string, itemIndex: number, choice: SubstituteOption) =>
+  db.transaction('rw', db.planDays, async () => {
+    const day = await db.planDays.where('date').equals(date).first();
+    const dish = day?.dishes.find((d) => d.mealId === mealId);
+    if (!day || !dish) throw new Error('No se encontró el plato de hoy.');
+    const next = applySubstitution(dish, itemIndex, choice, plan);
+    await db.planDays.update(day.id!, { dishes: day.dishes.map((d) => (d.mealId === mealId ? next : d)) });
+  });
+
+/** "No cayó bien / Náuseas / Acidez" en una comida: uno por comida y día (se puede cambiar o quitar). */
+export const saveTolerance = (log: Omit<ToleranceLog, 'id' | 'createdAt'>) =>
+  db.transaction('rw', db.toleranceLogs, async () => {
+    const cur = await db.toleranceLogs.where('date').equals(log.date).filter((x) => x.mealId === log.mealId).first();
+    const row: ToleranceLog = { ...log, note: log.note?.trim() || undefined, createdAt: cur?.createdAt ?? Date.now() };
+    if (cur?.id != null) await db.toleranceLogs.put({ ...row, id: cur.id });
+    else await db.toleranceLogs.add(row);
+  });
+
+export const removeTolerance = (date: string, mealId: string) =>
+  db.transaction('rw', db.toleranceLogs, async () => {
+    const ids = (await db.toleranceLogs.where('date').equals(date).filter((x) => x.mealId === mealId).toArray()).map((x) => x.id!);
+    await db.toleranceLogs.bulkDelete(ids);
+  });
+
+/** Tilda o destilda un producto de la lista de compras de la semana que empieza en `weekStart` (se guarda en el plan). */
+export const toggleShoppingItem = (planId: number, weekStart: string, key: string) =>
+  db.transaction('rw', db.nutritionistPlans, async () => {
+    const plan = await db.nutritionistPlans.get(planId);
+    if (!plan) return;
+    const id = `${weekStart}|${key}`;
+    // Sólo se conservan las marcas de esta semana: las viejas ya no sirven.
+    const cur = (plan.shoppingChecked ?? []).filter((k) => k.startsWith(`${weekStart}|`));
+    const next = cur.includes(id) ? cur.filter((k) => k !== id) : [...cur, id];
+    await db.nutritionistPlans.update(planId, { shoppingChecked: next });
   });

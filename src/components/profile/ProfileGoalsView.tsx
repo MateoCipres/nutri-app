@@ -6,6 +6,7 @@ import { ReminderSettingsCard } from './ReminderSettingsCard';
 import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
 import { ClinicalShareActions } from '../clinical/ClinicalShare';
+import { DoctorSummaryButton, ShoppingListButton } from '../clinical/ClinicalTools';
 import { APP_VERSION_LABEL } from '../../services/appVersion';
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Save } from 'lucide-react';
@@ -151,6 +152,8 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
                     Plan nuevo
                   </button>
                 </div>
+                <ShoppingListButton plan={plan} />
+                <DoctorSummaryButton plan={plan} />
                 <ClinicalShareActions plan={plan} />
               </>
             ) : (

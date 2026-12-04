@@ -8,7 +8,7 @@ import { friendlyImportError, importClinicalShare, readClinicalShareFile } from 
 import { ClinicalShareActions } from './ClinicalShare';
 import { savePlan } from '../../hooks/useClinical';
 import { parseLocaleNumber } from '../../services/nutritionMath';
-import type { NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
+import type { AuthorizedSubstitution, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
 
 interface PlanWizardProps {
   open: boolean;
@@ -322,6 +322,8 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
 
       <AllowedList value={p.allowed ?? []} onChange={(allowed) => set({ allowed })} />
 
+      <SubstitutionsEditor value={p.authorizedSubstitutions ?? []} onChange={(v) => set({ authorizedSubstitutions: v.length ? v : undefined })} />
+
       {p.meals.map((m, i) => (
         <fieldset key={m.id} className="space-y-2 rounded-2xl border border-line p-3">
           <legend className="sr-only">{m.label}</legend>
@@ -453,6 +455,54 @@ function AllowedList({ value, onChange }: { value: string[]; onChange: (v: strin
           <Plus size={16} /> Sumar
         </button>
       </div>
+    </fieldset>
+  );
+}
+
+/**
+ * Reemplazos autorizados por el profesional ("100 g de pollo = 100 g de merluza"). Son las ÚNICAS opciones que
+ * ofrece "Cambiar por equivalente del médico" en Hoy.
+ */
+function SubstitutionsEditor({ value, onChange }: { value: AuthorizedSubstitution[]; onChange: (v: AuthorizedSubstitution[]) => void }) {
+  const empty = { from: '', fromG: '', to: '', toG: '' };
+  const [d, setD] = useState(empty);
+  const add = () => {
+    const from = d.from.trim();
+    const to = d.to.trim();
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) return;
+    onChange([...value, { from, fromGrams: toNum(d.fromG), to, toGrams: toNum(d.toG) }]);
+    setD(empty);
+  };
+  const g = (n?: number, ml?: number) => (ml ? ` ${ml} ml` : n ? ` ${n} g` : '');
+  return (
+    <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Reemplazos autorizados ({value.length})</legend>
+      <p className="text-xs text-creamMuted">Sólo los que escribió tu profesional (ej. "100 g de pollo = 100 g de merluza").</p>
+      {value.length > 0 && (
+        <ul className="space-y-1">
+          {value.map((s, k) => (
+            <li key={k} className="flex items-center gap-2 rounded-xl bg-surfaceHover pl-3 text-sm text-cream">
+              <span className="min-w-0 flex-1 break-words py-2">
+                {s.from}
+                {g(s.fromGrams, s.fromMl)} ⇄ {s.to}
+                {g(s.toGrams, s.toMl)}
+              </span>
+              <button type="button" aria-label={`Quitar reemplazo ${s.from} por ${s.to}`} className="flex h-11 w-11 shrink-0 items-center justify-center text-creamMuted" onClick={() => onChange(value.filter((_, i) => i !== k))}>
+                <X size={16} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="grid grid-cols-[1fr_80px] gap-2">
+        <input aria-label="Alimento original" className="field min-w-0" placeholder="Ej. pollo" value={d.from} onChange={(e) => setD({ ...d, from: e.target.value })} />
+        <input aria-label="Gramos del original" className="field tabular-nums" inputMode="numeric" placeholder="g" value={d.fromG} onChange={(e) => setD({ ...d, fromG: e.target.value })} />
+        <input aria-label="Equivalente autorizado" className="field min-w-0" placeholder="Ej. merluza" value={d.to} onChange={(e) => setD({ ...d, to: e.target.value })} />
+        <input aria-label="Gramos del equivalente" className="field tabular-nums" inputMode="numeric" placeholder="g" value={d.toG} onChange={(e) => setD({ ...d, toG: e.target.value })} />
+      </div>
+      <button type="button" className="btn-secondary w-full" disabled={!d.from.trim() || !d.to.trim()} onClick={add}>
+        <Plus size={16} /> Sumar reemplazo
+      </button>
     </fieldset>
   );
 }

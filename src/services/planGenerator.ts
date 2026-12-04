@@ -1,4 +1,4 @@
-import type { CookingMethod, NutritionistPlan, PlanComponent, PlanDish, PlanDishItem, PlanGroup, PlanMeal } from '../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, NutritionistPlan, PlanComponent, PlanDish, PlanDishItem, PlanGroup, PlanMeal } from '../types/nutrition';
 import { normalizeText } from '../utils/foodSearch';
 
 /**
@@ -183,7 +183,7 @@ const GENERIC = new Set(
     'farinaceo', 'legumbre', 'infusion', 'aceite', 'porcion', 'mixto', 'fresco', 'colacion', 'opcion', 'gusto', 'eleccion']
     .flatMap(variants),
 );
-const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+export const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** ¿La indicación nombra un grupo en general (se puede rotar) o un alimento puntual (se respeta tal cual)? */
 export function isGenericLabel(label: string): boolean {
@@ -192,7 +192,7 @@ export function isGenericLabel(label: string): boolean {
 }
 
 export const COOKING_METHODS: CookingMethod[] = ['hervido', 'a la plancha', 'al horno', 'al vapor'];
-const METHOD_SHORT: Record<CookingMethod, string> = { hervido: 'hervido', 'a la plancha': 'plancha', 'al horno': 'horno', 'al vapor': 'vapor' };
+export const METHOD_SHORT: Record<CookingMethod, string> = { hervido: 'hervido', 'a la plancha': 'plancha', 'al horno': 'horno', 'al vapor': 'vapor' };
 
 /** Métodos de cocción permitidos: los de la indicación (si los limita) y nunca uno prohibido. */
 export function allowedMethods(plan: Pick<NutritionistPlan, 'prohibited' | 'cookingMethods'>): CookingMethod[] {
@@ -229,10 +229,11 @@ export function allowedOptions(c: PlanComponent, prohibited: string[][][], allow
 }
 
 /** Todo lo que la indicación nombra como comida: permitidos, componentes y sus opciones (normalizado). */
-export function authorizedFoods(plan: Pick<NutritionistPlan, 'allowed' | 'meals'>): Set<string> {
+export function authorizedFoods(plan: Pick<NutritionistPlan, 'allowed' | 'meals'> & Partial<Pick<NutritionistPlan, 'authorizedSubstitutions'>>): Set<string> {
   const out = new Set<string>();
   const add = (t: string) => t.trim() && out.add(normalizeText(t));
   (plan.allowed ?? []).forEach(add);
+  for (const sub of plan.authorizedSubstitutions ?? []) [sub.from, sub.to].forEach(add);
   for (const m of plan.meals)
     for (const c of m.components) {
       add(c.label);
@@ -243,10 +244,10 @@ export function authorizedFoods(plan: Pick<NutritionistPlan, 'allowed' | 'meals'
 }
 
 /** ¿Este alimento figura en la indicación? (lista blanca estricta) */
-export const isAuthorizedFood = (food: string, plan: Pick<NutritionistPlan, 'allowed' | 'meals'>) => authorizedFoods(plan).has(normalizeText(food));
+export const isAuthorizedFood = (food: string, plan: Pick<NutritionistPlan, 'allowed' | 'meals'> & Partial<Pick<NutritionistPlan, 'authorizedSubstitutions'>>) => authorizedFoods(plan).has(normalizeText(food));
 
-const short = (name: string) => name.replace(/\s*\(.*\)/, '').replace(/ sin piel| magro| al natural/g, '');
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+export const short = (name: string) => name.replace(/\s*\(.*\)/, '').replace(/ sin piel| magro| al natural/g, '');
+export const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export interface GenerateContext {
   /** Alimentos usados en los últimos 3 días (para rotar). */
@@ -478,6 +479,7 @@ La indicación puede ser una tabla por comidas, una lista de alimentos permitido
  "alimentosProhibidos": string[],
  "alimentosPermitidos": string[],
  "metodosCoccion": ("hervido"|"a la plancha"|"al horno"|"al vapor")[],
+ "reemplazos": [{"alimento": string, "gramos": number | null, "ml": number | null, "reemplazo": string, "gramosReemplazo": number | null, "mlReemplazo": number | null}],
  "indicacionesGenerales": string[],
  "comidas": [{"nombre": string, "hora": "HH:mm" | null,
    "componentes": [{"grupo": "proteina"|"cereal"|"verdura"|"fruta"|"lacteo"|"pan"|"huevo"|"aceite"|"legumbre"|"infusion"|"otro",
@@ -490,6 +492,7 @@ Reglas:
 - "alimentosPermitidos" y "alimentosProhibidos": cada alimento que el texto permita o prohíba ("evitar", "no consumir", "limitar").
 - "metodosCoccion": sólo si la indicación limita cómo cocinar ("solo hervido o al horno"); si no lo dice, lista vacía.
 - "preparacion": sólo los pasos de preparación que estén escritos en la indicación para esa comida; si no hay, lista vacía.
+- "reemplazos": sólo las equivalencias que el profesional escribió ("120 g de merluza equivale a 120 g de pechuga", "arroz o fideos en igual cantidad"). Si no hay, lista vacía.
 - "indicacionesGenerales": cada pauta suelta ("cocinar sin sal", "restringir líquidos a 1 litro").
 - Si la indicación NO divide el día en comidas, podés armar Desayuno (08:00), Almuerzo (13:00), Merienda (17:00) y Cena (21:00)
   usando EXCLUSIVAMENTE alimentos de "alimentosPermitidos" (nunca otro), con gramos de la indicación o null, y poné "plantillaArmada": true.
@@ -545,6 +548,46 @@ function asRecord(raw: unknown): Record<string, unknown> {
   return obj(raw);
 }
 
+/** Reemplazos de Gemini → AuthorizedSubstitution (se descarta lo incompleto). */
+function substitutionsFrom(v: unknown): AuthorizedSubstitution[] {
+  const out: AuthorizedSubstitution[] = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    const r = obj(x);
+    const from = str(r.alimento) || str(r.from);
+    const to = str(r.reemplazo) || str(r.to);
+    if (!from || !to || normalizeText(from) === normalizeText(to)) continue;
+    const fg = num(r.gramos), fm = num(r.ml), tg = num(r.gramosReemplazo), tm = num(r.mlReemplazo);
+    out.push({ from, to, ...(fg ? { fromGrams: fg } : {}), ...(fm ? { fromMl: fm } : {}), ...(tg ? { toGrams: tg } : {}), ...(tm ? { toMl: tm } : {}) });
+  }
+  return out;
+}
+
+/** Reemplazos escritos en un párrafo: "120 g de merluza equivale a 120 g de pechuga", "arroz ↔ fideos". */
+export function substitutionsFromText(text: string): AuthorizedSubstitution[] {
+  const amount = '(?:(\\d+)\\s*(g|gr|grs|gramos|ml|cc)\\s*(?:de\\s+)?)?';
+  const food = "([a-záéíóúüñ][a-záéíóúüñ ]{1,40}?)";
+  const link = '\\s*(?:↔|<->|<=>|=|equivalen? a|puede(?:n)? (?:reemplazarse|cambiarse|sustituirse|intercambiarse) por|se puede(?:n)? (?:reemplazar|cambiar|sustituir) por|reemplazable por|en lugar de)\\s*';
+  const re = new RegExp(`${amount}${food}${link}${amount}${food}(?=[.,;\\n]|$)`, 'g');
+  const out: AuthorizedSubstitution[] = [];
+  for (const sentence of text.toLowerCase().split(/[.;\n]+/)) {
+    re.lastIndex = 0;
+    for (let m = re.exec(sentence.trim()); m; m = re.exec(sentence.trim())) {
+      const [, fq, fu, from, tq, tu, to] = m;
+      const clean = (t: string) => t.replace(/^(el|la|los|las|un|una)\s+/, '').trim();
+      // Del lado izquierdo quedan sólo las últimas palabras ("se indica que la merluza" → "merluza").
+      const f = clean(clean(from).split(/\s+/).slice(-3).join(' ').replace(/^(que|la|el|los|las|de)\s+/, '')), t = clean(to);
+      if (!f || !t || f === t) continue;
+      const isMl = (u?: string) => !!u && /ml|cc/.test(u);
+      out.push({
+        from: f, to: t,
+        ...(fq ? (isMl(fu) ? { fromMl: Number(fq) } : { fromGrams: Number(fq) }) : {}),
+        ...(tq ? (isMl(tu) ? { toMl: Number(tq) } : { toGrams: Number(tq) }) : {}),
+      });
+    }
+  }
+  return out;
+}
+
 /** Métodos de cocción nombrados en un texto ("hervido o al horno" → ['hervido', 'al horno']). */
 function parseMethods(text: string): CookingMethod[] {
   const t = plain(text);
@@ -595,6 +638,7 @@ export function planFromAi(raw: unknown, now = Date.now()): NutritionistPlan {
   const sodium = num(lim.sodioMg);
   const liquids = num(lim.liquidosMaxMl);
   const allowed = strList(r.alimentosPermitidos);
+  const subs = substitutionsFrom(r.reemplazos);
   const methods = parseMethods(Array.isArray(r.metodosCoccion) ? r.metodosCoccion.map(str).join(', ') : str(r.metodosCoccion));
   const guidelines = sentenceList(r.indicacionesGenerales);
   const notes = [str(r.notas), ...guidelines].filter(Boolean).join('\n');
@@ -607,6 +651,7 @@ export function planFromAi(raw: unknown, now = Date.now()): NutritionistPlan {
     prohibited: strList(r.alimentosProhibidos),
     ...(allowed.length ? { allowed } : {}),
     ...(methods.length ? { cookingMethods: methods } : {}),
+    ...(subs.length ? { authorizedSubstitutions: subs } : {}),
     meals: meals.filter((m) => m.components.length > 0),
     ...(notes ? { notes } : {}),
     active: true,
@@ -697,7 +742,7 @@ const groupsFor = (label: string): PlanGroup[] => {
 };
 
 /** ¿El texto nombra un alimento de la lista (todas sus palabras importantes, o al revés)? */
-function inList(text: string, list: string[]): boolean {
+export function inList(text: string, list: string[]): boolean {
   const words = (x: string) => rawWords(x).filter((w) => !FILLER.has(w)).map((w) => variants(w));
   const a = words(text);
   if (!a.length) return false;
@@ -745,11 +790,13 @@ export function parsePrescription(raw: unknown, now = Date.now()): PrescriptionR
   const prohibited = [...base.prohibited];
   for (const p of fromText.prohibited) if (!prohibited.some((x) => normalizeText(x) === normalizeText(p))) prohibited.push(p);
   const cookingMethods = base.cookingMethods?.length ? base.cookingMethods : fromText.cookingMethods;
+  const subs = base.authorizedSubstitutions?.length ? base.authorizedSubstitutions : substitutionsFromText(text);
   const plan: NutritionistPlan = {
     ...base,
     prohibited,
     noAddedSalt: base.noAddedSalt || fromText.noAddedSalt,
     ...(cookingMethods.length ? { cookingMethods } : {}),
+    ...(subs.length ? { authorizedSubstitutions: subs } : {}),
     ...(base.sodiumMg || fromText.sodiumMg ? { sodiumMg: base.sodiumMg ?? fromText.sodiumMg } : {}),
     ...(base.maxLiquidsMl || fromText.maxLiquidsMl ? { maxLiquidsMl: base.maxLiquidsMl ?? fromText.maxLiquidsMl } : {}),
   };

@@ -78,11 +78,15 @@ export interface SavedRecipe {
   cookedWeightG?: number;
 }
 
+/** Tipo de líquido registrado (v11.1, opcional: los registros viejos son agua). */
+export type FluidKind = 'agua' | 'mate' | 'te' | 'infusion' | 'caldo';
+
 export interface WaterLog {
   id?: number;
   date: string;
   time: string;
   ml: number;
+  kind?: FluidKind;
 }
 
 export type SupplementCategory = 'creatina' | 'proteina' | 'vitaminas' | 'otro';
@@ -342,6 +346,10 @@ export interface NutritionistPlan {
   allowed?: string[];
   /** Métodos de cocción que permite la indicación (vacío o ausente = los 4 de siempre). */
   cookingMethods?: CookingMethod[];
+  /** Reemplazos equivalentes que escribió el profesional ("120 g merluza ↔ 120 g pechuga sin piel"). Valen en los dos sentidos. */
+  authorizedSubstitutions?: AuthorizedSubstitution[];
+  /** Lista de compras: productos ya comprados ("aaaa-mm-dd|clave", la fecha es el inicio de la semana). */
+  shoppingChecked?: string[];
   meals: PlanMeal[];
   notes?: string;
   active: boolean;
@@ -355,6 +363,32 @@ export interface PlanDishItem {
   food: string;
   grams?: number;
   ml?: number;
+  /** Si se cambió por un equivalente del médico: lo que había antes (para poder volver). */
+  substitutedFrom?: { food: string; grams?: number; ml?: number };
+}
+
+/** Reemplazo equivalente autorizado por el profesional. */
+export interface AuthorizedSubstitution {
+  from: string;
+  fromGrams?: number;
+  fromMl?: number;
+  to: string;
+  toGrams?: number;
+  toMl?: number;
+}
+
+export type ToleranceSymptom = 'no-cayo-bien' | 'nauseas' | 'acidez';
+
+/** "No cayó bien / Náuseas / Acidez" marcado en una comida del plan (v11.1, tabla toleranceLogs). */
+export interface ToleranceLog {
+  id?: number;
+  date: string;
+  mealId: string;
+  mealLabel: string;
+  dishName: string;
+  symptom: ToleranceSymptom;
+  note?: string;
+  createdAt: number;
 }
 
 export interface PlanDish {

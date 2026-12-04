@@ -174,7 +174,7 @@ describe('Plan listo para un familiar (sin API Key)', () => {
     const json = JSON.stringify(pkg);
     expect(json).not.toContain(SECRET);
     expect(json).not.toMatch(/apiKey|geminiApiKey|AIza/i);
-    expect(Object.keys(pkg).sort()).toEqual(['kind', 'medications', 'plan', 'v']);
+    expect(Object.keys(pkg).sort()).toEqual(['kind', 'medications', 'plan', 'tolerance', 'v']);
     expect(pkg.medications).toEqual([{ name: 'Enalapril', dose: '10 mg', times: ['08:00', '20:00'], notify: true }]);
     expect(pkg.plan).not.toHaveProperty('id');
     const code = await encodeClinicalShare(pkg);
@@ -241,6 +241,6 @@ describe('Versión visible', () => {
   it('muestra app y base de datos', () => {
     expect(shortVersion('11.1.0')).toBe('v11.1');
     expect(shortVersion('11.1.2')).toBe('v11.1.2');
-    expect(APP_VERSION_LABEL).toBe('KCALA • v11.1 • DB v11');
+    expect(APP_VERSION_LABEL).toBe('KCALA • v11.1 • DB v12');
   });
 });

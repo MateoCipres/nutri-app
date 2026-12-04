@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ClipboardList, Copy, Download, PencilLine, RefreshCw, Share2, Sparkles, Stethoscope, Dumbbell } from 'lucide-react';
+import { ClipboardList, PencilLine, RefreshCw, Sparkles, Stethoscope, Dumbbell } from 'lucide-react';
 import { db } from '../../db/database';
 import { ideasFor } from '../../services/planGenerator';
-import { FEELING_LABELS, buildClinicalSummary, dietCompliance, medicationCompliance } from '../../services/medications';
+import { FEELING_LABELS, dietCompliance, medicationCompliance } from '../../services/medications';
+import { SYMPTOM_LABELS } from '../../services/clinicalTools';
 import { setAppMode } from '../../hooks/useClinical';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { CookingGuide, DishIngredients } from './CookingGuide';
+import { DoctorSummaryButton, SafetyCheckCard, ShoppingListButton } from './ClinicalTools';
 import { WeightTrendChart } from '../progress/WeightTrendChart';
 import type { NutritionistPlan, UserProfile } from '../../types/nutrition';
 import { parseLocaleNumber } from '../../services/nutritionMath';
@@ -96,7 +98,9 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
             Plan nuevo
           </button>
         </div>
+        <ShoppingListButton plan={plan} />
       </section>
+      <SafetyCheckCard plan={plan} />
       {plan.meals.map((meal) => {
         const ideas = ideasFor(plan, meal, 3, salt[meal.id] ?? 0);
         return (
@@ -140,66 +144,40 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
 // Progreso Clínico
 // ---------------------------------------------------------------------------
 
-export function ClinicalProgressView({ plan, onToast }: { plan: NutritionistPlan | null; onToast: (m: string) => void }) {
+const PROGRESS_RANGES = [7, 14, 30] as const;
+
+export function ClinicalProgressView({ plan }: { plan: NutritionistPlan | null; onToast?: (m: string) => void }) {
   const today = toDateKey();
-  const [range, setRange] = useState<7 | 15>(7);
+  const [range, setRange] = useState<(typeof PROGRESS_RANGES)[number]>(7);
   const from = shiftDateKey(today, -(range - 1));
   const data = useLiveQuery(async () => {
-    const [planDays, meds, medLogs, weights, wellbeing] = await Promise.all([
-      db.planDays.where('date').between(shiftDateKey(today, -14), today, true, true).toArray(),
+    const oldest = shiftDateKey(today, -29);
+    const [planDays, meds, medLogs, weights, wellbeing, tolerance] = await Promise.all([
+      db.planDays.where('date').between(oldest, today, true, true).toArray(),
       db.medications.toArray(),
-      db.medicationLogs.where('date').between(shiftDateKey(today, -14), today, true, true).toArray(),
+      db.medicationLogs.where('date').between(oldest, today, true, true).toArray(),
       db.weightLogs.orderBy('date').toArray(),
-      db.wellbeingLogs.where('date').between(shiftDateKey(today, -14), today, true, true).toArray(),
+      db.wellbeingLogs.where('date').between(oldest, today, true, true).toArray(),
+      db.toleranceLogs.where('date').between(oldest, today, true, true).toArray(),
     ]);
-    return { planDays, meds, medLogs, weights, wellbeing };
+    return { planDays, meds, medLogs, weights, wellbeing, tolerance };
   }, [today]);
+  if (!data) return null;
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const summary = useMemo(
-    () => (data ? buildClinicalSummary({ days: range, today, nowMin, plan, ...data }) : ''),
-    [data, range, today, nowMin, plan],
-  );
-  if (!data) return null;
   const diet = dietCompliance(data.planDays, from, today);
   const meds = medicationCompliance(data.meds, data.medLogs, from, today, today, nowMin);
   const wb = data.wellbeing.filter((w) => w.date >= from).sort((a, b) => b.date.localeCompare(a.date));
-
-  async function share() {
-    try {
-      if (navigator.share) await navigator.share({ title: 'Resumen KCALA', text: summary });
-      else {
-        await navigator.clipboard.writeText(summary);
-        onToast('Resumen copiado: pegalo en WhatsApp o en un mail');
-      }
-    } catch (err) {
-      if ((err as Error).name !== 'AbortError') onToast('No se pudo compartir. Probá con "Copiar".');
-    }
-  }
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(summary);
-      onToast('Resumen copiado');
-    } catch {
-      onToast('No se pudo copiar.');
-    }
-  }
-  function download() {
-    const url = URL.createObjectURL(new File([summary], `kcala-resumen-${today}.txt`, { type: 'text/plain;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kcala-resumen-${today}.txt`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  const tol = data.tolerance.filter((t) => t.date >= from).sort((a, b) => b.date.localeCompare(a.date));
+  const dm = (d: string) => d.split('-').reverse().slice(0, 2).join('/');
 
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold text-cream">Progreso clínico</h1>
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="tablist" aria-label="Período">
-        {([7, 15] as const).map((d) => (
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-charcoal p-1" role="tablist" aria-label="Período">
+        {PROGRESS_RANGES.map((d) => (
           <button key={d} type="button" role="tab" aria-selected={range === d} onClick={() => setRange(d)} className={`min-h-[44px] rounded-lg text-sm font-bold ${range === d ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}>
-            Últimos {d} días
+            {d} días
           </button>
         ))}
       </div>
@@ -216,29 +194,34 @@ export function ClinicalProgressView({ plan, onToast }: { plan: NutritionistPlan
           <ul className="divide-y divide-line text-sm">
             {wb.map((w) => (
               <li key={w.id} className="py-2">
-                <span className="font-semibold text-cream tabular-nums">{w.date.split('-').reverse().slice(0, 2).join('/')}</span>
+                <span className="font-semibold text-cream tabular-nums">{dm(w.date)}</span>
                 <span className="text-creamMuted"> · {FEELING_LABELS[w.feeling]}</span>
-                {w.note && <p className="text-creamMuted">{w.note}</p>}
+                {w.note && <p className="break-words text-creamMuted">{w.note}</p>}
               </li>
             ))}
           </ul>
         )}
       </section>
-      <section className="card space-y-3 p-4" aria-label="Resumen para el profesional">
-        <h2 className="text-base font-bold text-cream">Compartir / Exportar Resumen para el Médico o Nutricionista 📋</h2>
-        <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-charcoal p-3 font-sans text-xs leading-relaxed text-creamMuted">{summary}</pre>
-        <button type="button" className="btn-primary w-full" onClick={share}>
-          <Share2 size={18} /> Compartir resumen de {range} días
-        </button>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary" onClick={copy}>
-            <Copy size={16} /> Copiar
-          </button>
-          <button type="button" className="btn-secondary" onClick={download}>
-            <Download size={16} /> Descargar
-          </button>
-        </div>
+      <section className="card space-y-2 p-4" aria-label="Tolerancia a las comidas">
+        <h2 className="text-base font-bold text-cream">Tolerancia a las comidas</h2>
+        {tol.length === 0 ? (
+          <p className="text-sm text-creamMuted">Sin molestias anotadas en el período. Si una comida no te cae bien, anotalo desde Hoy.</p>
+        ) : (
+          <ul className="divide-y divide-line text-sm">
+            {tol.map((t) => (
+              <li key={t.id} className="py-2">
+                <span className="font-semibold text-cream tabular-nums">{dm(t.date)}</span>
+                <span className="text-creamMuted">
+                  {' '}
+                  · {t.mealLabel}: {SYMPTOM_LABELS[t.symptom]}
+                </span>
+                {t.note && <p className="break-words text-creamMuted">{t.note}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
+      <DoctorSummaryButton plan={plan} />
       <ClinicalDisclaimer />
     </div>
   );

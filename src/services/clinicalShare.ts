@@ -2,7 +2,7 @@ import { db } from '../db/database';
 import { savePlan } from '../hooks/useClinical';
 import { normalizeTimes } from './medications';
 import { COOKING_METHODS, withCookingSteps } from './planGenerator';
-import type { CookingMethod, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal } from '../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal, ToleranceLog, ToleranceSymptom } from '../types/nutrition';
 
 /**
  * Plan clínico listo para un familiar (v11.1).
@@ -24,11 +24,18 @@ export interface SharedMedication {
   notify: boolean;
 }
 
+export type SharedTolerance = Omit<ToleranceLog, 'id'>;
+
 export interface ClinicalSharePayload {
   kind: typeof CLINICAL_SHARE_KIND;
   v: 1;
-  plan: Pick<NutritionistPlan, 'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'cookingMethods' | 'meals' | 'notes'>;
+  plan: Pick<
+    NutritionistPlan,
+    'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'cookingMethods' | 'authorizedSubstitutions' | 'shoppingChecked' | 'meals' | 'notes'
+  >;
   medications: SharedMedication[];
+  /** Registro de tolerancia ("No cayó bien / Náuseas / Acidez") para que el familiar vea lo mismo. */
+  tolerance: SharedTolerance[];
 }
 
 const GROUPS = new Set<PlanGroup>(['proteina', 'cereal', 'verdura', 'fruta', 'lacteo', 'pan', 'huevo', 'aceite', 'legumbre', 'infusion', 'otro']);
@@ -64,10 +71,39 @@ function cleanMeal(m: unknown, i: number): PlanMeal | null {
   };
 }
 
+const posOpt = (k: string, v: unknown) => (pos(v) ? { [k]: pos(v) } : {});
+function cleanSubstitution(x: unknown): AuthorizedSubstitution | null {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const from = text(r.from, 120);
+  const to = text(r.to, 120);
+  if (!from || !to) return null;
+  return { from, to, ...posOpt('fromGrams', r.fromGrams), ...posOpt('fromMl', r.fromMl), ...posOpt('toGrams', r.toGrams), ...posOpt('toMl', r.toMl) } as AuthorizedSubstitution;
+}
+
+const SYMPTOMS: ToleranceSymptom[] = ['no-cayo-bien', 'nauseas', 'acidez'];
+function cleanTolerance(x: unknown): SharedTolerance | null {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const date = text(r.date, 10);
+  const symptom = r.symptom as ToleranceSymptom;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !SYMPTOMS.includes(symptom) || !text(r.mealId, 20)) return null;
+  const note = text(r.note, 300);
+  return {
+    date,
+    mealId: text(r.mealId, 20),
+    mealLabel: text(r.mealLabel, 60) || 'Comida',
+    dishName: text(r.dishName, 160),
+    symptom,
+    ...(note ? { note } : {}),
+    createdAt: typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0,
+  };
+}
+
 function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
   const r = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
   const meals = (Array.isArray(r.meals) ? r.meals : []).map(cleanMeal).filter((m): m is PlanMeal => !!m).slice(0, 12);
   const allowed = texts(r.allowed);
+  const authorizedSubstitutions = (Array.isArray(r.authorizedSubstitutions) ? r.authorizedSubstitutions : []).map(cleanSubstitution).filter((x): x is AuthorizedSubstitution => !!x).slice(0, 60);
+  const shoppingChecked = texts(r.shoppingChecked, 300).filter((k) => /^\d{4}-\d{2}-\d{2}\|/.test(k));
   const cookingMethods = (Array.isArray(r.cookingMethods) ? r.cookingMethods : []).filter((m): m is CookingMethod => COOKING_METHODS.includes(m as CookingMethod));
   return {
     name: text(r.name, 120) || 'Plan de mi profesional',
@@ -78,6 +114,8 @@ function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
     prohibited: texts(r.prohibited),
     ...(allowed.length ? { allowed } : {}),
     ...(cookingMethods.length ? { cookingMethods } : {}),
+    ...(authorizedSubstitutions.length ? { authorizedSubstitutions } : {}),
+    ...(shoppingChecked.length ? { shoppingChecked } : {}),
     meals,
     ...(text(r.notes, 3000) ? { notes: text(r.notes, 3000) } : {}),
   };
@@ -92,13 +130,14 @@ function cleanMedication(m: unknown): SharedMedication | null {
 }
 
 /** Arma el paquete a compartir: sólo plan + medicamentos activos (nunca perfil ni claves). */
-export function buildClinicalShare(plan: NutritionistPlan, medications: Medication[]): ClinicalSharePayload {
+export function buildClinicalShare(plan: NutritionistPlan, medications: Medication[], tolerance: ToleranceLog[] = []): ClinicalSharePayload {
   return {
     kind: CLINICAL_SHARE_KIND,
     v: 1,
     // Cada comida viaja con su preparación paso a paso (planes viejos sin pasos: se arman acá).
     plan: cleanPlan(withCookingSteps(plan)),
     medications: medications.filter((m) => m.active).map(cleanMedication).filter((m): m is SharedMedication => !!m),
+    tolerance: tolerance.map(cleanTolerance).filter((t): t is SharedTolerance => !!t).slice(-200),
   };
 }
 
@@ -109,7 +148,8 @@ export function parseClinicalShare(raw: unknown): ClinicalSharePayload {
   const plan = cleanPlan(r.plan);
   if (!plan.meals.length) throw new Error('El plan recibido no tiene comidas. Pedile a tu familiar que lo revise y te lo vuelva a enviar.');
   const medications = (Array.isArray(r.medications) ? r.medications : []).map(cleanMedication).filter((m): m is SharedMedication => !!m).slice(0, 40);
-  return { kind: CLINICAL_SHARE_KIND, v: 1, plan, medications };
+  const tolerance = (Array.isArray(r.tolerance) ? r.tolerance : []).map(cleanTolerance).filter((t): t is SharedTolerance => !!t).slice(-200);
+  return { kind: CLINICAL_SHARE_KIND, v: 1, plan, medications, tolerance };
 }
 
 // ---------------------------------------------------------------------------
@@ -188,9 +228,9 @@ const medKey = (m: Pick<SharedMedication, 'name' | 'dose'>) => `${m.name.trim().
  * los medicamentos (nunca borra ninguno ni toca registros pasados) y activa el modo Dieta Recetada.
  * No necesita internet ni API Key.
  */
-export async function importClinicalShare(payload: ClinicalSharePayload, now = Date.now()): Promise<{ planId: number; medsAdded: number; medsUpdated: number }> {
+export async function importClinicalShare(payload: ClinicalSharePayload, now = Date.now()): Promise<{ planId: number; medsAdded: number; medsUpdated: number; toleranceAdded: number }> {
   const clean = parseClinicalShare(payload);
-  return db.transaction('rw', [db.profile, db.nutritionistPlans, db.planDays, db.medications], async () => {
+  return db.transaction('rw', [db.profile, db.nutritionistPlans, db.planDays, db.medications, db.toleranceLogs], async () => {
     const planId = await savePlan({ ...clean.plan, active: true, createdAt: now, updatedAt: now });
     const existing = await db.medications.toArray();
     let medsAdded = 0;
@@ -205,8 +245,17 @@ export async function importClinicalShare(payload: ClinicalSharePayload, now = D
         medsAdded++;
       }
     }
+    // Tolerancia: se suma lo que no esté ya (mismo día, comida, síntoma y nota); nunca se borra nada.
+    let toleranceAdded = 0;
+    for (const t of clean.tolerance) {
+      const same = await db.toleranceLogs.where('date').equals(t.date).filter((x) => x.mealId === t.mealId && x.symptom === t.symptom && (x.note ?? '') === (t.note ?? '')).count();
+      if (!same) {
+        await db.toleranceLogs.add({ ...t });
+        toleranceAdded++;
+      }
+    }
     if (await db.profile.get(1)) await db.profile.update(1, { appMode: 'recetada' });
-    return { planId, medsAdded, medsUpdated };
+    return { planId, medsAdded, medsUpdated, toleranceAdded };
   });
 }
 

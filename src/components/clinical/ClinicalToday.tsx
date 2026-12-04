@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ClipboardList, Droplet, RefreshCw, Undo2 } from 'lucide-react';
+import { ArrowLeftRight, Check, ClipboardList, Droplet, RefreshCw, Undo2 } from 'lucide-react';
 import { db } from '../../db/database';
-import { ensurePlanDay, setDishEaten, swapDayDish } from '../../hooks/useClinical';
+import { ensurePlanDay, setDishEaten, substituteDayItem, swapDayDish } from '../../hooks/useClinical';
+import { eatenDishLiquidsMl, fluidLevel, substitutesFor } from '../../services/clinicalTools';
+import { SafetyCheckCard, SodiumBanner, ToleranceControl } from './ClinicalTools';
 import { FEELING_LABELS } from '../../services/medications';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { MedicationPills, MedicationTodayCard } from './Medication';
 import { CookingGuide, DishIngredients } from './CookingGuide';
-import type { NutritionistPlan, PlanDish, WellbeingFeeling } from '../../types/nutrition';
+import type { FluidKind, NutritionistPlan, PlanDish, WellbeingFeeling } from '../../types/nutrition';
 import { currentTimeHHmm, toDateKey } from '../../utils/helpers';
 
 interface ClinicalTodayProps {
@@ -27,12 +29,14 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds }: ClinicalTodayP
         <h1 className="text-2xl font-extrabold text-cream">Hoy</h1>
         <p className="text-sm text-creamMuted">{longDate}</p>
       </div>
+      {plan && <SodiumBanner plan={plan} />}
       <MedicationPills />
       <MedicationTodayCard onManage={onManageMeds} />
       {plan ? (
         <>
           <PlanTodayCard plan={plan} date={today} />
           <LimitsCard plan={plan} date={today} />
+          <SafetyCheckCard plan={plan} />
         </>
       ) : (
         <section className="card space-y-3 p-4">
@@ -114,7 +118,7 @@ function DishCard({ plan, date, dish, busy, onEat, onSwap }: { plan: Nutritionis
       <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>{dish.name}</p>
       {dish.items.length > 0 ? (
         <>
-          <DishIngredients dish={dish} />
+          {done ? <DishIngredients dish={dish} /> : <SubstitutableIngredients plan={plan} date={date} dish={dish} />}
           {!done && <CookingGuide plan={plan} dish={dish} storageKey={`kcala-pasos-${date}-${dish.mealId}-${dish.seed}`} />}
         </>
       ) : (
@@ -136,53 +140,133 @@ function DishCard({ plan, date, dish, busy, onEat, onSwap }: { plan: Nutritionis
           </>
         )}
       </div>
+      <ToleranceControl date={date} dish={dish} />
     </li>
   );
 }
 
-/** Topes del día: líquidos (con el registro de agua existente) y sal. */
+const amount = (i: { grams?: number; ml?: number }) => (i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : 'según tu plan');
+
+/**
+ * Ingredientes del plato de hoy. Si el profesional dejó un equivalente para un alimento, aparece "Cambiar por
+ * equivalente del médico" con SÓLO esas opciones (nunca el buscador general de alimentos).
+ */
+function SubstitutableIngredients({ plan, date, dish }: { plan: NutritionistPlan; date: string; dish: PlanDish }) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <ul className="mt-1 space-y-1 text-sm text-creamMuted" aria-label={`Ingredientes de ${dish.mealLabel}`}>
+      {dish.items.map((i, k) => {
+        const options = substitutesFor(i, plan);
+        return (
+          <li key={k}>
+            <div className="flex justify-between gap-2 tabular-nums">
+              <span className="min-w-0 break-words">
+                {i.food}
+                {i.substitutedFrom && <span className="text-xs text-golden"> (equivalente de {i.substitutedFrom.food})</span>}
+              </span>
+              <span className="shrink-0 font-semibold text-cream">{amount(i)}</span>
+            </div>
+            {options.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={open === k}
+                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-golden"
+                onClick={() => setOpen(open === k ? null : k)}
+              >
+                <ArrowLeftRight size={14} /> Cambiar por equivalente del médico
+              </button>
+            )}
+            {open === k && (
+              <div className="mb-1 flex flex-wrap gap-2" role="group" aria-label={`Equivalentes de ${i.food}`}>
+                {options.map((o) => (
+                  <button
+                    key={`${o.subIndex}-${o.food}`}
+                    type="button"
+                    className="chip chip-off min-h-[44px] max-w-full whitespace-normal break-words text-left"
+                    onClick={async () => {
+                      await substituteDayItem(plan, date, dish.mealId, k, o);
+                      setOpen(null);
+                    }}
+                  >
+                    {o.subIndex < 0 ? '↩ Volver a ' : ''}
+                    {o.food} · {amount(o)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const FLUID_KINDS: { id: FluidKind; label: string }[] = [
+  { id: 'agua', label: 'Agua' },
+  { id: 'mate', label: 'Mate' },
+  { id: 'te', label: 'Té' },
+  { id: 'infusion', label: 'Infusión' },
+  { id: 'caldo', label: 'Caldo' },
+];
+
+/**
+ * Líquidos del día con el tope del profesional (reemplaza la meta de hidratación estándar): suma agua, mate, té,
+ * infusiones y caldos anotados acá más los líquidos (ml) de las comidas del plan ya marcadas como comidas.
+ */
 function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   const water = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
-  if (!plan.maxLiquidsMl && !plan.noAddedSalt && !plan.sodiumMg) return null;
-  const ml = (water ?? []).reduce((a, w) => a + w.ml, 0);
+  const day = useLiveQuery(() => db.planDays.where('date').equals(date).first(), [date]);
+  const [kind, setKind] = useState<FluidKind>('agua');
   const max = plan.maxLiquidsMl;
-  const over = !!max && ml > max;
-  const add = (n: number) => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n });
+  if (!max) return null;
+  const logs = water ?? [];
+  const fromMeals = day && day.planId === plan.id ? eatenDishLiquidsMl(day.dishes) : 0;
+  const ml = logs.reduce((a, w) => a + w.ml, 0) + fromMeals;
+  const level = fluidLevel(ml, max);
+  const last = logs.reduce<(typeof logs)[number] | null>((a, w) => (!a || (w.id ?? 0) > (a.id ?? 0) ? w : a), null);
+  const add = (n: number) => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind });
   return (
-    <section className="card space-y-3 p-4" aria-label="Topes del día">
-      <h2 className="text-base font-bold text-cream">Topes del día</h2>
-      {max ? (
-        <div>
-          <div className="flex items-baseline justify-between gap-2 text-sm">
-            <span className="flex items-center gap-1.5 font-semibold text-cream">
-              <Droplet size={16} className="text-golden" /> Líquidos
-            </span>
-            <span className={`tabular-nums ${over ? 'font-bold text-amber-300' : 'text-creamMuted'}`}>
-              {ml} / {max} ml máx.
-            </span>
-          </div>
-          <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemax={max} aria-label="Líquidos del día">
-            <div className={`h-full rounded-full ${over ? 'bg-[#D97706]' : 'bg-golden'}`} style={{ width: `${Math.min(100, (ml / max) * 100)}%` }} />
-          </div>
-          {over ? (
-            <p className="mt-1 text-xs font-semibold text-amber-300">Superaste el tope de líquidos que indicó tu profesional.</p>
-          ) : (
-            <p className="mt-1 text-xs text-creamMuted">Te quedan {max - ml} ml (incluye agua, infusiones, sopas y leche).</p>
-          )}
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {[100, 200, 250].map((n) => (
-              <button key={n} type="button" className="chip chip-off min-h-[44px] justify-center" onClick={() => add(n)}>
-                +{n} ml
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {(plan.noAddedSalt || plan.sodiumMg) && (
-        <p className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
-          🧂 {plan.noAddedSalt ? 'Sin sal agregada' : 'Sal controlada'}
-          {plan.sodiumMg ? ` · sodio máx. ${plan.sodiumMg} mg/día` : ''}. Evitá caldos en cubo, fiambres y snacks salados.
+    <section className="card space-y-3 p-4" aria-label="Líquidos del día">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-base font-bold text-cream">
+          <Droplet size={18} className="text-golden" /> Líquidos del día
+        </h2>
+        <span className={`text-sm tabular-nums ${level === 'ok' ? 'text-creamMuted' : 'font-bold text-amber-300'}`}>
+          {ml} / {max} ml máx.
+        </span>
+      </div>
+      <div className="h-3 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={max} aria-label="Líquidos del día">
+        <div className={`h-full rounded-full ${level === 'tope' ? 'bg-red-500' : level === 'cerca' ? 'bg-[#D97706]' : 'bg-golden'}`} style={{ width: `${Math.min(100, (ml / max) * 100)}%` }} />
+      </div>
+      {level === 'tope' ? (
+        <p role="alert" className="rounded-xl border border-red-400 bg-red-500/15 px-3 py-2 text-sm font-bold text-cream">
+          🚫 Llegaste al tope de líquidos que indicó tu profesional{ml > max ? ` (te pasaste ${ml - max} ml)` : ''}. No tomes más hoy sin consultarlo.
         </p>
+      ) : level === 'cerca' ? (
+        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-400/15 px-3 py-2 text-sm font-bold text-cream">
+          ⚠️ Estás cerca del tope: te quedan {max - ml} ml para todo el día.
+        </p>
+      ) : (
+        <p className="text-xs text-creamMuted">Te quedan {max - ml} ml. Cuenta agua, mate, té, infusiones y caldos{fromMeals ? ` (incluye ${fromMeals} ml de comidas del plan)` : ''}.</p>
+      )}
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Qué tomaste">
+        {FLUID_KINDS.map((f) => (
+          <button key={f.id} type="button" role="radio" aria-checked={kind === f.id} className={`chip min-h-[44px] ${kind === f.id ? 'chip-on' : 'chip-off'}`} onClick={() => setKind(f.id)}>
+            {f.label}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {[100, 200, 250].map((n) => (
+          <button key={n} type="button" className="btn-secondary min-h-[48px] px-1 text-sm" onClick={() => add(n)}>
+            +{n} ml
+          </button>
+        ))}
+      </div>
+      {last?.id != null && (
+        <button type="button" className="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-creamMuted" onClick={() => db.waterLogs.delete(last.id!)}>
+          <Undo2 size={14} /> Quitar lo último ({last.ml} ml)
+        </button>
       )}
     </section>
   );

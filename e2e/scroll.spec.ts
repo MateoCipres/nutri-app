@@ -37,7 +37,7 @@ async function expectOneFingerScroll(context: BrowserContext, page: Page, where:
 const tab = (page: Page, name: string) => page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('button', { name, exact: true });
 
 /** Enlace de plan clínico como el que manda un familiar por WhatsApp (formato "j": JSON sin comprimir). */
-function familyLink(): string {
+function familyLink(extra: Record<string, unknown> = {}): string {
   const comp = (group: string, label: string, grams?: number, ml?: number) => ({ group, label, ...(grams ? { grams } : {}), ...(ml ? { ml } : {}) });
   const payload = {
     kind: 'kcala-plan-clinico',
@@ -55,6 +55,7 @@ function familyLink(): string {
         { id: 'm4', label: 'Merienda', time: '17:00', components: [comp('lacteo', 'Yogur descremado', 200), comp('fruta', 'Fruta', 150)] },
         { id: 'm5', label: 'Cena', time: '21:00', components: [comp('proteina', 'Pollo o pescado', 120), comp('verdura', 'Verduras', 200), comp('cereal', 'Guarnición', 100)] },
       ],
+      ...extra,
     },
     medications: [
       { name: 'Enalapril', dose: '10 mg', times: ['08:00', '20:00'], notify: false },
@@ -199,4 +200,105 @@ test('Dieta Recetada: ingredientes, aviso de restricciones y "Cómo cocinarlo pa
       expect(await overflowOffenders(page), `${name} · texto ${size}`).toEqual([]);
     }
   }
+});
+
+/** Plan con lista blanca y reemplazos del médico, para las herramientas de Dieta Recetada. */
+const TOOLS_PLAN = {
+  sodiumMg: 1500,
+  allowed: ['Leche descremada', 'Pan sin sal', 'Manzana', 'Pechuga de pollo', 'Merluza', 'Arroz blanco', 'Zapallo', 'Zanahoria', 'Yogur descremado', 'Aceite de oliva'],
+  authorizedSubstitutions: [{ from: 'Pechuga de pollo', fromGrams: 120, to: 'Merluza', toGrams: 120 }],
+};
+
+test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer esto?, líquidos y resumen para el médico; sin desbordes a 360 px', async ({ context, page }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openApp(page, familyLink(TOOLS_PLAN));
+  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+
+  // Sodio fijo arriba de Hoy.
+  await expect(page.getByRole('note', { name: 'Restricción de sal' })).toContainText('🧂 Sin sal agregada');
+
+  // Semáforo offline: los 3 estados.
+  const safety = page.getByRole('region', { name: '¿Puede comer esto?' });
+  const box = safety.getByRole('searchbox');
+  await box.fill('zapallo');
+  await expect(safety.getByRole('status')).toHaveAttribute('data-status', 'permitido');
+  await expect(safety.getByRole('status')).toContainText('🟢 Permitido en la receta');
+  await box.fill('caldo en cubos');
+  await expect(safety.getByRole('status')).toHaveAttribute('data-status', 'prohibido');
+  await expect(safety.getByRole('status')).toContainText(/Alto en sodio/);
+  await box.fill('palta');
+  await expect(safety.getByRole('status')).toContainText('No lo agregues sin consultar al médico.');
+
+  // Líquidos: +250 ml de mate suma al medidor; el tope avisa.
+  const fluids = page.getByRole('region', { name: 'Líquidos del día' });
+  await fluids.getByRole('radio', { name: 'Mate' }).click();
+  await fluids.getByRole('button', { name: '+250 ml' }).click();
+  await expect(fluids).toContainText('250 / 1200 ml máx.');
+  for (let k = 0; k < 3; k++) await fluids.getByRole('button', { name: '+250 ml' }).click();
+  await expect(fluids.getByRole('alert')).toContainText('cerca del tope');
+  await fluids.getByRole('button', { name: '+200 ml' }).click();
+  await expect(fluids.getByRole('alert')).toContainText('Llegaste al tope');
+
+  // Reemplazo del médico: sólo la opción autorizada (nada de buscador de alimentos).
+  const swap = page.getByRole('button', { name: 'Cambiar por equivalente del médico' }).first();
+  await swap.click();
+  const group = page.getByRole('group', { name: /Equivalentes de/ }).first();
+  await expect(group.getByRole('button')).toHaveCount(1);
+  await expect(page.getByRole('searchbox', { name: /Buscar alimento/i })).toHaveCount(0);
+  await group.getByRole('button').click();
+  await expect(page.getByText(/\(equivalente de /).first()).toBeVisible();
+
+  // Tolerancia en una comida.
+  await page.getByRole('button', { name: /¿No cayó bien\?/ }).first().click();
+  await page.getByRole('radio', { name: 'Acidez' }).click();
+  await page.getByRole('textbox', { name: 'Nota breve' }).fill('ardor leve');
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(page.getByText('😣 Acidez — ardor leve')).toBeVisible();
+
+  for (const size of ['Normal', 'Grande']) {
+    await tab(page, 'Perfil').click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await tab(page, 'Hoy').click();
+    await page.waitForTimeout(300);
+    expect(await overflowOffenders(page), `Hoy con herramientas · ${size}`).toEqual([]);
+
+    // Recetas → Lista de compras (7 días).
+    await tab(page, 'Recetas').click();
+    await page.getByRole('button', { name: /Lista de compras \(7 días\)/ }).click();
+    const sheet = page.getByRole('dialog', { name: 'Lista de compras (7 días)' });
+    await expect(sheet.getByRole('region', { name: 'Carnes y proteínas' })).toBeVisible();
+    await expect(sheet.getByRole('note')).toContainText('No comprar: embutidos, fiambres, banana');
+    const firstItem = sheet.getByRole('checkbox').first();
+    if (!(await firstItem.isChecked())) await firstItem.check();
+    await expect(firstItem).toBeChecked();
+    expect(await overflowOffenders(page), `Lista de compras · ${size}`).toEqual([]);
+    await sheet.getByRole('button', { name: 'Copiar lista para WhatsApp 📲' }).click();
+    await expect(sheet.getByRole('status')).toContainText('Lista copiada');
+    await sheet.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(sheet).toBeHidden();
+    expect(await overflowOffenders(page), `Recetas con herramientas · ${size}`).toEqual([]);
+
+    // Progreso → Resumen para el médico (7/14/30 días).
+    await tab(page, 'Progreso').click();
+    await page.getByRole('button', { name: /Resumen para el médico/ }).click();
+    const summary = page.getByRole('dialog', { name: 'Resumen para el médico' });
+    await summary.getByRole('tab', { name: '30 días' }).click();
+    await expect(summary.getByTestId('doctor-summary')).toContainText('últimos 30 días');
+    await expect(summary.getByTestId('doctor-summary')).toContainText('Medicación por horario');
+    await expect(summary.getByTestId('doctor-summary')).toContainText(/Acidez \(ardor leve\)/);
+    await expect(summary.getByRole('link', { name: /Enviar por WhatsApp/ })).toHaveAttribute('href', /^https:\/\/wa\.me\/\?text=Resumen%20KCALA/);
+    expect(await overflowOffenders(page), `Resumen para el médico · ${size}`).toEqual([]);
+    await summary.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(summary).toBeHidden();
+  }
+
+  // La marca de comprado quedó guardada en IndexedDB y el scroll con 1 dedo sigue andando tras las hojas.
+  await tab(page, 'Perfil').click();
+  await expect(page.getByRole('button', { name: /Resumen para el médico/ })).toBeVisible();
+  await page.getByRole('button', { name: /Lista de compras \(7 días\)/ }).click();
+  const again = page.getByRole('dialog', { name: 'Lista de compras (7 días)' });
+  await expect(again.getByRole('checkbox').first()).toBeChecked();
+  await again.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(again).toBeHidden();
+  await expectOneFingerScroll(context, page, 'Perfil tras las herramientas');
 });

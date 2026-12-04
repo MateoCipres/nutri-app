@@ -16,8 +16,9 @@ export const whatsappShareText = (url: string) =>
  */
 export function ClinicalShareActions({ plan, compact = false }: { plan: NutritionistPlan; compact?: boolean }) {
   const meds = useLiveQuery(() => db.medications.toArray(), []);
+  const tolerance = useLiveQuery(() => db.toleranceLogs.toArray(), []);
   const [url, setUrl] = useState<string | null>(null);
-  const payload = meds ? buildClinicalShare(plan, meds) : null;
+  const payload = meds && tolerance ? buildClinicalShare(plan, meds, tolerance) : null;
   const json = payload ? JSON.stringify(payload, null, 2) : '';
 
   useEffect(() => {
