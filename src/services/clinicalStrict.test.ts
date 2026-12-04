@@ -90,12 +90,12 @@ describe('Lista blanca + lista negra: cero invención', () => {
       const date = shiftDateKey('2026-12-01', k);
       const day = generateDay({ ...RENAL, id: 1 }, date, history);
       day.forEach(checkDish);
-      checkDish(swapDish(RENAL, RENAL.meals[1], day[1], day, history));
+      checkDish(swapDish(RENAL, RENAL.meals[1], day.find((x) => x.mealId === RENAL.meals[1].id)!, day, history));
       history.push(day);
     }
     for (const meal of RENAL.meals) ideasFor(RENAL, meal, 3, 2).forEach(checkDish);
     // Las proteínas genéricas ("Carne magra") rotan sólo entre las permitidas no prohibidas.
-    const prots = new Set(history.map((d) => d[1].items[0].food));
+    const prots = new Set(history.map((d) => d.find((x) => x.mealId === RENAL.meals[1].id)!.items[0].food));
     expect([...prots].sort()).toEqual(['Merluza', 'Pavo', 'Pechuga de pollo']);
   });
 
@@ -178,7 +178,7 @@ describe('Cómo cocinarlo paso a paso 👨‍🍳', () => {
     expect(full.meals[3].cookingSteps).toEqual(['Hervir el pollo 20 minutos.', 'Servir con las verduras hervidas.']);
     expect(full.meals[1].cookingStepsSource).toBe('kcala');
     const day = generateDay({ ...full, id: 1 }, '2026-12-04', []);
-    expect(dishCookingSteps(full, day[3])).toEqual(['Hervir el pollo 20 minutos.', 'Servir con las verduras hervidas.']);
+    expect(dishCookingSteps(full, day.find((d) => d.mealId === 'm4')!)).toEqual(['Hervir el pollo 20 minutos.', 'Servir con las verduras hervidas.']);
   });
 
   it('la lectura de la indicación trae pasos para cada comida (y copia los del profesional)', () => {

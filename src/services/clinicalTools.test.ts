@@ -292,8 +292,8 @@ describe('Compartir con un familiar: viajan todos los campos nuevos, nunca la AP
   });
 });
 
-describe('IndexedDB v12', () => {
-  it('suma sólo la tabla de tolerancia: los datos de v11 quedan intactos', async () => {
+describe('IndexedDB v13', () => {
+  it('suma sólo las tablas de tolerancia (v12) y favoritos (v13): los datos de v11 quedan intactos', async () => {
     db.close();
     await Dexie.delete('nutri-app');
     // Base vieja con el esquema exacto hasta v11 (la misma clase sin la v12).
@@ -304,10 +304,12 @@ describe('IndexedDB v12', () => {
     await old.table('weightLogs').add({ date: '2026-12-01', weightKg: 80 });
     old.close();
     await db.open();
-    expect(db.verno).toBe(12);
+    expect(db.verno).toBe(13);
     expect(await db.waterLogs.toArray()).toEqual([{ id: 1, date: '2026-12-01', time: '09:00', ml: 250 }]);
     expect(await db.weightLogs.count()).toBe(1);
     expect(await db.toleranceLogs.count()).toBe(0);
+    expect(await db.planFavorites.count()).toBe(0);
     expect(BACKUP_TABLES).toContain('toleranceLogs');
+    expect(BACKUP_TABLES).toContain('planFavorites');
   });
 });

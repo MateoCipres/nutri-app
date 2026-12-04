@@ -134,7 +134,7 @@ const GROUP_KEYWORDS: [PlanGroup, RegExp][] = [
   ['fruta', /fruta|manzana|pera|banana|naranja|durazno|mandarina/],
   ['verdura', /verdura|vegetal|hortaliza|ensalada|zapall|zanahoria|acelga|espinaca|brocoli|chaucha|calabaza|berenjena|remolacha|lechuga|tomate|coliflor|zucchini/],
   ['cereal', /cereal|fideo|pasta|arroz|polenta|papa|batata|quinoa|guarnicion|farinacio|harina/],
-  ['proteina', /proteina|carne|pollo|pescado|merluza|abadejo|atun|salmon|lenguado|trucha|brotola|cerdo|pavo|pavita|\bave\b|vacuna/],
+  ['proteina', /proteina|milanesa|carne|pollo|pescado|merluza|abadejo|atun|salmon|lenguado|trucha|brotola|cerdo|pavo|pavita|\bave\b|vacuna/],
   ['infusion', /infusion|\bte\b|mate|cafe/],
 ];
 
@@ -350,13 +350,21 @@ export function cookingRestrictions(plan: Pick<NutritionistPlan, 'noAddedSalt' |
 type CookRules = Pick<NutritionistPlan, 'noAddedSalt' | 'prohibited' | 'cookingMethods'> & Partial<Pick<NutritionistPlan, 'processingRules' | 'foodGuide' | 'includeModeration' | 'allowedSeasonings' | 'proteinPortion'>>;
 
 const joinOr = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} u ${xs[xs.length - 1]}` : (xs[0] ?? ''));
+export const joinY = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : (xs[0] ?? ''));
 
-export function buildCookingSteps(items: StepItem[], method: CookingMethod, plan: CookRules): string[] {
+export function buildCookingSteps(items: StepItem[], method: CookingMethod, plan: CookRules, chosenSeasonings?: string[]): string[] {
   const methods = dishMethods(plan, items);
   const m: CookingMethod = methods.includes(method) ? method : methods[0];
-  // Condimentos: SÓLO los que la guía permite por escrito ("Mejor elección" de sal / condimentos).
-  const seasonings = guideSeasonings(plan).map(low);
-  const extra = seasonings.length
+  // Condimentos: SÓLO los que la guía permite por escrito ("Mejor elección" de sal / condimentos). Si el plato eligió
+  // algunos (recetario, armador), sólo esos, y siempre dentro de los de la guía.
+  const allowedSeas = guideSeasonings(plan);
+  const seasonings = (chosenSeasonings ? chosenSeasonings.filter((x) => inList(x, allowedSeas)) : allowedSeas).map(low);
+  const own = !!chosenSeasonings;
+  const extra = own
+    ? plan.noAddedSalt
+      ? 'sin sal'
+      : 'sin agregar nada que no esté en tu plan'
+    : seasonings.length
     ? `${plan.noAddedSalt ? 'sin sal; si querés' : 'si querés'}, condimentá solo con ${joinOr(seasonings)} (lo que permite tu guía)`
     : plan.noAddedSalt
       ? 'sin agregar sal ni ningún otro condimento'
@@ -450,6 +458,16 @@ export function buildCookingSteps(items: StepItem[], method: CookingMethod, plan
         steps.push(`Prepará ${f} tal como te lo indicó tu profesional.`);
     }
   }
+  if (own) {
+    // Condimentos del plato (elegidos de la guía): un paso propio, antes del aceite en crudo.
+    const line = seasonings.length
+      ? `Condimentá solo con ${joinY(seasonings)} (de tu guía)${plan.noAddedSalt ? ', sin sal' : ''}.`
+      : plan.noAddedSalt
+        ? 'No agregues sal ni ningún otro condimento.'
+        : '';
+    const oil = steps.findIndex((x) => x.startsWith('Al servir, agregá'));
+    if (line) steps.splice(oil >= 0 ? oil : steps.length, 0, line);
+  }
   steps.push('Serví todo junto y no agregues nada que no figure en tu plan.');
   return steps;
 }
@@ -457,9 +475,10 @@ export function buildCookingSteps(items: StepItem[], method: CookingMethod, plan
 /** Pasos de un plato del día (los concretos del alimento elegido), o los que escribió el profesional para esa comida. */
 export function dishCookingSteps(plan: CookRules & Pick<NutritionistPlan, 'meals'>, dish: PlanDish): string[] {
   const meal = plan.meals.find((m) => m.id === dish.mealId);
-  if (meal?.cookingStepsSource === 'profesional' && meal.cookingSteps?.length) return withProcessing(plan, dish.items, meal.cookingSteps);
+  // Un plato armado a mano tiene sus propios ingredientes: los pasos se arman con ellos (nunca los de otra receta).
+  if (!dish.custom && meal?.cookingStepsSource === 'profesional' && meal.cookingSteps?.length) return withProcessing(plan, dish.items, meal.cookingSteps);
   const method = dish.method ?? COOKING_METHODS.find((m) => dish.name.includes(m)) ?? allowedMethods(plan)[0];
-  return buildCookingSteps(dish.items, method, plan);
+  return buildCookingSteps(dish.items, method, plan, dish.seasonings);
 }
 
 /**
@@ -505,11 +524,32 @@ export function withCookingSteps<T extends CookRules & Pick<NutritionistPlan, 'a
 export function generateDay(plan: NutritionistPlan, date: string, recentDays: PlanDish[][]): PlanDish[] {
   const recentFoods = new Set(recentDays.slice(-3).flatMap((d) => d.flatMap((dish) => dish.items.map((i) => i.food))));
   const todayFoods = new Set<string>();
-  return plan.meals.map((meal, idx) => {
-    const dish = generateDish(plan, meal, seedFor(date, idx + 1), { recentFoods, todayFoods });
+  return effectiveMeals(plan).map((meal) => {
+    // Semilla por la posición en el plan (la colación agregada usa otra), así el menú de siempre no cambia.
+    const idx = plan.meals.indexOf(meal);
+    const dish = generateDish(plan, meal, seedFor(date, idx >= 0 ? idx + 1 : 50), { recentFoods, todayFoods });
     dish.items.forEach((i) => todayFoods.add(i.food));
-    return dish;
+    // Sólo la colación que suma KCALA es opcional; una colación indicada por el médico cuenta como cualquier comida.
+    return meal.id === SNACK_MEAL_ID && !plan.meals.includes(meal) ? { ...dish, optional: true } : dish;
   });
+}
+
+/**
+ * Pone al día un menú ya guardado sin tocar lo que hay: suma las comidas nuevas (la colación) en su lugar y saca la
+ * colación sólo si la persona la quitó y no la había comido. null = no hay nada que cambiar.
+ */
+export function mergeDay(plan: NutritionistPlan, date: string, dishes: PlanDish[], recentDays: PlanDish[][]): PlanDish[] | null {
+  const meals = effectiveMeals(plan);
+  const ids = new Set(meals.map((m) => m.id));
+  const kept = dishes.filter((d) => ids.has(d.mealId) || !d.optional || d.eatenAt);
+  const missing = meals.filter((m) => !kept.some((d) => d.mealId === m.id));
+  if (!missing.length && kept.length === dishes.length) return null;
+  const fresh = generateDay(plan, date, recentDays);
+  const order = (id: string) => {
+    const i = meals.findIndex((m) => m.id === id);
+    return i >= 0 ? i : meals.length;
+  };
+  return [...kept, ...fresh.filter((d) => missing.some((m) => m.id === d.mealId))].sort((a, b) => order(a.mealId) - order(b.mealId));
 }
 
 /** "Cambiar plato 🔄": otro plato para la misma comida, distinto del actual. */
@@ -520,19 +560,180 @@ export function swapDish(plan: NutritionistPlan, meal: PlanMeal, current: PlanDi
   return generateDish(plan, meal, (current.seed * 31 + 7) >>> 0, { recentFoods, todayFoods, avoid });
 }
 
-/** Ideas para la pestaña Recetas: n combinaciones distintas para una comida. */
-export function ideasFor(plan: NutritionistPlan, meal: PlanMeal, n: number, salt: number): PlanDish[] {
-  const out: PlanDish[] = [];
-  const used = new Set<string>();
-  for (let i = 0; out.length < n && i < n * 6; i++) {
-    const avoid = new Set(out.flatMap((d) => d.items.map((x) => x.food)));
-    const d = generateDish(plan, meal, seedFor(`${meal.id}-${salt}`, i), { recentFoods: new Set(), avoid });
-    if (!used.has(d.name)) {
-      used.add(d.name);
-      out.push(d);
-    }
+// ---------------------------------------------------------------------------
+// Colación y recetario clínico (v11.5)
+// ---------------------------------------------------------------------------
+
+export const SNACK_MEAL_ID = 'colacion';
+export const SNACK_LABEL = 'Colación (media mañana)';
+const SNACK_GROUPS: PlanGroup[] = ['fruta', 'pan', 'infusion'];
+const isSnackLabel = (label: string) => /colacion|media manana/.test(normalizeText(label));
+export const isSnackMeal = (m: Pick<PlanMeal, 'id' | 'label'>) => m.id === SNACK_MEAL_ID || isSnackLabel(m.label);
+
+/** Colación de media mañana armada sólo con lo autorizado (fruta, pan/galletitas, infusión). null si no hay nada. */
+export function snackMeal(plan: Pick<NutritionistPlan, 'prohibited' | 'allowed'> & Partial<Pick<NutritionistPlan, 'foodGuide' | 'includeModeration'>>): PlanMeal | null {
+  const terms = parseProhibited(plan.prohibited);
+  const components = templateComponents(SNACK_GROUPS, terms, plan.allowed ?? [])
+    .filter((c) => c.group !== 'otro')
+    .map((c) => (c.options ? { ...c, options: c.options.filter((o) => !isModerationOnly(plan, o, c.group)) } : c))
+    .filter((c) => (c.options ? c.options.length > 0 : !isModerationOnly(plan, c.label, c.group)))
+    .map((c) => (c.options?.length === 1 ? { group: c.group, label: c.options[0] } : c));
+  return components.length ? { id: SNACK_MEAL_ID, label: SNACK_LABEL, time: '10:30', components } : null;
+}
+
+/**
+ * Comidas del día: las del plan + la colación de media mañana entre Desayuno y Almuerzo (opcional: no se suma si el
+ * plan ya tiene una colación, si la persona la sacó o si no hay ningún alimento autorizado para armarla).
+ */
+export function effectiveMeals(plan: NutritionistPlan): PlanMeal[] {
+  if (plan.snack === false || plan.meals.some((m) => isSnackMeal(m))) return plan.meals;
+  const snack = snackMeal(plan);
+  if (!snack) return plan.meals;
+  const breakfast = plan.meals.findIndex((m) => /desayuno/.test(normalizeText(m.label)));
+  const later = plan.meals.findIndex((m) => !!m.time && m.time > '10:30');
+  const at = breakfast >= 0 ? breakfast + 1 : later >= 0 ? later : plan.meals.length;
+  return [...plan.meals.slice(0, at), snack, ...plan.meals.slice(at)];
+}
+
+export type DishFilter = 'pollo' | 'carne' | 'pescado' | 'pastas' | 'sin-carne';
+export const DISH_FILTERS: { id: DishFilter; label: string }[] = [
+  { id: 'pollo', label: 'Pollo' },
+  { id: 'carne', label: 'Carne' },
+  { id: 'pescado', label: 'Pescado' },
+  { id: 'pastas', label: 'Pastas/Arroz' },
+  { id: 'sin-carne', label: 'Sin carne' },
+];
+
+/** Etiquetas para filtrar el recetario: qué proteína y qué guarnición tiene el plato. */
+export function dishTags(dish: Pick<PlanDish, 'items'>): DishFilter[] {
+  const foods = dish.items.map((i) => normalizeText(i.food)).join(' | ');
+  const tags: DishFilter[] = [];
+  if (/pollo|pavo|pavita|\bave\b|gallina/.test(foods)) tags.push('pollo');
+  if (/carne|vacun|cerdo|lomo|bife|nalga|peceto|cuadril|cordero|ternera|bola de lomo/.test(foods)) tags.push('carne');
+  if (FISH.test(foods)) tags.push('pescado');
+  if (/fideo|pasta|arroz|polenta|semola|noqui|tallarin|cuscus|quinoa/.test(foods)) tags.push('pastas');
+  if (!tags.some((t) => t === 'pollo' || t === 'carne' || t === 'pescado')) tags.push('sin-carne');
+  return tags;
+}
+
+export const dishTip = (plan: PlanRules) => [plan.noAddedSalt ? 'Sin sal agregada.' : '', 'No agregues nada que no figure en tu plan.', 'Pesá las porciones como indica tu plan.'].filter(Boolean).join(' ');
+export const METHOD_ORDER: CookingMethod[] = ['a la plancha', 'al horno', 'al vapor', 'hervido'];
+const PROTEIN_GROUPS = new Set<PlanGroup>(['proteina', 'huevo', 'legumbre']);
+
+/** Nombre claro del plato: "Pollo sin piel a la plancha con limón y orégano + arroz blanco, zapallito y zanahoria". */
+export function catalogName(items: PlanDishItem[], method: CookingMethod | undefined, seasonings: string[]): string {
+  const prot = items.find((i) => PROTEIN_GROUPS.has(i.group));
+  const sides = items.filter((i) => i !== prot && i.group !== 'aceite').map((i) => lowerFirst(i.food));
+  const seas = seasonings.length ? ` con ${joinY(seasonings.map(lowerFirst))}` : '';
+  if (prot) {
+    const how = prot.group === 'huevo' ? ' duro' : prot.group === 'proteina' && method ? ` ${method}` : '';
+    return `${capitalize(prot.food)}${how}${seas}${sides.length ? ` + ${joinY(sides)}` : ''}`;
   }
-  return out;
+  const all = items.filter((i) => i.group !== 'aceite').map((i, k) => (k ? lowerFirst(i.food) : capitalize(i.food)));
+  return `${all.join(' + ')}${seas}`;
+}
+
+/**
+ * Recetario de una comida, determinístico y 100 % con lo autorizado: Almuerzo/Cena rota cada proteína de "Mejor
+ * elección" (y huevo/legumbre si están autorizados) con cada cereal/pasta, 2 verduras, el aceite y 2–3 condimentos de
+ * la guía (hasta 12 platos); Desayuno/Merienda/Colación combina sus componentes (hasta 8). Nada "Con moderación" salvo
+ * que la persona lo active; nada de "Limitar o evitar" ni prohibido.
+ */
+export function mealCatalog(plan: NutritionistPlan, meal: PlanMeal): PlanDish[] {
+  const prohibited = parseProhibited(plan.prohibited);
+  const comps = meal.components
+    .map((c) => ({ c, opts: dishOptions(plan, c, prohibited).map((o) => o.name) }))
+    .filter((x) => x.opts.length);
+  if (!comps.length) return [];
+  const seasonings = guideSeasonings(plan).filter((x) => !isProhibited(x, inferTags(x), prohibited)).map(capitalize);
+  const protIdx = comps.findIndex((x) => x.c.group === 'proteina' || x.c.group === 'legumbre');
+  const isMain = protIdx >= 0;
+  const target = isMain ? 12 : 8;
+  const tip = dishTip(plan);
+  const out: PlanDish[] = [];
+  const seen = new Set<string>();
+  const push = (items: PlanDishItem[], seed: number, rot: number) => {
+    if (!items.length) return;
+    const methods = dishMethods(plan, items);
+    const ordered = METHOD_ORDER.filter((m) => methods.includes(m));
+    const method = isMain ? ordered[rot % ordered.length] : undefined;
+    let seas: string[] = [];
+    if (isMain && seasonings.length) {
+      const count = Math.min(seasonings.length, seasonings.length >= 3 ? 2 + (rot % 2) : seasonings.length);
+      for (let t = 0; seas.length < count && t < seasonings.length * 2; t++) {
+        const s = seasonings[(seed * 2 + rot + t * 3) % seasonings.length];
+        if (!seas.includes(s)) seas.push(s);
+      }
+    }
+    const name = catalogName(items, method, seas);
+    const key = normalizeText(name);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ mealId: meal.id, mealLabel: meal.label, time: meal.time, name, items, tip, seed: seed + 1, ...(method ? { method } : {}), ...(seas.length ? { seasonings: seas } : {}) });
+  };
+
+  if (isMain) {
+    const pc = comps[protIdx].c;
+    const pool: { food: string; group: PlanGroup }[] = comps[protIdx].opts.map((food) => ({ food, group: pc.group }));
+    // Huevo y legumbres de "Mejor elección" también son proteína de un plato principal ("Sin carne").
+    for (const g of ['huevo', 'legumbre'] as PlanGroup[]) {
+      if (pool.some((p) => p.group === g)) continue;
+      for (const f of allowedPool(plan.allowed, g, prohibited).filter((f) => !isModerationOnly(plan, f, g))) pool.push({ food: capitalize(f), group: g });
+    }
+    for (let i = 0; out.length < target && i < target * 8; i++) {
+      const p = pool[i % pool.length];
+      const round = Math.floor(i / pool.length);
+      const items: PlanDishItem[] = [];
+      comps.forEach(({ c, opts }, k) => {
+        if (k === protIdx) {
+          items.push({ group: p.group, label: c.label, food: p.food, ...(p.group === c.group && c.grams ? { grams: c.grams } : {}) });
+          return;
+        }
+        if (c.group === 'verdura' && opts.length >= 2) {
+          const j = (i + round) % opts.length;
+          const half = c.grams ? { grams: Math.round(c.grams / 2) } : {};
+          items.push({ group: c.group, label: c.label, food: opts[j], ...half }, { group: c.group, label: c.label, food: opts[(j + 1) % opts.length], ...half });
+          return;
+        }
+        items.push({ group: c.group, label: c.label, food: opts[(i + round * (k + 1)) % opts.length], ...(c.grams ? { grams: c.grams } : {}), ...(c.ml ? { ml: c.ml } : {}) });
+      });
+      push(items, i, i + round);
+    }
+  } else {
+    // Todas las combinaciones de los componentes; si son pocas, también con menos componentes.
+    const combos: number[][] = [[]];
+    for (const { opts } of comps) {
+      const next: number[][] = [];
+      for (const prev of combos) for (let j = 0; j < opts.length; j++) next.push([...prev, j]);
+      combos.splice(0, combos.length, ...next.slice(0, 64));
+    }
+    const ordered = combos.map((combo, n) => ({ combo, n })).sort((a, b) => (a.n % 7) - (b.n % 7) || a.n - b.n);
+    ordered.forEach(({ combo }, n) =>
+      push(
+        comps.map(({ c, opts }, k) => ({ group: c.group, label: c.label, food: opts[combo[k]], ...(c.grams ? { grams: c.grams } : {}), ...(c.ml ? { ml: c.ml } : {}) })),
+        n,
+        n,
+      ),
+    );
+    if (comps.length > 1)
+      for (let skip = comps.length - 1; out.length < target && skip >= 0; skip--)
+        for (let j = 0; out.length < target && j < 8; j++) {
+          const items = comps
+            .filter((_, k) => k !== skip)
+            .filter(({ c }) => c.group !== 'aceite' || comps.length > 2)
+            .map(({ c, opts }) => ({ group: c.group, label: c.label, food: opts[j % opts.length], ...(c.grams ? { grams: c.grams } : {}), ...(c.ml ? { ml: c.ml } : {}) }));
+          if (items.some((x) => x.group !== 'aceite')) push(items, 100 + j, j);
+        }
+  }
+  return out.slice(0, target);
+}
+
+/** Ideas para la pestaña Recetas: n platos del recetario de esa comida, corriendo con "Más ideas". */
+export function ideasFor(plan: NutritionistPlan, meal: PlanMeal, n: number, salt: number): PlanDish[] {
+  const all = mealCatalog(plan, meal);
+  if (all.length <= n) return all;
+  const start = (salt * n) % all.length;
+  return Array.from({ length: n }, (_, k) => all[(start + k) % all.length]);
 }
 
 // ---------------------------------------------------------------------------

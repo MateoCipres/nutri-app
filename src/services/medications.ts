@@ -1,5 +1,5 @@
 import { db } from '../db/database';
-import type { Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, ToleranceLog, WeightLog, WellbeingLog } from '../types/nutrition';
+import type { Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, PlanDish, ToleranceLog, WeightLog, WellbeingLog } from '../types/nutrition';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 /** Ventana de aviso: hasta 2 h después del horario programado. */
@@ -115,8 +115,10 @@ export function medicationCompliance(meds: Medication[], logs: MedicationLog[], 
 /** % de comidas del plan marcadas como comidas, sobre los días con menú generado. */
 export function dietCompliance(days: PlanDay[], from: string, to: string) {
   const inRange = days.filter((d) => d.date >= from && d.date <= to);
-  const total = inRange.reduce((a, d) => a + d.dishes.length, 0);
-  const eaten = inRange.reduce((a, d) => a + d.dishes.filter((x) => x.eatenAt).length, 0);
+  // La colación (opcional) suma sólo si se comió; salteada ("Hoy no hice colación") no cuenta.
+  const counted = (x: PlanDish) => !x.skipped && (!x.optional || !!x.eatenAt);
+  const total = inRange.reduce((a, d) => a + d.dishes.filter(counted).length, 0);
+  const eaten = inRange.reduce((a, d) => a + d.dishes.filter((x) => counted(x) && x.eatenAt).length, 0);
   return { total, eaten, pct: total ? Math.round((eaten / total) * 100) : null };
 }
 

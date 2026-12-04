@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, RefreshCw, Undo2 } from 'lucide-react';
+import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, Plus, RefreshCw, Undo2, UtensilsCrossed } from 'lucide-react';
 import { db } from '../../db/database';
-import { ensurePlanDay, setDishEaten, substituteDayItem, swapDayDish } from '../../hooks/useClinical';
+import { ensurePlanDay, setDishEaten, setDishSkipped, setPlanSnack, substituteDayItem } from '../../hooks/useClinical';
+import { effectiveMeals, isSnackMeal, snackMeal } from '../../services/planGenerator';
+import { DishChooserSheet, MealBuilderSheet } from './MealBuilder';
 import { eatenDishLiquidsMl, fluidLevel, substitutesFor } from '../../services/clinicalTools';
 import { fluidGoal } from '../../services/foodGuide';
 import { SafetyCheckCard, SodiumBanner, ToleranceControl } from './ClinicalTools';
@@ -73,12 +75,24 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
   // null = no hay menú todavía (se genera); undefined = cargando.
   const day = useLiveQuery(async () => (await db.planDays.where('date').equals(date).first()) ?? null, [date]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [chooser, setChooser] = useState<string | null>(null);
+  const [builder, setBuilder] = useState<{ mealId?: string } | null>(null);
+  const meals = effectiveMeals(plan);
+  const mealIds = meals.map((m) => m.id).join('|');
   useEffect(() => {
     if (day === undefined) return;
-    if (!day || day.planId !== plan.id) void ensurePlanDay(plan, date);
-  }, [day, plan, date]);
+    // También suma la colación a un menú ya guardado (sin tocar lo que había).
+    const ids = mealIds.split('|');
+    const stale = !day || day.planId !== plan.id || ids.some((id) => !day.dishes.some((d) => d.mealId === id)) || day.dishes.some((d) => d.optional && !d.eatenAt && !ids.includes(d.mealId));
+    if (stale) void ensurePlanDay(plan, date);
+  }, [day, plan, date, mealIds]);
   if (!day || day.planId !== plan.id) return <section className="card h-40 animate-pulse p-4" aria-label="Plan del día" />;
-  const eaten = day.dishes.filter((d) => d.eatenAt).length;
+  // La colación (opcional) cuenta sólo si se comió; salteada, no cuenta.
+  const counted = day.dishes.filter((d) => !d.skipped && (!d.optional || d.eatenAt));
+  const eaten = counted.filter((d) => d.eatenAt).length;
+  const chooserMeal = chooser ? meals.find((m) => m.id === chooser) : undefined;
+  const chooserDish = chooser ? day.dishes.find((d) => d.mealId === chooser) : undefined;
+  const canAddSnack = plan.snack === false && plan.id != null && !plan.meals.some((m) => isSnackMeal(m)) && !!snackMeal(plan);
 
   const run = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
@@ -94,10 +108,13 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
       <div className="flex items-baseline gap-2">
         <h2 className="flex-1 text-base font-bold text-cream">Tu plan de hoy</h2>
         <span className="text-sm text-creamMuted tabular-nums">
-          {eaten}/{day.dishes.length} comidas
+          {eaten}/{counted.length} comidas
         </span>
       </div>
       <p className="truncate text-xs text-creamMuted">{plan.name}</p>
+      <button type="button" className="btn-primary mt-3 min-h-[48px] w-full" onClick={() => setBuilder({ mealId: day.dishes.find((d) => !d.eatenAt && !d.skipped)?.mealId })}>
+        <Plus size={18} /> Armar comida / Elegir alimentos
+      </button>
       <ul className="mt-3 space-y-3">
         {day.dishes.map((d) => (
           <DishCard
@@ -107,53 +124,106 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
             dish={d}
             busy={busy === d.mealId}
             onEat={() => run(d.mealId, () => setDishEaten(date, d.mealId, d.eatenAt ? null : currentTimeHHmm()))}
-            onSwap={() => run(d.mealId, () => swapDayDish(plan, date, d.mealId))}
+            onSwap={() => setChooser(d.mealId)}
+            onBuild={() => setBuilder({ mealId: d.mealId })}
+            onSkip={d.optional ? () => run(d.mealId, () => setDishSkipped(date, d.mealId, !d.skipped)) : undefined}
+            onRemoveSnack={d.optional && d.mealId === 'colacion' && plan.id != null ? () => run(d.mealId, () => setPlanSnack(plan.id!, false)) : undefined}
           />
         ))}
       </ul>
+      {canAddSnack && (
+        <button type="button" className="mt-3 min-h-[44px] text-sm font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => void setPlanSnack(plan.id!, true)}>
+          + Sumar colación de media mañana
+        </button>
+      )}
       {plan.prohibited.length > 0 && (
         <p className="mt-3 text-xs text-creamMuted">
           <span className="font-semibold text-cream">Evitá:</span> {plan.prohibited.join(', ')}.
         </p>
       )}
+      {chooserMeal && chooserDish && <DishChooserSheet plan={plan} date={date} meal={chooserMeal} current={chooserDish} onClose={() => setChooser(null)} />}
+      {builder && <MealBuilderSheet plan={plan} date={date} initialMealId={builder.mealId} onClose={() => setBuilder(null)} />}
     </section>
   );
 }
 
-function DishCard({ plan, date, dish, busy, onEat, onSwap }: { plan: NutritionistPlan; date: string; dish: PlanDish; busy: boolean; onEat: () => void; onSwap: () => void }) {
+interface DishCardProps {
+  plan: NutritionistPlan;
+  date: string;
+  dish: PlanDish;
+  busy: boolean;
+  onEat: () => void;
+  onSwap: () => void;
+  onBuild: () => void;
+  /** Sólo la colación (opcional): "Hoy no hice colación". */
+  onSkip?: () => void;
+  onRemoveSnack?: () => void;
+}
+
+export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSkip, onRemoveSnack }: DishCardProps) {
   const done = !!dish.eatenAt;
+  const skipped = !!dish.skipped;
+  const shortLabel = dish.mealLabel.replace(/\s*\(.*\)/, '');
   return (
-    <li className={`rounded-2xl border p-3 ${done ? 'border-golden/40 bg-golden/5' : 'border-line'}`}>
+    <li className={`rounded-2xl border p-3 ${done ? 'border-golden/40 bg-golden/5' : 'border-line'}`} data-meal={dish.mealId}>
       <p className="text-xs font-bold uppercase tracking-wide text-golden">
         {dish.mealLabel}
         {dish.time && <span className="font-semibold text-creamMuted"> · {dish.time}</span>}
+        {dish.optional && <span className="font-semibold normal-case text-creamMuted"> · opcional</span>}
       </p>
-      <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>{dish.name}</p>
-      {dish.items.length > 0 ? (
-        <>
-          {done ? <DishIngredients dish={dish} plan={plan} /> : <SubstitutableIngredients plan={plan} date={date} dish={dish} />}
-          {!done && <CookingGuide plan={plan} dish={dish} storageKey={`kcala-pasos-${date}-${dish.mealId}-${dish.seed}`} />}
-        </>
-      ) : (
-        <p className="mt-1 text-sm text-creamMuted">Esta comida no tiene alimentos permitidos cargados (o todos están en tu lista de prohibidos): completala en Perfil → Ver / editar con lo que indica tu profesional.</p>
-      )}
-      <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
-        {done ? (
-          <button type="button" disabled={busy} className="inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-golden" onClick={onEat}>
-            <Check size={18} /> Comido a las {dish.eatenAt} · <Undo2 size={14} /> deshacer
+      {skipped ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <p className="flex-1 text-sm text-creamMuted">Hoy no hiciste colación (no cuenta para tu cumplimiento).</p>
+          <button type="button" disabled={busy} className="min-h-[44px] text-sm font-semibold text-golden" onClick={onSkip}>
+            <Undo2 size={14} className="inline" /> deshacer
           </button>
-        ) : (
-          <>
-            <button type="button" disabled={busy} className="btn-primary min-h-[48px]" onClick={onEat}>
-              Marcar como comido ✅
+        </div>
+      ) : (
+        <>
+          <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>
+            {dish.name}
+            {dish.custom && <span className="ml-1 text-xs font-semibold text-golden">· armada por vos</span>}
+          </p>
+          {dish.items.length > 0 ? (
+            <>
+              {done ? <DishIngredients dish={dish} plan={plan} /> : <SubstitutableIngredients plan={plan} date={date} dish={dish} />}
+              {!done && <CookingGuide plan={plan} dish={dish} storageKey={`kcala-pasos-${date}-${dish.mealId}-${dish.seed}-${dish.name.length}`} />}
+            </>
+          ) : (
+            <p className="mt-1 text-sm text-creamMuted">Esta comida no tiene alimentos permitidos cargados (o todos están en tu lista de prohibidos): completala en Perfil → Ver / editar con lo que indica tu profesional.</p>
+          )}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {done ? (
+              <button type="button" disabled={busy} className="col-span-2 inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-golden" onClick={onEat}>
+                <Check size={18} /> Comido a las {dish.eatenAt} · <Undo2 size={14} /> deshacer
+              </button>
+            ) : (
+              <>
+                <button type="button" disabled={busy} className="btn-primary col-span-2 min-h-[48px]" onClick={onEat}>
+                  Marcar como comido ✅
+                </button>
+                <button type="button" disabled={busy} className="btn-secondary min-h-[48px] px-2" onClick={onSwap} aria-label={`Cambiar plato de ${shortLabel}`}>
+                  <RefreshCw size={16} className={busy ? 'animate-spin' : ''} /> Cambiar plato 🔄
+                </button>
+                <button type="button" disabled={busy} className="btn-secondary min-h-[48px] px-2" onClick={onBuild} aria-label={`Armar comida de ${shortLabel}`}>
+                  <UtensilsCrossed size={16} /> Armar comida
+                </button>
+                {onSkip && (
+                  <button type="button" disabled={busy} className="btn-secondary col-span-2 min-h-[44px]" onClick={onSkip}>
+                    Hoy no hice colación
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          {onRemoveSnack && !done && (
+            <button type="button" disabled={busy} className="mt-1 min-h-[44px] text-xs font-semibold text-creamMuted underline decoration-dotted underline-offset-4" onClick={onRemoveSnack}>
+              No uso colación: sacarla de mi plan
             </button>
-            <button type="button" disabled={busy} className="btn-secondary min-h-[48px] px-3" onClick={onSwap} aria-label={`Cambiar plato de ${dish.mealLabel}`}>
-              <RefreshCw size={16} className={busy ? 'animate-spin' : ''} /> Cambiar
-            </button>
-          </>
-        )}
-      </div>
-      <ToleranceControl date={date} dish={dish} />
+          )}
+          <ToleranceControl date={date} dish={dish} />
+        </>
+      )}
     </li>
   );
 }

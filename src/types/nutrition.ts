@@ -366,6 +366,8 @@ export interface NutritionistPlan {
   personal?: PersonalIndications;
   /** La persona eligió sumar a los platos los alimentos "Con moderación / Con cuidado" (con su condición). Por defecto, no. */
   includeModeration?: boolean;
+  /** Colación de media mañana (v11.5): se suma sola salvo que la persona la saque (false). */
+  snack?: boolean;
   /** Lista de compras: productos ya comprados ("aaaa-mm-dd|clave", la fecha es el inicio de la semana). */
   shoppingChecked?: string[];
   meals: PlanMeal[];
@@ -487,6 +489,29 @@ export interface PlanDish {
   method?: CookingMethod;
   /** Hora (HH:mm) en que se marcó como comido. */
   eatenAt?: string;
+  /** Condimentos elegidos de la guía para este plato (v11.5): los pasos usan sólo estos. */
+  seasonings?: string[];
+  /** Comida opcional (la colación): cuenta para el cumplimiento sólo si se comió (v11.5). */
+  optional?: boolean;
+  /** "Hoy no hice colación" (v11.5): no cuenta para el cumplimiento. */
+  skipped?: boolean;
+  /** Armado a mano con el armador (sólo alimentos autorizados) (v11.5). */
+  custom?: boolean;
+}
+
+/** Un alimento elegido en el armador de comidas (sólo de la guía del plan activo). */
+export interface BuilderPick {
+  food: string;
+  grams?: number;
+}
+
+/** "Mis combinaciones favoritas del plan" (v11.5, tabla planFavorites). */
+export interface PlanFavorite {
+  id?: number;
+  planId: number;
+  name: string;
+  picks: BuilderPick[];
+  createdAt: number;
 }
 
 /** Menú generado de un día (se guarda para que no cambie al recargar). */
