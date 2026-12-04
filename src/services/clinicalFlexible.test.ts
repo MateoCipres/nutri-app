@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import pkg from '../../package.json';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db/database';
 import { PLACEHOLDER_LABEL, generateDay, isProhibited, parsePrescription, parseProhibited, rulesFromText } from './planGenerator';
@@ -241,6 +242,7 @@ describe('Versión visible', () => {
   it('muestra app y base de datos', () => {
     expect(shortVersion('11.1.0')).toBe('v11.1');
     expect(shortVersion('11.1.2')).toBe('v11.1.2');
-    expect(APP_VERSION_LABEL).toBe('KCALA • v11.1 • DB v12');
+    // La etiqueta sigue a package.json (subir la versión no rompe esta prueba).
+    expect(APP_VERSION_LABEL).toBe(`KCALA • ${shortVersion(pkg.version)} • DB v12`);
   });
 });
