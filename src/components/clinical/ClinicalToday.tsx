@@ -4,6 +4,7 @@ import { ArrowLeftRight, Check, ClipboardList, Droplet, RefreshCw, Undo2 } from 
 import { db } from '../../db/database';
 import { ensurePlanDay, setDishEaten, substituteDayItem, swapDayDish } from '../../hooks/useClinical';
 import { eatenDishLiquidsMl, fluidLevel, substitutesFor } from '../../services/clinicalTools';
+import { fluidGoal } from '../../services/foodGuide';
 import { SafetyCheckCard, SodiumBanner, ToleranceControl } from './ClinicalTools';
 import { FEELING_LABELS } from '../../services/medications';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
@@ -118,7 +119,7 @@ function DishCard({ plan, date, dish, busy, onEat, onSwap }: { plan: Nutritionis
       <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>{dish.name}</p>
       {dish.items.length > 0 ? (
         <>
-          {done ? <DishIngredients dish={dish} /> : <SubstitutableIngredients plan={plan} date={date} dish={dish} />}
+          {done ? <DishIngredients dish={dish} plan={plan} /> : <SubstitutableIngredients plan={plan} date={date} dish={dish} />}
           {!done && <CookingGuide plan={plan} dish={dish} storageKey={`kcala-pasos-${date}-${dish.mealId}-${dish.seed}`} />}
         </>
       ) : (
@@ -145,7 +146,8 @@ function DishCard({ plan, date, dish, busy, onEat, onSwap }: { plan: Nutritionis
   );
 }
 
-const amount = (i: { grams?: number; ml?: number }) => (i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : 'según tu plan');
+const amount = (i: { grams?: number; ml?: number; group?: string }, portion?: string) =>
+  i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : portion && (i.group === 'proteina' || i.group === 'legumbre') ? portion : 'según tu plan';
 
 /**
  * Ingredientes del plato de hoy. Si el profesional dejó un equivalente para un alimento, aparece "Cambiar por
@@ -164,7 +166,7 @@ function SubstitutableIngredients({ plan, date, dish }: { plan: NutritionistPlan
                 {i.food}
                 {i.substitutedFrom && <span className="text-xs text-golden"> (equivalente de {i.substitutedFrom.food})</span>}
               </span>
-              <span className="shrink-0 font-semibold text-cream">{amount(i)}</span>
+              <span className="max-w-[50%] shrink-0 text-right font-semibold text-cream">{amount(i, plan.proteinPortion)}</span>
             </div>
             {options.length > 0 && (
               <button
@@ -217,37 +219,51 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   const water = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
   const day = useLiveQuery(() => db.planDays.where('date').equals(date).first(), [date]);
   const [kind, setKind] = useState<FluidKind>('agua');
-  const max = plan.maxLiquidsMl;
-  if (!max) return null;
+  const goal = fluidGoal(plan);
+  if (!goal) return null;
+  const target = goal.ml;
+  const isMin = goal.type === 'min';
   const logs = water ?? [];
   const fromMeals = day && day.planId === plan.id ? eatenDishLiquidsMl(day.dishes) : 0;
   const ml = logs.reduce((a, w) => a + w.ml, 0) + fromMeals;
-  const level = fluidLevel(ml, max);
+  const level = isMin ? 'ok' : fluidLevel(ml, target);
+  const reached = isMin && ml >= target;
   const last = logs.reduce<(typeof logs)[number] | null>((a, w) => (!a || (w.id ?? 0) > (a.id ?? 0) ? w : a), null);
   const add = (n: number) => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind });
+  const bar = reached ? 'bg-emerald-400' : level === 'tope' ? 'bg-red-500' : level === 'cerca' ? 'bg-[#D97706]' : 'bg-golden';
   return (
-    <section className="card space-y-3 p-4" aria-label="Líquidos del día">
-      <div className="flex items-baseline justify-between gap-2">
+    <section className="card space-y-3 p-4" aria-label="Líquidos del día" data-fluid-type={goal.type}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <h2 className="flex items-center gap-1.5 text-base font-bold text-cream">
           <Droplet size={18} className="text-golden" /> Líquidos del día
         </h2>
         <span className={`text-sm tabular-nums ${level === 'ok' ? 'text-creamMuted' : 'font-bold text-amber-300'}`}>
-          {ml} / {max} ml máx.
+          {ml} / {target} ml {isMin ? 'mínimo' : 'máx.'}
         </span>
       </div>
-      <div className="h-3 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={max} aria-label="Líquidos del día">
-        <div className={`h-full rounded-full ${level === 'tope' ? 'bg-red-500' : level === 'cerca' ? 'bg-[#D97706]' : 'bg-golden'}`} style={{ width: `${Math.min(100, (ml / max) * 100)}%` }} />
+      <div className="h-3 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={target} aria-label={isMin ? 'Meta mínima de líquidos' : 'Tope de líquidos'}>
+        <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.min(100, (ml / target) * 100)}%` }} />
       </div>
-      {level === 'tope' ? (
+      {isMin ? (
+        reached ? (
+          <p role="status" className="rounded-xl border border-emerald-400 bg-emerald-500/15 px-3 py-2 text-sm font-bold text-cream">
+            ✅ Llegaste a tu mínimo de líquidos del día ({target} ml), como indicó tu médico.
+          </p>
+        ) : (
+          <p className="text-sm text-cream">
+            <span className="font-bold">Meta mínima: {target} ml.</span> Te faltan {target - ml} ml. Cuenta agua, mate, té, infusiones y caldos{fromMeals ? ` (incluye ${fromMeals} ml de comidas del plan)` : ''}.
+          </p>
+        )
+      ) : level === 'tope' ? (
         <p role="alert" className="rounded-xl border border-red-400 bg-red-500/15 px-3 py-2 text-sm font-bold text-cream">
-          🚫 Llegaste al tope de líquidos que indicó tu profesional{ml > max ? ` (te pasaste ${ml - max} ml)` : ''}. No tomes más hoy sin consultarlo.
+          🚫 Llegaste al tope de líquidos que indicó tu profesional{ml > target ? ` (te pasaste ${ml - target} ml)` : ''}. No tomes más hoy sin consultarlo.
         </p>
       ) : level === 'cerca' ? (
         <p role="alert" className="rounded-xl border border-amber-300 bg-amber-400/15 px-3 py-2 text-sm font-bold text-cream">
-          ⚠️ Estás cerca del tope: te quedan {max - ml} ml para todo el día.
+          ⚠️ Estás cerca del tope: te quedan {target - ml} ml para todo el día.
         </p>
       ) : (
-        <p className="text-xs text-creamMuted">Te quedan {max - ml} ml. Cuenta agua, mate, té, infusiones y caldos{fromMeals ? ` (incluye ${fromMeals} ml de comidas del plan)` : ''}.</p>
+        <p className="text-xs text-creamMuted">Te quedan {target - ml} ml. Cuenta agua, mate, té, infusiones y caldos{fromMeals ? ` (incluye ${fromMeals} ml de comidas del plan)` : ''}.</p>
       )}
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Qué tomaste">
         {FLUID_KINDS.map((f) => (

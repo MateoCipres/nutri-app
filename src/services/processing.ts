@@ -18,6 +18,9 @@ const GROUP_WORDS: [RegExp, (food: string, group?: PlanGroup) => boolean][] = [
   [/^fruta$/, (_t, g) => g === 'fruta'],
   [/^legumbre$/, (t, g) => g === 'legumbre' || /lenteja|garbanzo|poroto|arveja/.test(t)],
   [/^carne$/, (_t, g) => g === 'proteina'],
+  [/^lacteo$/, (t, g) => g === 'lacteo' || /leche|yogur|queso/.test(t)],
+  [/^(cereale?|farinaceo)$/, (_t, g) => g === 'cereal'],
+  [/^(pescado|marisco)$/, (t) => /pescado|merluza|abadejo|salmon|atun|lenguado|trucha|brotola|pejerrey|marisco/.test(t)],
 ];
 const EXTRA_FILLER = new Set(['todas', 'todos', 'toda', 'cualquier']);
 

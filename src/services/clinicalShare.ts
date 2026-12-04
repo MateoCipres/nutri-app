@@ -2,7 +2,7 @@ import { db } from '../db/database';
 import { savePlan } from '../hooks/useClinical';
 import { normalizeTimes } from './medications';
 import { COOKING_METHODS, withCookingSteps } from './planGenerator';
-import type { AuthorizedSubstitution, CookingMethod, ProcessingRule, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal, ToleranceLog, ToleranceSymptom } from '../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, FoodGuideGroup, GuideAvoid, GuideModeration, NutrientRestriction, PersonalIndications, ProcessingRule, Medication, NutritionistPlan, PlanComponent, PlanGroup, PlanMeal, ToleranceLog, ToleranceSymptom } from '../types/nutrition';
 
 /**
  * Plan clínico listo para un familiar (v11.1).
@@ -31,7 +31,7 @@ export interface ClinicalSharePayload {
   v: 1;
   plan: Pick<
     NutritionistPlan,
-    'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'prohibited' | 'allowed' | 'cookingMethods' | 'authorizedSubstitutions' | 'processingRules' | 'shoppingChecked' | 'meals' | 'notes'
+    'name' | 'diagnosis' | 'sodiumMg' | 'noAddedSalt' | 'maxLiquidsMl' | 'minLiquidsMl' | 'fluidTargetType' | 'foodGuide' | 'allowedSeasonings' | 'proteinPortion' | 'generalRules' | 'personal' | 'includeModeration' | 'prohibited' | 'allowed' | 'cookingMethods' | 'authorizedSubstitutions' | 'processingRules' | 'shoppingChecked' | 'meals' | 'notes'
   >;
   medications: SharedMedication[];
   /** Registro de tolerancia ("No cayó bien / Náuseas / Acidez") para que el familiar vea lo mismo. */
@@ -103,6 +103,34 @@ function cleanProcessing(x: unknown): ProcessingRule | null {
   return Object.keys(rule).some((k) => k !== 'foods' && k !== 'text') ? rule : null;
 }
 
+function cleanGuideGroup(x: unknown): FoodGuideGroup | null {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const group = text(r.group, 80);
+  const arr = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 60).map((y) => (y && typeof y === 'object' ? (y as Record<string, unknown>) : {}));
+  const allowed = texts(r.allowed, 60).map((f) => f.slice(0, 120));
+  const conditionalOrModeration = arr(r.conditionalOrModeration)
+    .map((m): GuideModeration | null => (text(m.food, 120) ? { food: text(m.food, 120), condition: text(m.condition, 300) } : null))
+    .filter((m): m is GuideModeration => !!m);
+  const avoid = arr(r.avoid)
+    .map((a): GuideAvoid | null => (text(a.food, 120) ? { food: text(a.food, 120), ...(text(a.reason, 200) ? { reason: text(a.reason, 200) } : {}) } : null))
+    .filter((a): a is GuideAvoid => !!a);
+  if (!group || (!allowed.length && !conditionalOrModeration.length && !avoid.length)) return null;
+  return { group, allowed, conditionalOrModeration, avoid, ...(text(r.note, 300) ? { note: text(r.note, 300) } : {}) };
+}
+
+const RESTRICTIONS: NutrientRestriction[] = ['sin-restriccion', 'restringido'];
+function cleanPersonal(x: unknown): PersonalIndications | undefined {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const p: PersonalIndications = {
+    ...(text(r.liquidsText, 120) ? { liquidsText: text(r.liquidsText, 120) } : {}),
+    ...(RESTRICTIONS.includes(r.potassium as NutrientRestriction) ? { potassium: r.potassium as NutrientRestriction } : {}),
+    ...(RESTRICTIONS.includes(r.phosphorus as NutrientRestriction) ? { phosphorus: r.phosphorus as NutrientRestriction } : {}),
+    ...(text(r.nextControl, 120) ? { nextControl: text(r.nextControl, 120) } : {}),
+    ...(texts(r.other, 20).length ? { other: texts(r.other, 20) } : {}),
+  };
+  return Object.keys(p).length ? p : undefined;
+}
+
 const SYMPTOMS: ToleranceSymptom[] = ['no-cayo-bien', 'nauseas', 'acidez'];
 function cleanTolerance(x: unknown): SharedTolerance | null {
   const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
@@ -127,6 +155,11 @@ function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
   const allowed = texts(r.allowed);
   const authorizedSubstitutions = (Array.isArray(r.authorizedSubstitutions) ? r.authorizedSubstitutions : []).map(cleanSubstitution).filter((x): x is AuthorizedSubstitution => !!x).slice(0, 60);
   const processingRules = (Array.isArray(r.processingRules) ? r.processingRules : []).map(cleanProcessing).filter((x): x is ProcessingRule => !!x).slice(0, 40);
+  const foodGuide = (Array.isArray(r.foodGuide) ? r.foodGuide : []).map(cleanGuideGroup).filter((g): g is FoodGuideGroup => !!g).slice(0, 15);
+  const allowedSeasonings = texts(r.allowedSeasonings, 40);
+  const generalRules = texts(r.generalRules, 20);
+  const personal = cleanPersonal(r.personal);
+  const fluidTargetType = r.fluidTargetType === 'min' || r.fluidTargetType === 'max' ? r.fluidTargetType : undefined;
   const shoppingChecked = texts(r.shoppingChecked, 300).filter((k) => /^\d{4}-\d{2}-\d{2}\|/.test(k));
   const cookingMethods = (Array.isArray(r.cookingMethods) ? r.cookingMethods : []).filter((m): m is CookingMethod => COOKING_METHODS.includes(m as CookingMethod));
   return {
@@ -135,6 +168,14 @@ function cleanPlan(p: unknown): ClinicalSharePayload['plan'] {
     ...(pos(r.sodiumMg) ? { sodiumMg: pos(r.sodiumMg) } : {}),
     noAddedSalt: r.noAddedSalt === true,
     ...(pos(r.maxLiquidsMl) ? { maxLiquidsMl: pos(r.maxLiquidsMl) } : {}),
+    ...(pos(r.minLiquidsMl) ? { minLiquidsMl: pos(r.minLiquidsMl) } : {}),
+    ...(fluidTargetType ? { fluidTargetType } : {}),
+    ...(foodGuide.length ? { foodGuide } : {}),
+    ...(allowedSeasonings.length ? { allowedSeasonings } : {}),
+    ...(text(r.proteinPortion, 160) ? { proteinPortion: text(r.proteinPortion, 160) } : {}),
+    ...(generalRules.length ? { generalRules } : {}),
+    ...(personal ? { personal } : {}),
+    ...(r.includeModeration === true ? { includeModeration: true } : {}),
     prohibited: texts(r.prohibited),
     ...(allowed.length ? { allowed } : {}),
     ...(cookingMethods.length ? { cookingMethods } : {}),

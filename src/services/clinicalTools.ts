@@ -13,6 +13,7 @@ import {
   short,
   classifyGroup,
 } from './planGenerator';
+import { guideLookup, guideSeasonings } from './foodGuide';
 import { describeProcessing, namedFoods, processingFor, processingWarnings } from './processing';
 
 /**
@@ -175,7 +176,7 @@ export function applySubstitution(dish: PlanDish, itemIndex: number, choice: Sub
 // 3. "¿Puede comer esto?" (semáforo)
 // ---------------------------------------------------------------------------
 
-export type SafetyStatus = 'permitido' | 'procesamiento' | 'prohibido' | 'no-figura';
+export type SafetyStatus = 'permitido' | 'moderacion' | 'procesamiento' | 'prohibido' | 'no-figura';
 export interface SafetyResult {
   status: SafetyStatus;
   title: string;
@@ -201,8 +202,16 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
   const terms = parseProhibited(plan.prohibited);
   const tags = inferTags(q);
 
+  const guide = plan.foodGuide?.length ? guideLookup(plan, q, classifyGroup(q)) : null;
+  const groupLine = guide ? [`Grupo: ${guide.group}.`] : [];
+  const noteLine = guide?.note ? [`Nota de tu médica: ${guide.note}`] : [];
+  if (guide?.level === 'avoid') {
+    const why = guide.detail ? (/^(evitar|limitar)/i.test(guide.detail) ? guide.detail : `Evitar: ${lowerFirst(guide.detail)}`) : `Figura en "Limitar o evitar" de tu guía ("${guide.item}").`;
+    return { status: 'prohibido', title: 'Limitar o evitar', details: [why.replace(/\.?$/, '.'), ...groupLine, ...noteLine, 'No lo compres ni lo prepares.'] };
+  }
   const hit = plan.prohibited.find((p) => isProhibited(q, tags, parseProhibited([p])));
   if (hit && isProhibited(q, tags, terms)) {
+    if (plan.foodGuide?.length) return { status: 'prohibido', title: 'Limitar o evitar', details: [`Evitar: figura en "${hit}".`, 'No lo compres ni lo prepares.'] };
     return { status: 'prohibido', title: 'Prohibido por indicación médica', details: [`Figura en tus alimentos prohibidos: "${hit}".`, 'No lo compres ni lo prepares.'] };
   }
 
@@ -218,6 +227,16 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
     }
   const inAllowed = inList(q, plan.allowed ?? []);
   const subs = (plan.authorizedSubstitutions ?? []).filter((s) => inList(q, [s.from]) || inList(q, [s.to]));
+  // 🟠 "Con moderación / Con cuidado" de la guía: la condición exacta del médico.
+  if (guide?.level === 'moderation') {
+    const r = processingFor(plan, q, classifyGroup(q));
+    const how = r ? describeProcessing(r) : '';
+    const details = [guide.detail ? `${capitalize(guide.detail).replace(/\.?$/, '.')}` : 'Con moderación: consultá la cantidad con tu médico.', ...groupLine];
+    if (how) details.push(`Preparación: ${how}.`);
+    details.push(...noteLine, 'No se suma solo a tus platos: sólo si lo activás en tu plan, con esta condición.');
+    return { status: 'moderacion', title: 'Con moderación / Con cuidado', details };
+  }
+  const seasoning = inList(q, guideSeasonings(plan));
   // 🟠 En la receta, pero sólo con el procesamiento que indica el médico (o nombrado en esa misma regla).
   const rule = processingFor(plan, q, classifyGroup(q));
   const namedInRule = (plan.processingRules ?? []).some((r) => inList(q, namedFoods(r)));
@@ -227,14 +246,16 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
     if (plan.noAddedSalt) details.push('Sin sal agregada.');
     return { status: 'procesamiento', title: 'Permitido SOLO con procesamiento especial', details };
   }
-  if (where.length || inAllowed || subs.length) {
-    const details = [...where];
-    if (inAllowed) details.push('Está en tu lista de alimentos permitidos.');
+  if (where.length || inAllowed || subs.length || seasoning || guide?.level === 'allowed') {
+    const details = [...groupLine, ...where];
+    if (seasoning) details.push('Condimento permitido por tu guía.');
+    else if (inAllowed || guide) details.push(guide ? 'Está en "Mejor elección" de tu guía.' : 'Está en tu lista de alimentos permitidos.');
     for (const s of subs) details.push(`Reemplazo autorizado: ${s.fromGrams ? `${s.fromGrams} g ` : ''}${s.from} ↔ ${s.toGrams ? `${s.toGrams} g ` : ''}${s.to}.`);
     const methods = plan.cookingMethods?.length ? `Cocción permitida: ${joinOr(allowedMethods(plan).map((x) => METHOD_SHORT[x]))}` : '';
     const how = [methods, plan.noAddedSalt ? 'sin sal agregada' : ''].filter(Boolean).join(' · ');
     if (how) details.push(`${capitalize(how)}.`);
-    return { status: 'permitido', title: 'Permitido en la receta', details };
+    details.push(...noteLine);
+    return { status: 'permitido', title: plan.foodGuide?.length ? 'Mejor elección (permitido)' : 'Permitido en la receta', details };
   }
 
   if (plan.noAddedSalt || plan.sodiumMg) {
@@ -244,7 +265,7 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
     if (salty) {
       return {
         status: 'prohibido',
-        title: 'Prohibido por indicación médica',
+        title: plan.foodGuide?.length ? 'Limitar o evitar' : 'Prohibido por indicación médica',
         details: [`Alto en sodio: tu indicación es ${plan.noAddedSalt ? 'sin sal agregada / hiposódica' : `con sodio máx. ${plan.sodiumMg} mg/día`}.`, 'No lo agregues sin consultar al médico.'],
       };
     }
@@ -252,7 +273,7 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
 
   return {
     status: 'no-figura',
-    title: 'No figura en la receta',
+    title: plan.foodGuide?.length ? 'No figura en la guía' : 'No figura en la receta',
     details: ['Este alimento no está mencionado en la indicación del profesional. No lo agregues sin consultar al médico.'],
   };
 }

@@ -4,17 +4,18 @@ import { cookingRestrictions, dishCookingSteps } from '../../services/planGenera
 import { processingAlert } from '../../services/processing';
 import type { NutritionistPlan, PlanDish } from '../../types/nutrition';
 
-const amount = (i: { grams?: number; ml?: number }) => (i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : 'según tu plan');
+const amount = (i: { grams?: number; ml?: number; group?: string }, portion?: string) =>
+  i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : portion && (i.group === 'proteina' || i.group === 'legumbre') ? portion : 'según tu plan';
 
 /** Ingredientes con gramaje exacto (siempre primero, antes de la preparación). */
-export function DishIngredients({ dish }: { dish: PlanDish }) {
+export function DishIngredients({ dish, plan }: { dish: PlanDish; plan?: Pick<NutritionistPlan, 'proteinPortion'> }) {
   if (!dish.items.length) return null;
   return (
     <ul className="mt-1 space-y-0.5 text-sm text-creamMuted" aria-label={`Ingredientes de ${dish.mealLabel}`}>
       {dish.items.map((i, k) => (
         <li key={k} className="flex justify-between gap-2 tabular-nums">
           <span className="min-w-0 break-words">{i.food}</span>
-          <span className="shrink-0 font-semibold text-cream">{amount(i)}</span>
+          <span className="max-w-[50%] shrink-0 text-right font-semibold text-cream">{amount(i, plan?.proteinPortion)}</span>
         </li>
       ))}
     </ul>

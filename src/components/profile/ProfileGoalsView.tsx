@@ -8,6 +8,7 @@ import { AboutKcalaCard } from './AboutKcalaCard';
 import { ClinicalShareActions } from '../clinical/ClinicalShare';
 import { DoctorSummaryButton, ShoppingListButton } from '../clinical/ClinicalTools';
 import { APP_VERSION_LABEL } from '../../services/appVersion';
+import { fluidGoal } from '../../services/foodGuide';
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Save } from 'lucide-react';
 import { db } from '../../db/database';
@@ -142,7 +143,7 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
               <>
                 <p className="font-bold text-cream">{plan.name}</p>
                 <p className="text-xs text-creamMuted">
-                  {plan.meals.length} comidas · {plan.prohibited.length} prohibidos{plan.maxLiquidsMl ? ` · líquidos máx. ${plan.maxLiquidsMl} ml` : ''}
+                  {plan.meals.length} comidas · {plan.prohibited.length} prohibidos{fluidGoal(plan) ? ` · líquidos ${fluidGoal(plan)!.type === 'min' ? 'mín.' : 'máx.'} ${fluidGoal(plan)!.ml} ml` : ''}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" className="btn-secondary text-sm" onClick={() => onPlanWizard?.(plan)}>
