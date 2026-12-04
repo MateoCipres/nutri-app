@@ -5,6 +5,7 @@ import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { ensureWeek, removeTolerance, saveTolerance, toggleShoppingItem } from '../../hooks/useClinical';
 import { buildClinicalSummary } from '../../services/medications';
+import { fluidGoal, guideSeasonings, restrictionLabel } from '../../services/foodGuide';
 import {
   SHOPPING_CATEGORY_LABELS,
   SYMPTOM_LABELS,
@@ -161,6 +162,7 @@ function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: Nutri
 const SAFETY_STYLE = {
   permitido: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15', title: 'text-emerald-300' },
   procesamiento: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
+  moderacion: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
   prohibido: { emoji: '🔴', box: 'border-red-400 bg-red-500/15', title: 'text-red-300' },
   'no-figura': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
 } as const;
@@ -354,5 +356,78 @@ function DoctorSummarySheet({ plan, onClose }: { plan: NutritionistPlan | null; 
         )}
       </div>
     </BottomSheet>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Guía clínica por grupos (tabla de la receta) e indicaciones personales
+// ---------------------------------------------------------------------------
+
+export function GuideCard({ plan }: { plan: NutritionistPlan }) {
+  const [open, setOpen] = useState(false);
+  const guide = plan.foodGuide ?? [];
+  const p = plan.personal;
+  const seasonings = guideSeasonings(plan);
+  const goal = fluidGoal(plan);
+  if (!guide.length && !plan.generalRules?.length && !p && !plan.proteinPortion && !seasonings.length) return null;
+  const personal = [
+    goal ? `Líquidos: ${goal.ml} ml por día ${goal.type === 'min' ? 'como MÍNIMO (meta a alcanzar)' : 'como MÁXIMO (tope)'}${p?.liquidsText ? ` — “${p.liquidsText}”` : ''}` : p?.liquidsText ? `Líquidos: “${p.liquidsText}”` : '',
+    restrictionLabel(p?.potassium) ? `Potasio: ${restrictionLabel(p?.potassium)}` : '',
+    restrictionLabel(p?.phosphorus) ? `Fósforo: ${restrictionLabel(p?.phosphorus)}` : '',
+    p?.nextControl ? `Próximo control: ${p.nextControl}` : '',
+    ...(p?.other ?? []),
+  ].filter(Boolean);
+  return (
+    <section className="card space-y-3 p-4" aria-label="Tu guía médica">
+      <h2 className="text-base font-bold text-cream">Tu guía médica 📋</h2>
+      {plan.generalRules?.length ? (
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-cream">
+          {plan.generalRules.map((r) => (
+            <li key={r} className="break-words">
+              {r}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {personal.length > 0 && (
+        <div className="rounded-xl border border-golden/50 bg-golden/10 px-3 py-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-golden">Tus indicaciones personales</p>
+          <ul className="mt-1 space-y-0.5 text-sm text-cream">
+            {personal.map((x) => (
+              <li key={x} className="break-words">
+                {x}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {plan.proteinPortion && <p className="break-words text-sm text-cream">🍗 Porción de proteína: {plan.proteinPortion}</p>}
+      {seasonings.length > 0 && <p className="break-words text-sm text-cream">🌿 Condimentos permitidos: {seasonings.join(', ')}</p>}
+      {guide.length > 0 && (
+        <div className="rounded-xl border border-line">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3 text-left text-sm font-bold text-cream">
+            Ver tabla por grupos ({guide.length})<span className="text-creamMuted">{open ? '▲' : '▼'}</span>
+          </button>
+          {open && (
+            <div className="space-y-3 border-t border-line p-3">
+              {guide.map((g) => (
+                <div key={g.group} aria-label={`Grupo ${g.group}`} className="space-y-1 text-sm">
+                  <p className="font-bold text-cream">{g.group}</p>
+                  {g.allowed.length > 0 && <p className="break-words text-cream">🟢 Mejor elección: {g.allowed.join(', ')}</p>}
+                  {g.conditionalOrModeration.map((m) => (
+                    <p key={m.food} className="break-words text-cream">
+                      🟠 {m.food}
+                      {m.condition ? `: ${m.condition}` : ''}
+                    </p>
+                  ))}
+                  {g.avoid.length > 0 && <p className="break-words text-cream">🔴 Limitar o evitar: {g.avoid.map((a) => (a.reason ? `${a.food} (${a.reason})` : a.food)).join(', ')}</p>}
+                  {g.note && <p className="break-words text-xs text-creamMuted">{g.note}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

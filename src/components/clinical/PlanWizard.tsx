@@ -7,8 +7,9 @@ import { COOKING_METHODS, GROUP_LABELS, PRESCRIPTION_GEMINI_OPTIONS, isPlacehold
 import { friendlyImportError, importClinicalShare, readClinicalShareFile } from '../../services/clinicalShare';
 import { ClinicalShareActions } from './ClinicalShare';
 import { savePlan } from '../../hooks/useClinical';
+import { fluidGoal, splitFoods } from '../../services/foodGuide';
 import { parseLocaleNumber } from '../../services/nutritionMath';
-import type { AuthorizedSubstitution, CookingMethod, NutritionistPlan, ProcessingRule, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
+import type { AuthorizedSubstitution, CookingMethod, FoodGuideGroup, NutritionistPlan, ProcessingRule, PlanComponent, PlanGroup, PlanMeal } from '../../types/nutrition';
 
 interface PlanWizardProps {
   open: boolean;
@@ -242,6 +243,7 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
     setNewProhibited('');
   };
 
+  const fluidType = fluidGoal(p)?.type ?? p.fluidTargetType ?? 'max';
   return (
     <div className="space-y-4">
       <label className="block">
@@ -261,10 +263,37 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
             <input className="field tabular-nums" inputMode="numeric" value={numText(p.sodiumMg)} onChange={(e) => set({ sodiumMg: toNum(e.target.value) })} placeholder="—" />
           </label>
           <label className="block min-w-0">
-            <span className="field-label">Líquidos máx. (ml)</span>
-            <input className="field tabular-nums" inputMode="numeric" value={numText(p.maxLiquidsMl)} onChange={(e) => set({ maxLiquidsMl: toNum(e.target.value) })} placeholder="—" />
+            <span className="field-label">Líquidos (ml/día)</span>
+            <input
+              className="field tabular-nums"
+              inputMode="numeric"
+              value={numText(fluidGoal(p)?.ml)}
+              onChange={(e) => {
+                const n = toNum(e.target.value);
+                set(fluidType === 'min' ? { minLiquidsMl: n, maxLiquidsMl: undefined, fluidTargetType: 'min' } : { maxLiquidsMl: n, minLiquidsMl: undefined, fluidTargetType: 'max' });
+              }}
+              placeholder="—"
+            />
           </label>
         </div>
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="La cifra de líquidos es">
+          {(['min', 'max'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={fluidType === t}
+              className={`min-h-[44px] rounded-lg px-1 text-sm font-bold ${fluidType === t ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              onClick={() => {
+                const ml = fluidGoal(p)?.ml;
+                set(t === 'min' ? { minLiquidsMl: ml, maxLiquidsMl: undefined, fluidTargetType: 'min' } : { maxLiquidsMl: ml, minLiquidsMl: undefined, fluidTargetType: 'max' });
+              }}
+            >
+              {t === 'min' ? 'Mínimo (meta)' : 'Máximo (tope)'}
+            </button>
+          ))}
+        </div>
+        {p.personal?.liquidsText && <p className="break-words text-xs text-creamMuted">La receta dice: “{p.personal.liquidsText}”.</p>}
         <label className="flex min-h-[44px] items-center justify-between gap-3">
           <span className="text-sm font-semibold text-cream">Sin sal agregada</span>
           <input type="checkbox" className="h-6 w-6 accent-[#F5B700]" checked={p.noAddedSalt} onChange={(e) => set({ noAddedSalt: e.target.checked })} />
@@ -320,7 +349,17 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
         </div>
       </fieldset>
 
+      {p.foodGuide?.length ? <GuideReview plan={p} onChange={set} /> : null}
+
       <AllowedList value={p.allowed ?? []} onChange={(allowed) => set({ allowed })} />
+
+      <AllowedList
+        value={p.allowedSeasonings ?? []}
+        onChange={(v) => set({ allowedSeasonings: v.length ? v : undefined })}
+        legend="Condimentos permitidos"
+        placeholder="Ej. limón"
+        inputLabel="Nuevo condimento permitido"
+      />
 
       <SubstitutionsEditor value={p.authorizedSubstitutions ?? []} onChange={(v) => set({ authorizedSubstitutions: v.length ? v : undefined })} />
 
@@ -424,7 +463,19 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
 }
 
 /** Alimentos permitidos expresamente por la indicación (editable, como los prohibidos). */
-function AllowedList({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+function AllowedList({
+  value,
+  onChange,
+  legend = 'Alimentos permitidos',
+  placeholder = 'Ej. pollo sin piel',
+  inputLabel = 'Nuevo alimento permitido',
+}: {
+  value: string[];
+  onChange: (v: string[]) => void;
+  legend?: string;
+  placeholder?: string;
+  inputLabel?: string;
+}) {
   const [text, setText] = useState('');
   const add = () => {
     const t = text.trim();
@@ -433,7 +484,9 @@ function AllowedList({ value, onChange }: { value: string[]; onChange: (v: strin
   };
   return (
     <fieldset className="space-y-2 rounded-2xl border border-line p-3">
-      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Alimentos permitidos ({value.length})</legend>
+      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">
+        {legend} ({value.length})
+      </legend>
       <div className="flex flex-wrap gap-2">
         {value.map((t) => (
           <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-golden/40 bg-golden/10 pl-3 pr-1 text-sm text-cream">
@@ -446,9 +499,9 @@ function AllowedList({ value, onChange }: { value: string[]; onChange: (v: strin
       </div>
       <div className="flex gap-2">
         <input
-          aria-label="Nuevo alimento permitido"
+          aria-label={inputLabel}
           className="field min-w-0 flex-1"
-          placeholder="Ej. pollo sin piel"
+          placeholder={placeholder}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
@@ -585,5 +638,56 @@ function ProcessingRow({ rule, onChange, onRemove }: { rule: ProcessingRule; onC
       </div>
       {rule.text && <p className="break-words text-xs text-creamMuted">Indicación: “{rule.text}”</p>}
     </div>
+  );
+}
+
+/**
+ * Tabla de la guía por grupos tal como se leyó: se revisa y se puede quitar lo que esté mal leído. Lo "Con moderación"
+ * no entra en los platos salvo que la persona lo active acá.
+ */
+function GuideReview({ plan, onChange }: { plan: NutritionistPlan; onChange: (patch: Partial<NutritionistPlan>) => void }) {
+  const guide = plan.foodGuide ?? [];
+  // Quitar un ítem de la tabla también lo saca de la lista blanca o negra que salió de él.
+  const setGroup = (k: number, g: FoodGuideGroup, extra: Partial<NutritionistPlan> = {}) => onChange({ foodGuide: guide.map((x, i) => (i === k ? g : x)), ...extra });
+  const without = (list: string[], item: string) => {
+    const drop = new Set(splitFoods(item).map((f) => f.toLowerCase()));
+    return list.filter((x) => !drop.has(x.toLowerCase()));
+  };
+  const hasModeration = guide.some((g) => g.conditionalOrModeration.length);
+  const chip = (label: string, onRemove: () => void, tone: string) => (
+    <span key={label} className={`inline-flex min-h-[36px] max-w-full items-center gap-1 rounded-full border pl-3 pr-1 text-sm text-cream ${tone}`}>
+      <span className="min-w-0 break-words">{label}</span>
+      <button type="button" aria-label={`Quitar ${label}`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-creamMuted" onClick={onRemove}>
+        <X size={14} />
+      </button>
+    </span>
+  );
+  return (
+    <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Guía por grupos ({guide.length})</legend>
+      <p className="text-xs text-creamMuted">🟢 Mejor elección arma tus platos. 🟠 Con moderación y 🔴 Limitar o evitar quedan fuera.</p>
+      {guide.map((g, k) => (
+        <div key={g.group} className="space-y-1.5 rounded-xl bg-surfaceHover p-2" aria-label={`Grupo ${g.group}`}>
+          <p className="text-sm font-bold text-cream">{g.group}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {g.allowed.map((a) =>
+              chip(`🟢 ${a}`, () => setGroup(k, { ...g, allowed: g.allowed.filter((x) => x !== a) }, { allowed: without(plan.allowed ?? [], a) }), 'border-emerald-400/50 bg-emerald-500/10'),
+            )}
+            {g.conditionalOrModeration.map((m) =>
+              chip(`🟠 ${m.food}${m.condition ? `: ${m.condition}` : ''}`, () => setGroup(k, { ...g, conditionalOrModeration: g.conditionalOrModeration.filter((x) => x !== m) }), 'border-orange-400/50 bg-orange-500/10'),
+            )}
+            {g.avoid.map((a) =>
+              chip(`🔴 ${a.food}${a.reason ? ` (${a.reason})` : ''}`, () => setGroup(k, { ...g, avoid: g.avoid.filter((x) => x !== a) }, { prohibited: without(plan.prohibited, a.food) }), 'border-red-500/40 bg-red-500/10'),
+            )}
+          </div>
+        </div>
+      ))}
+      {hasModeration && (
+        <label className="flex min-h-[44px] items-center justify-between gap-3">
+          <span className="text-sm font-semibold text-cream">Sumar a los platos lo "Con moderación" (con su condición)</span>
+          <input type="checkbox" className="h-6 w-6 shrink-0 accent-[#F5B700]" checked={!!plan.includeModeration} onChange={(e) => onChange({ includeModeration: e.target.checked || undefined })} />
+        </label>
+      )}
+    </fieldset>
   );
 }

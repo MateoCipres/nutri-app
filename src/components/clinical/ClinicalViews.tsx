@@ -8,7 +8,7 @@ import { SYMPTOM_LABELS } from '../../services/clinicalTools';
 import { setAppMode } from '../../hooks/useClinical';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
 import { CookingGuide, DishIngredients } from './CookingGuide';
-import { DoctorSummaryButton, SafetyCheckCard, ShoppingListButton } from './ClinicalTools';
+import { DoctorSummaryButton, GuideCard, SafetyCheckCard, ShoppingListButton } from './ClinicalTools';
 import { WeightTrendChart } from '../progress/WeightTrendChart';
 import type { NutritionistPlan, UserProfile } from '../../types/nutrition';
 import { parseLocaleNumber } from '../../services/nutritionMath';
@@ -100,6 +100,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
         </div>
         <ShoppingListButton plan={plan} />
       </section>
+      <GuideCard plan={plan} />
       <SafetyCheckCard plan={plan} />
       {plan.meals.map((meal) => {
         const ideas = ideasFor(plan, meal, 3, salt[meal.id] ?? 0);
@@ -123,7 +124,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
                   </p>
                   {d.items.length > 0 ? (
                     <>
-                      <DishIngredients dish={d} />
+                      <DishIngredients dish={d} plan={plan} />
                       <CookingGuide plan={plan} dish={d} storageKey={`kcala-pasos-receta-${meal.id}-${d.seed}`} />
                     </>
                   ) : (

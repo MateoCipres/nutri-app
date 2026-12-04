@@ -348,3 +348,76 @@ test('Dieta renal: etiqueta de procesamiento especial, protocolo paso a paso, �
   }
   await expectOneFingerScroll(context, page, 'Perfil tras el editor de procesamiento');
 });
+
+test('Guía renal por grupos: líquidos como meta MÍNIMA, semáforo de 4 niveles, tarjeta de la guía y revisión; sin desbordes a 360 px', async ({ context, page }) => {
+  await openApp(
+    page,
+    familyLink({
+      maxLiquidsMl: undefined,
+      minLiquidsMl: 2000,
+      fluidTargetType: 'min',
+      allowed: ['Pollo sin piel', 'Pescado', 'Arroz blanco', 'Fideos', 'Zapallito', 'Zanahoria', 'Manzana', 'Pera', 'Aceite de oliva'],
+      allowedSeasonings: ['limón', 'ajo', 'perejil', 'orégano'],
+      proteinPortion: 'porción chica, tamaño de la palma de la mano',
+      generalRules: ['Cociná sin sal.', 'Porción chica de carne: del tamaño de la palma de la mano.'],
+      personal: { liquidsText: 'Líquidos por día: 2 LITROS MINIMO', potassium: 'sin-restriccion', phosphorus: 'sin-restriccion', nextControl: 'en 3 meses' },
+      foodGuide: [
+        { group: 'Carnes, pescados y huevos', allowed: ['pollo sin piel', 'pescado'], conditionalOrModeration: [], avoid: [{ food: 'fiambres', reason: 'tienen sodio y fósforo' }] },
+        { group: 'Lácteos', allowed: [], conditionalOrModeration: [{ food: 'Lácteos', condition: 'hasta 1 porción por día' }], avoid: [] },
+        { group: 'Legumbres, frutos secos y semillas', allowed: [], conditionalOrModeration: [{ food: 'Legumbres', condition: 'remojalas y descartá el agua de cocción, cuentan como proteína del día' }], avoid: [] },
+        { group: 'Sal, condimentos y envasados', allowed: ['limón', 'ajo', 'perejil', 'orégano'], conditionalOrModeration: [], avoid: [{ food: 'sal light', reason: 'tiene potasio' }] },
+      ],
+    }),
+  );
+  await expect(page.getByText(/Plan recibido/)).toBeVisible();
+
+  const fluids = page.getByRole('region', { name: 'Líquidos del día' });
+  await expect(fluids).toHaveAttribute('data-fluid-type', 'min');
+  await expect(fluids).toContainText('0 / 2000 ml mínimo');
+  await expect(fluids).toContainText('Meta mínima: 2000 ml.');
+  await expect(fluids.getByRole('alert')).toHaveCount(0);
+
+  const safety = page.getByRole('region', { name: '¿Puede comer esto?' });
+  const box = safety.getByRole('searchbox');
+  const status = safety.getByRole('status');
+  await box.fill('pollo sin piel');
+  await expect(status).toContainText('🟢 Mejor elección (permitido)');
+  await expect(status).toContainText('Grupo: Carnes, pescados y huevos.');
+  await box.fill('yogur');
+  await expect(status).toHaveAttribute('data-status', 'moderacion');
+  await expect(status).toContainText('🟠 Con moderación / Con cuidado');
+  await expect(status).toContainText('Hasta 1 porción por día.');
+  await box.fill('sal light');
+  await expect(status).toContainText('🔴 Limitar o evitar');
+  await expect(status).toContainText('Evitar: tiene potasio.');
+  await box.fill('palta');
+  await expect(status).toContainText('🟡 No figura en la guía');
+
+  for (const size of ['Normal', 'Grande']) {
+    await tab(page, 'Perfil').click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await tab(page, 'Hoy').click();
+    expect(await overflowOffenders(page), `Hoy con guía · ${size}`).toEqual([]);
+    await tab(page, 'Recetas').click();
+    const guide = page.getByRole('region', { name: 'Tu guía médica' });
+    await expect(guide).toContainText('Líquidos: 2000 ml por día como MÍNIMO (meta a alcanzar)');
+    await expect(guide).toContainText('Potasio: sin restricción');
+    const toggle = guide.getByRole('button', { name: /Ver tabla por grupos/ });
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await expect(guide).toContainText('🟠 Legumbres: remojalas y descartá el agua de cocción');
+    await expandAllGuides(page);
+    await expect(page.getByText(/condimentá solo con limón, ajo, perejil u orégano/).first()).toBeVisible();
+    expect(await overflowOffenders(page), `Recetas con guía · ${size}`).toEqual([]);
+    await tab(page, 'Perfil').click();
+    await page.getByRole('button', { name: 'Ver / editar' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Editar mi plan' });
+    await expect(dialog.getByRole('radiogroup', { name: 'La cifra de líquidos es' }).getByRole('radio', { name: 'Mínimo (meta)' })).toHaveAttribute('aria-checked', 'true');
+    const review = dialog.getByRole('group', { name: /Guía por grupos \(4\)/ });
+    await review.scrollIntoViewIfNeeded();
+    await expect(review).toContainText('🔴 sal light (tiene potasio)');
+    expect(await overflowOffenders(page), `Revisión de la guía · ${size}`).toEqual([]);
+    await dialog.getByRole('button', { name: 'Cerrar' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  await expectOneFingerScroll(context, page, 'Perfil tras la guía');
+});

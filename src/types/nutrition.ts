@@ -341,6 +341,10 @@ export interface NutritionistPlan {
   noAddedSalt: boolean;
   /** Tope diario de líquidos en ml (si lo indica). */
   maxLiquidsMl?: number;
+  /** Meta MÍNIMA diaria de líquidos en ml ("2 LITROS MÍNIMO"). */
+  minLiquidsMl?: number;
+  /** Cómo se lee la cifra de líquidos de la indicación: 'min' = meta a alcanzar, 'max' = tope (planes viejos: 'max'). */
+  fluidTargetType?: 'min' | 'max';
   prohibited: string[];
   /** Alimentos que la indicación permite expresamente (v11.1; opcional, los planes viejos no lo tienen). */
   allowed?: string[];
@@ -350,6 +354,18 @@ export interface NutritionistPlan {
   authorizedSubstitutions?: AuthorizedSubstitution[];
   /** Procesamiento obligatorio que indica el profesional (pelar, remojar, hervir y tirar el agua…), por alimento. */
   processingRules?: ProcessingRule[];
+  /** Guía por grupos de alimentos (tabla "Mejor elección" / "Con moderación" / "Limitar o evitar"), tal cual la receta. */
+  foodGuide?: FoodGuideGroup[];
+  /** Condimentos que la receta permite expresamente (los únicos que pueden aparecer en los pasos de cocina). */
+  allowedSeasonings?: string[];
+  /** Porción de proteína indicada ("porción chica, tamaño de la palma de la mano"). */
+  proteinPortion?: string;
+  /** Reglas generales de la guía (las de arriba de la tabla), textuales. */
+  generalRules?: string[];
+  /** Bloque "Tus indicaciones personales". */
+  personal?: PersonalIndications;
+  /** La persona eligió sumar a los platos los alimentos "Con moderación / Con cuidado" (con su condición). Por defecto, no. */
+  includeModeration?: boolean;
   /** Lista de compras: productos ya comprados ("aaaa-mm-dd|clave", la fecha es el inicio de la semana). */
   shoppingChecked?: string[];
   meals: PlanMeal[];
@@ -367,6 +383,44 @@ export interface PlanDishItem {
   ml?: number;
   /** Si se cambió por un equivalente del médico: lo que había antes (para poder volver). */
   substitutedFrom?: { food: string; grams?: number; ml?: number };
+}
+
+/** Alimento "Con moderación / Con cuidado" de la guía, con la condición exacta ("hasta 1 porción por día"). */
+export interface GuideModeration {
+  food: string;
+  condition: string;
+}
+
+/** Alimento "Limitar o evitar" de la guía, con el motivo si la receta lo da ("tiene potasio"). */
+export interface GuideAvoid {
+  food: string;
+  reason?: string;
+}
+
+/** Una fila de la tabla de la guía clínica por grupos de alimentos. */
+export interface FoodGuideGroup {
+  /** Nombre del grupo tal cual la receta ("Verduras y hortalizas"). */
+  group: string;
+  /** "Mejor elección". */
+  allowed: string[];
+  /** "Con moderación / Con cuidado". */
+  conditionalOrModeration: GuideModeration[];
+  /** "Limitar o evitar". */
+  avoid: GuideAvoid[];
+  /** Nota de la profesional para ese grupo, si la hay. */
+  note?: string;
+}
+
+export type NutrientRestriction = 'sin-restriccion' | 'restringido';
+
+/** "Tus indicaciones personales" (campos impresos o completados a mano). */
+export interface PersonalIndications {
+  /** Texto de líquidos tal cual ("2 LITROS MINIMO"). */
+  liquidsText?: string;
+  potassium?: NutrientRestriction;
+  phosphorus?: NutrientRestriction;
+  nextControl?: string;
+  other?: string[];
 }
 
 /**
