@@ -1,146 +1,270 @@
-import type { LlmParse } from '../../api/parse-log';
-import type { MealStage } from '../types/nutrition';
-import {
-  defaultStage,
-  extractMood,
-  extractWorkouts,
-  isBuiltDish,
-  isPlainOnly,
-  matchLoadedMed,
-  normalizeDayText,
-  plainLiquidLabel,
-  type DayLogContext,
-  type DayLogParse,
-  type ParsedMeal,
-} from './fullDayParser';
-import { applySavedMealVariants, decomposeDish, findSavedMeal, fuzzyMatchFood, itemFor, unknownItem, type ResolvedItem } from './mealResolver';
+import type { EnergyLevel, FoodCategory, MoodLevel, SemanticComponent, SemanticMeal, SemanticMood, SemanticParse, Slot } from '../../api/parse-log';
+import type { FoodItem, MealStage, RecipeIngredient, WellbeingFeeling } from '../types/nutrition';
+import { WORLD_CATALOG } from '../data/worldCatalog';
+import { catalogFoods } from './catalogFoods';
+import { extractWorkouts, isPlainOnly, matchLoadedMed, normalizeDayText, plainLiquidLabel, type DayLogContext, type DayLogParse, type ParsedMeal, type ParsedMood, type ParsedWorkout } from './fullDayParser';
+import { applySavedMealVariants, findSavedMeal, fuzzyMatchFood, ingredientFrom, itemFor, nutrientsFor, semanticSimilarity, totalsOf, unknownItem, type FoodPool, type ResolvedItem } from './mealResolver';
 import { parseChunk, resolveGrams } from './naturalLanguageParser';
 import { normalizeText } from './foodSearch';
 
 /**
- * Nivel 1 → datos verificados: el LLM sólo dice QUÉ, CUÁNTO y CUÁNDO. Cada ítem se resuelve acá contra la base local
- * (+1.500 alimentos, tu base y tus combos) con el mismo matching estricto del modo offline. Las kcal, macros, sodio y
- * potasio salen siempre de la base; lo que no alcanza confianza queda como "⚠️ No reconocido" para elegirlo.
+ * Capa de aterrizaje semántico (Nivel 1): la IA (Gemini) ya decidió QUÉ se dijo — el plato, sus componentes, el momento,
+ * el remedio, el ánimo. Acá eso se CONFÍA tal cual y sólo se resuelve contra la base local para obtener números
+ * verificados (kcal, P/C/G, sodio, potasio). El motor offline no interviene ni corrige nada.
+ *
+ * Elegir el alimento de la base:
+ *  1) coincidencia estricta (tu base, el genérico argentino, el catálogo) si es de la misma familia de alimentos;
+ *  2) si no, el más parecido DENTRO de la misma familia (nunca una medialuna por una carne) con parecido ≥ 0,75;
+ *  3) si nada llega a 0,75: "⚠️ No reconocido", para elegirlo a mano (nunca se inventan calorías).
  */
 
-const MOMENT_STAGE: Record<string, { stage: MealStage; label: string }> = {
-  Desayuno: { stage: 'desayuno', label: 'Desayuno' },
-  Colación: { stage: 'snack', label: 'Colación' },
-  Almuerzo: { stage: 'almuerzo', label: 'Almuerzo' },
-  Merienda: { stage: 'merienda', label: 'Merienda' },
-  Cena: { stage: 'cena', label: 'Cena' },
-  Snack: { stage: 'snack', label: 'Snack' },
+export const SEMANTIC_MIN = 0.75;
+
+const SLOT_STAGE: Record<Slot, { stage: MealStage; label: string }> = {
+  desayuno: { stage: 'desayuno', label: 'Desayuno' },
+  almuerzo: { stage: 'almuerzo', label: 'Almuerzo' },
+  merienda: { stage: 'merienda', label: 'Merienda' },
+  cena: { stage: 'cena', label: 'Cena' },
+  snack: { stage: 'snack', label: 'Snack' },
 };
+
+/** Familias que se pueden intercambiar al buscar el equivalente más cercano. */
+const FAMILY: Record<FoodCategory, string> = {
+  panaderia: 'masa', cereales: 'masa', pastas: 'masa', snacks: 'masa', dulces: 'masa', helados: 'lacteo', fitness: 'masa',
+  carnes: 'proteina', huevos: 'proteina', lacteos: 'lacteo', verduras: 'vegetal', legumbres: 'vegetal', frutas: 'fruta',
+  frutos_secos: 'fruta', grasas: 'grasa', bebidas: 'bebida', infusiones: 'bebida', alcohol: 'bebida',
+  rapida: 'plato', casera: 'plato', internacional: 'plato',
+};
+const CATEGORY_BY_KEY = new Map<string, FoodCategory>(WORLD_CATALOG.map((c) => [c.key, c.category as FoodCategory]));
+
+/** Categoría de un alimento de la base (los que cargó la persona no tienen: valen para cualquier familia). */
+export const categoryOf = (f: FoodItem): FoodCategory | null => (f.catalogKey ? (CATEGORY_BY_KEY.get(f.catalogKey) ?? null) : null);
+
+/** ¿El alimento de la base es de la misma familia que lo que entendió la IA? Los platos preparados combinan con todo. */
+export function sameFamily(food: FoodItem, category: FoodCategory | null): boolean {
+  if (!category) return true;
+  const fc = categoryOf(food);
+  if (!fc || fc === category) return true;
+  const a = FAMILY[fc];
+  const b = FAMILY[category];
+  return a === b || a === 'plato' || b === 'plato';
+}
+
+export interface Grounded {
+  food: FoodItem;
+  from: 'base' | 'catalogo';
+  similarity: number;
+  /** Equivalente cercano (no coincidencia exacta): se avisa en la revisión. */
+  approx: boolean;
+}
+
+/** Alimento de la base para lo que entendió la IA, sin cruzar de familia. null = "No reconocido". */
+export function groundFood(query: string, category: FoodCategory | null, pool: Pick<FoodPool, 'foods' | 'catalog'>): Grounded | null {
+  const strict = fuzzyMatchFood(query, pool);
+  if (strict && sameFamily(strict.food, category)) return { food: strict.food, from: strict.from, similarity: strict.score / 100, approx: false };
+  let best: Grounded | null = null;
+  const consider = (f: FoodItem, from: Grounded['from']) => {
+    if (!sameFamily(f, category)) return;
+    const sim = semanticSimilarity(f.name, query);
+    if (sim < SEMANTIC_MIN) return;
+    const cur = best as Grounded | null;
+    if (!cur || sim > cur.similarity || (sim === cur.similarity && f.name.length < cur.food.name.length)) best = { food: f, from, similarity: sim, approx: sim < 0.82 };
+  };
+  for (const f of pool.foods) consider(f, 'base');
+  for (const f of pool.catalog ?? catalogFoods()) consider(f, 'catalogo');
+  return best;
+}
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const fmt = (n: number) => String(r1(n)).replace('.', ',');
+const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
-function scaleItem(it: ResolvedItem, f: number): ResolvedItem {
-  if (f === 1) return it;
-  return {
-    ...it,
-    grams: Math.round(it.grams * f),
-    calories: Math.round(it.calories * f),
-    protein: r1(it.protein * f),
-    carbs: r1(it.carbs * f),
-    fat: r1(it.fat * f),
-    ...(it.fiber != null ? { fiber: r1(it.fiber * f) } : {}),
-    ...(it.sodiumMg != null ? { sodiumMg: Math.round(it.sodiumMg * f) } : {}),
-    ...(it.potassiumMg != null ? { potassiumMg: Math.round(it.potassiumMg * f) } : {}),
-    ...(it.ingredients ? { ingredients: it.ingredients.map((x) => ({ ...x, totalGramsOrMl: Math.round(x.totalGramsOrMl * f), calories: Math.round(x.calories * f), protein: r1(x.protein * f), carbs: r1(x.carbs * f), fat: r1(x.fat * f) })) } : {}),
-    portionLabel: `${fmt(f)} × ${it.portionLabel}`,
-  };
+const UNIT_WORD: Record<string, string> = { unidad: '', unidades: '', feta: 'fetas', porcion: 'porciones', plato: 'platos', cucharada: 'cucharadas', cucharadita: 'cucharaditas', vaso: 'vasos', taza: 'tazas' };
+
+/** Gramos del alimento base: los dichos, los estimados por la IA o la porción típica de la base. */
+function baseGrams(m: SemanticMeal, food: FoodItem): { grams: number; label: string } {
+  const unit = normalizeText(m.unit);
+  if (unit === 'g' || unit === 'ml') return { grams: m.quantity, label: `${fmt(m.quantity)} ${unit}` };
+  const units = `${fmt(m.quantity)} ${unit === 'unidad' || unit === 'unidades' ? (m.quantity === 1 ? 'unidad' : 'unidades') : (UNIT_WORD[unit] ?? unit)}`;
+  if (m.explicitGrams && m.explicitGrams > 0) return { grams: m.explicitGrams, label: `${units} (${Math.round(m.explicitGrams)} ${food.unitType})` };
+  const word = UNIT_WORD[unit];
+  return resolveGrams(parseChunk(`${m.quantity} ${word ? `${word} de ` : ''}${m.baseFoodQuery}`), food);
 }
 
-const UNIT_WORD: Record<string, string> = { unidad: '', pedacito: 'pedacitos', feta: 'fetas', porcion: 'porciones', plato: 'platos', g: 'g', ml: 'ml', cucharada: 'cucharadas', cucharadita: 'cucharaditas', vaso: 'vasos', taza: 'tazas' };
+/**
+ * Cambia los gramos de un componente de un plato entendido por IA (o de todo el plato, si idx es null) y recalcula
+ * calorías, macros, sodio y potasio desde la base: nada se estima "a ojo".
+ */
+export function setPartGrams(it: ResolvedItem, idx: number | null, grams: number): ResolvedItem {
+  if (!it.parts || !it.ingredients || it.parts.length !== it.ingredients.length) return it;
+  const g = Math.max(0, Math.round(grams));
+  const f = idx == null && it.grams > 0 ? g / it.grams : 1;
+  const parts = it.parts.map((p, i) => ({ food: p.food, grams: idx == null ? Math.round(p.grams * f) : i === idx ? g : p.grams }));
+  const ings = parts.map((p, i) => ingredientFrom(p.food, p.grams, i === idx || idx == null ? `${p.grams} ${p.food.unitType}` : it.ingredients![i].portionLabel));
+  const tot = totalsOf(ings);
+  const { sodiumMg: _na, potassiumMg: _k, ...rest } = it;
+  return withMinerals({ ...rest, parts, ingredients: ings, grams: tot.grams, calories: tot.calories, protein: tot.protein, carbs: tot.carbs, fat: tot.fat }, parts);
+}
 
-export function groundLlmParse(llm: LlmParse, ctx: DayLogContext): DayLogParse {
-  const pool = { foods: ctx.foods, recipes: ctx.recipes, catalog: ctx.catalog };
+function withMinerals(it: ResolvedItem, parts: { food: FoodItem; grams: number }[]): ResolvedItem {
+  let na = 0;
+  let k = 0;
+  let anyNa = false;
+  let anyK = false;
+  for (const p of parts) {
+    const n = nutrientsFor(p.food, p.grams);
+    if (n.sodiumMg != null) {
+      na += n.sodiumMg;
+      anyNa = true;
+    }
+    if (n.potassiumMg != null) {
+      k += n.potassiumMg;
+      anyK = true;
+    }
+  }
+  return { ...it, ...(anyNa ? { sodiumMg: Math.round(na) } : {}), ...(anyK ? { potassiumMg: Math.round(k) } : {}) };
+}
+
+const scaleIngredients = (ings: RecipeIngredient[], f: number) => ings.map((x) => ({ ...x, totalGramsOrMl: Math.round(x.totalGramsOrMl * f), calories: Math.round(x.calories * f), protein: r1(x.protein * f), carbs: r1(x.carbs * f), fat: r1(x.fat * f) }));
+
+/** Un plato tal como lo entendió la IA: base × cantidad + todos sus componentes, en UN solo ítem. */
+function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
+  const display = cap(m.displayName || m.baseFoodQuery);
+  // 1) Combo guardado: sus componentes son cambios ("con leche descremada").
+  const combo = findSavedMeal(m.baseFoodQuery, pool.recipes);
+  if (combo) {
+    const rest = [combo.rest, ...m.components.map((c) => `con ${c.query}`)].filter(Boolean).join(' ');
+    const it = applySavedMealVariants(combo.recipe, rest, pool, display);
+    const unit = normalizeText(m.unit);
+    const f = unit === 'unidad' || unit === 'porcion' ? m.quantity : 1;
+    if (f === 1) return [it];
+    return [{ ...it, grams: Math.round(it.grams * f), calories: Math.round(it.calories * f), protein: r1(it.protein * f), carbs: r1(it.carbs * f), fat: r1(it.fat * f), portionLabel: `${fmt(f)} × ${it.portionLabel}`, ...(it.ingredients ? { ingredients: scaleIngredients(it.ingredients, f) } : {}) }];
+  }
+
+  const base = groundFood(m.baseFoodQuery, m.baseCategory, pool);
+  // 2) Alimento solo.
+  if (!m.components.length) {
+    if (!base) return [unknownItem(display)];
+    const g = baseGrams(m, base.food);
+    const it = itemFor(display, base.food, g.grams, g.label, base.from);
+    return [base.approx ? { ...it, note: `≈ equivalente más cercano a “${m.baseFoodQuery}”` } : it];
+  }
+
+  // 3) Plato compuesto: ningún componente se pierde; lo que no se reconoce queda aparte para elegirlo.
+  const ings: RecipeIngredient[] = [];
+  const parts: { food: FoodItem; grams: number }[] = [];
+  const unknown: ResolvedItem[] = [];
+  const approx: string[] = [];
+  if (base) {
+    const g = baseGrams(m, base.food);
+    ings.push(ingredientFrom(base.food, g.grams, g.label));
+    parts.push({ food: base.food, grams: g.grams });
+    if (base.approx) approx.push(m.baseFoodQuery);
+  } else unknown.push(unknownItem(`${cap(m.baseFoodQuery)} (de ${display})`));
+  for (const c of m.components as SemanticComponent[]) {
+    const hit = groundFood(c.query, c.category, pool);
+    if (!hit) {
+      unknown.push(unknownItem(`${cap(c.query)} (de ${display})`));
+      continue;
+    }
+    ings.push(ingredientFrom(hit.food, c.grams, `${c.grams} ${hit.food.unitType}`));
+    parts.push({ food: hit.food, grams: c.grams });
+    if (hit.approx) approx.push(c.query);
+  }
+  if (!ings.length) return unknown;
+  const tot = totalsOf(ings);
+  const dish: ResolvedItem = withMinerals(
+    {
+      raw: display,
+      name: display,
+      food: null,
+      grams: tot.grams,
+      portionLabel: m.quantity !== 1 ? `${fmt(m.quantity)} unidades` : '1 unidad',
+      calories: tot.calories,
+      protein: tot.protein,
+      carbs: tot.carbs,
+      fat: tot.fat,
+      ingredients: ings,
+      parts,
+      source: 'ia',
+      ...(approx.length ? { note: `≈ equivalente cercano para: ${approx.join(', ')}` } : {}),
+    },
+    parts,
+  );
+  return [dish, ...unknown];
+}
+
+export const MOOD_LABEL: Record<MoodLevel, string> = { muy_bien: 'Muy bien', bien: 'Bien', normal: 'Normal', regular: 'Regular', mal: 'Mal' };
+export const ENERGY_LABEL: Record<EnergyLevel, string> = { alta: 'alta', normal: 'normal', baja: 'baja' };
+
+/** Ánimo de la IA → registro de bienestar de la app (sin perder la frase ni los síntomas). */
+export function moodFromSemantic(m: SemanticMood): ParsedMood {
+  const feeling: WellbeingFeeling = m.notes || m.moodLevel === 'mal' ? 'molestia' : m.energyLevel === 'baja' || m.moodLevel === 'regular' ? 'cansancio' : 'bien';
+  const tags = [m.moodLevel ? `Ánimo: ${MOOD_LABEL[m.moodLevel]}` : null, m.energyLevel ? `Energía: ${ENERGY_LABEL[m.energyLevel]}` : null, m.notes ? cap(m.notes) : null].filter((x): x is string => !!x);
+  const note = [m.spokenPhrase ? `«${m.spokenPhrase}»` : null, m.notes ? cap(m.notes) : null].filter(Boolean).join(' · ');
+  return { tags: tags.length ? tags : ['Ánimo'], feeling, note, level: m.moodLevel, energy: m.energyLevel, spokenPhrase: m.spokenPhrase, symptoms: m.notes };
+}
+
+/** Texto visible del ánimo: "Ánimo: Regular («se siente más o menos»)". */
+export function moodSummary(mood: ParsedMood): string {
+  const head = mood.level ? `Ánimo: ${MOOD_LABEL[mood.level]}` : mood.tags.join(' · ');
+  return mood.spokenPhrase ? `${head} («${mood.spokenPhrase}»)` : head;
+}
+
+function groundActivity(type: string, minutes: number | null, notes: string | null): ParsedWorkout {
+  const t = normalizeDayText(type);
+  const found = extractWorkouts(t).workouts[0] ?? extractWorkouts(`fui al gimnasio ${t}`).workouts[0];
+  const label = cap(type);
+  const base: ParsedWorkout = found ? { ...found, raw: type } : { raw: type, label, muscleGroups: [], activity: 'estiramiento', durationMin: 30, durationAssumed: true };
+  const out = minutes ? { ...base, durationMin: Math.round(minutes), durationAssumed: false } : base;
+  return notes ? { ...out, label: `${out.label} (${notes})` } : out;
+}
+
+/** Lo que entendió la IA → la misma tarjeta de revisión que el resto de la app, con números de la base local. */
+export function groundSemanticParse(sp: SemanticParse, ctx: DayLogContext, _text = ''): DayLogParse {
+  void _text;
+  const pool: FoodPool = { foods: ctx.foods, recipes: ctx.recipes, catalog: ctx.catalog };
   const out: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [], medications: [], engine: 'ia' };
   const byStage = new Map<string, ParsedMeal>();
-  const push = (moment: string, it: ResolvedItem) => {
-    const s = MOMENT_STAGE[moment] ?? { stage: defaultStage(ctx.now ?? new Date()), label: 'Snack' };
-    const key = `${s.stage}|${s.label}`;
-    const meal = byStage.get(key) ?? { stage: s.stage, stageLabel: s.label, items: [] };
+  const push = (slot: Slot, it: ResolvedItem) => {
+    const s = SLOT_STAGE[slot];
+    const meal = byStage.get(s.stage) ?? { stage: s.stage, stageLabel: s.label, items: [] };
     meal.items.push(it);
-    byStage.set(key, meal);
+    byStage.set(s.stage, meal);
   };
 
-  for (const m of llm.meals) {
-    if (!(m.quantity > 0)) continue;
-    const raw = `${m.quantity !== 1 ? `${fmt(m.quantity)} ` : ''}${UNIT_WORD[m.unit] ? `${UNIT_WORD[m.unit]} de ` : ''}${m.query}`.trim();
-    // 1) Combo guardado con variantes
-    const combo = findSavedMeal(m.query, ctx.recipes);
-    if (combo) {
-      const mods = m.modifications;
-      const rest = [combo.rest, ...(mods?.add ?? []).map((a) => `con ${a}`), ...(mods?.remove ?? []).map((r) => `sin ${r}`)].filter(Boolean).join(' ');
-      const it = applySavedMealVariants(combo.recipe, rest, pool, raw);
-      push(m.moment, scaleItem(it, (mods?.multiplier ?? 1) * (m.unit === 'unidad' || m.unit === 'porcion' ? m.quantity : 1)));
-      continue;
-    }
-    // 2) Plato armado (hamburguesa, lomito, sándwich): constructor determinístico
-    if (isBuiltDish(normalizeText(m.query))) {
-      const dish = decomposeDish(m.query, pool);
-      if (dish) {
-        push(m.moment, scaleItem(dish, m.unit === 'unidad' ? m.quantity : 1));
-        continue;
-      }
-    }
-    // 3) Alimento simple con matching estricto
-    const hit = fuzzyMatchFood(m.query, pool);
-    if (!hit) {
-      push(m.moment, unknownItem(raw));
-      continue;
-    }
-    let grams: number;
-    let label: string;
-    if (m.unit === 'g' || m.unit === 'ml') {
-      grams = m.quantity;
-      label = `${fmt(grams)} ${m.unit}`;
-    } else if (m.estimatedGrams && m.estimatedGrams > 0) {
-      grams = m.estimatedGrams;
-      label = `${fmt(m.quantity)} ${m.unit === 'unidad' ? (m.quantity === 1 ? 'unidad' : 'unidades') : UNIT_WORD[m.unit] || m.unit} (${Math.round(grams)} ${hit.food.unitType})`;
-    } else {
-      const g = resolveGrams(parseChunk(raw), hit.food);
-      grams = g.grams;
-      label = g.label;
-    }
-    push(m.moment, itemFor(raw, hit.food, grams, label, hit.from));
-  }
+  for (const m of sp.meals) if (m.quantity > 0) for (const it of groundMeal(m, pool)) push(m.slot, it);
 
-  for (const l of llm.liquids) {
-    const bev = normalizeText(l.beverage);
+  for (const l of sp.liquids) {
+    const bev = normalizeText(l.name);
     const plain = plainLiquidLabel(bev);
     if (plain && isPlainOnly(bev)) {
-      out.liquids.push({ raw: l.beverage, label: plain, ml: l.totalMl, detail: l.containerType ? `${l.containerType} · ${l.totalMl} ml` : `${l.totalMl} ml` });
+      out.liquids.push({ raw: l.name, label: plain, ml: l.ml, detail: `${l.ml} ml` });
       continue;
     }
-    // Bebida con calorías que vino como líquido: va a comidas en ml, resuelta contra la base.
-    const hit = fuzzyMatchFood(bev, pool);
-    if (hit) push('Snack', itemFor(l.beverage, hit.food, l.totalMl, `${l.totalMl} ml`, hit.from));
-    else out.liquids.push({ raw: l.beverage, label: l.beverage.charAt(0).toUpperCase() + l.beverage.slice(1), ml: l.totalMl, detail: `${l.totalMl} ml` });
+    // Bebida con calorías (leche, jugo…): va a comidas en ml, con los números de la base.
+    const hit = groundFood(l.name, 'bebidas', pool) ?? groundFood(l.name, null, pool);
+    if (hit) push(l.slot ?? 'snack', itemFor(cap(l.name), hit.food, l.ml, `${l.ml} ml`, hit.from));
+    else out.liquids.push({ raw: l.name, label: cap(l.name), ml: l.ml, detail: `${l.ml} ml` });
   }
 
-  for (const name of llm.medications) {
-    const med = matchLoadedMed(normalizeText(name), ctx.medications);
-    const label = med?.name ?? name.charAt(0).toUpperCase() + name.slice(1);
-    if (!out.medications.some((x) => x.name === label)) out.medications.push({ raw: name, name: label, ...(med?.id != null ? { medicationId: med.id } : {}) });
+  const active = (ctx.medications ?? []).filter((m) => m.active !== false);
+  for (const md of sp.medications) {
+    if (!md.taken) continue;
+    // Nombrado ("el losartán") o, si hay un solo remedio cargado, ése. Si no, se confirma en la revisión.
+    const med = matchLoadedMed(normalizeText(md.spokenName), active) ?? (active.length === 1 ? active[0] : null);
+    if (med?.id != null) {
+      if (!out.medications.some((x) => x.medicationId === med.id)) out.medications.push({ raw: md.spokenName, name: med.name, medicationId: med.id, timeContext: md.timeContext });
+    } else out.medications.push({ raw: md.spokenName, name: 'Medicación tomada', generic: true, timeContext: md.timeContext });
   }
 
-  const h = llm.habits;
-  out.sleepHours = h.sleepHours != null && h.sleepHours > 0 && h.sleepHours <= 20 ? Math.round(h.sleepHours * 100) / 100 : null;
-  out.steps = h.dailySteps != null && h.dailySteps > 0 ? Math.min(150000, Math.round(h.dailySteps)) : null;
-  out.weightKg = h.weightKg != null && h.weightKg >= 25 && h.weightKg <= 350 ? r1(h.weightKg) : null;
-  if (h.workoutNote) {
-    const note = normalizeDayText(h.workoutNote);
-    const w = extractWorkouts(/\b(gimnasio|gym|entrene|corri|camine|bici|nade|futbol|yoga|pesas)\b/.test(note) ? note : `fui al gimnasio ${note}`).workouts;
-    out.workouts = w.length ? w : [{ raw: h.workoutNote, label: h.workoutNote.charAt(0).toUpperCase() + h.workoutNote.slice(1), muscleGroups: [], activity: 'pesas_moderado', durationMin: 60, durationAssumed: true }];
-  }
-  if (h.moodLabel || h.moodNote) {
-    const text = [h.moodLabel, h.moodNote].filter(Boolean).join(', ');
-    const mood = extractMood(normalizeDayText(`me siento ${text}`), text)?.mood;
-    out.mood = mood ?? { tags: [h.moodLabel ?? 'Ánimo'], feeling: 'bien', note: h.moodNote ?? '' };
-  }
-  out.meals = [...byStage.values()];
+  out.mood = sp.moodAndSymptoms ? moodFromSemantic(sp.moodAndSymptoms) : null;
+  out.workouts = sp.activities.map((a) => groundActivity(a.type, a.durationMinutes, a.notes));
+  const v = sp.vitals ?? { weightKg: null, sleepHours: null, steps: null };
+  out.sleepHours = v.sleepHours != null && v.sleepHours > 0 && v.sleepHours <= 20 ? Math.round(v.sleepHours * 100) / 100 : null;
+  out.steps = v.steps != null && v.steps > 0 ? Math.min(150000, Math.round(v.steps)) : null;
+  out.weightKg = v.weightKg != null && v.weightKg >= 25 && v.weightKg <= 350 ? r1(v.weightKg) : null;
+  const order: MealStage[] = ['desayuno', 'almuerzo', 'merienda', 'snack', 'cena'];
+  out.meals = [...byStage.values()].sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage));
   return out;
 }

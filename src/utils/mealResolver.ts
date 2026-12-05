@@ -32,6 +32,8 @@ export interface ResolvedItem {
   recipeId?: number;
   /** Explicación corta de lo que se cambió ("sin banana · doble scoop"). */
   note?: string;
+  /** v12.2 (plato entendido por IA): alimento y gramos de cada componente, para editarlos uno por uno. No se guarda. */
+  parts?: { food: FoodItem; grams: number }[];
 }
 
 export interface FoodPool {
@@ -206,6 +208,38 @@ export function matchConfidence(name: string, query: string): number {
   return Math.round((0.8 + 0.1 * Math.min(1, coverage) + 0.1 * head) * minTok * 1000) / 1000;
 }
 
+/**
+ * Parecido semántico-léxico (0–1) entre un nombre de la base y lo que entendió la IA: coeficiente de Dice sobre las
+ * palabras con contenido (sinónimos y errores de tipeo cuentan). "medallón de carne de hamburguesa" ~ "Hamburguesa
+ * casera (medallón solo)" = 0,8; ~ "Medallón de merluza" = 0,33. Se usa sólo dentro de la misma familia de alimentos.
+ */
+export function semanticSimilarity(name: string, query: string): number {
+  const exact = matchConfidence(name, query);
+  if (exact >= STRICT_MIN) return exact;
+  const q = contentTokens(query).filter((w) => !SOFT.has(w));
+  const n = contentTokens(name).filter((w) => !SOFT.has(w));
+  if (!q.length || !n.length) return 0;
+  const used = new Set<number>();
+  let hit = 0;
+  for (const qt of q) {
+    let best = 0;
+    let at = -1;
+    n.forEach((nt, i) => {
+      if (used.has(i)) return;
+      const sc = tokenScore(qt, nt);
+      if (sc > best) {
+        best = sc;
+        at = i;
+      }
+    });
+    if (at >= 0) {
+      used.add(at);
+      hit += best;
+    }
+  }
+  return Math.round(((2 * hit) / (q.length + n.length)) * 1000) / 1000;
+}
+
 /** Mejor alimento de una lista por confianza (empates: el nombre más corto, o sea el más genérico). */
 export function bestStrict<T extends { name: string }>(items: T[], query: string, aliasesOf?: (item: T) => string[] | undefined): { item: T; conf: number } | null {
   let best: { item: T; conf: number } | null = null;
@@ -245,7 +279,7 @@ export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'ca
   return null;
 }
 
-const nutrientsFor = (food: FoodItem, grams: number) => {
+export const nutrientsFor = (food: FoodItem, grams: number) => {
   const k = grams / food.baseAmount;
   return {
     ...macrosFor(food, grams),
@@ -390,12 +424,12 @@ const listParts = (s: string) =>
     .map((x) => normalizeText(x))
     .filter(Boolean);
 
-function ingredientFrom(food: FoodItem, grams: number, label: string): RecipeIngredient {
+export function ingredientFrom(food: FoodItem, grams: number, label: string): RecipeIngredient {
   const m = nutrientsFor(food, grams);
   return { foodId: food.id ?? 0, foodName: food.name, portionLabel: label, totalGramsOrMl: Math.round(grams), calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat, ...(m.fiber != null ? { fiber: m.fiber } : {}) };
 }
 
-function totalsOf(ings: RecipeIngredient[]) {
+export function totalsOf(ings: RecipeIngredient[]) {
   return {
     calories: Math.round(ings.reduce((a, i) => a + i.calories, 0)),
     protein: r1(ings.reduce((a, i) => a + i.protein, 0)),

@@ -1,77 +1,77 @@
-import type { LlmParse, ParseMode } from '../../api/parse-log';
-import { isEmptyParse, parseFullDayConversationalLog, type DayLogContext, type DayLogParse } from '../utils/fullDayParser';
-import { groundLlmParse } from '../utils/llmGrounding';
+import type { ParseMode, SemanticParse } from '../../api/parse-log';
+import { parseFullDayConversationalLog, type DayLogContext, type DayLogParse } from '../utils/fullDayParser';
+import { groundSemanticParse } from '../utils/llmGrounding';
 
 /**
  * Registro por voz/texto en 2 niveles:
- *  1) Con internet y una clave configurada en Vercel (GROQ_API_KEY / GEMINI_API_KEY), /api/parse-log estructura la frase
- *     con un LLM y el cliente la "aterriza" contra la base local (las kcal nunca salen del modelo).
- *  2) Sin internet, sin clave o ante cualquier error: parser offline generalizado, sin mostrar errores.
+ *  1) Nivel 1 (semántico): /api/parse-log entiende la frase con Gemini (clave sólo en el servidor) y el cliente la
+ *     "aterriza" contra la base local y las reglas médicas. Lo que entendió la IA es la verdad: el motor local NUNCA
+ *     lo pisa ni lo completa.
+ *  2) Nivel 2 (offline): SÓLO si no hay conexión (navigator.onLine === false), si el pedido falla (red, timeout, HTTP
+ *     no 2xx, respuesta ilegible) o si el servidor responde { fallback: true } (sin clave, límite de pedidos).
  */
 
 type Fetch = typeof fetch;
-let available: Promise<boolean> | null = null;
 
-/** ¿El servidor tiene IA para entender frases? Se pregunta una vez por sesión (GET, sin exponer la clave). */
-export function llmParseAvailable(f: Fetch = fetch): Promise<boolean> {
-  if (!available) {
-    available = (async () => {
-      try {
-        const c = new AbortController();
-        const t = setTimeout(() => c.abort(), 2500);
-        const res = await f('/api/parse-log', { method: 'GET', signal: c.signal });
-        clearTimeout(t);
-        if (!res.ok) return false;
-        const j = (await res.json()) as { available?: boolean };
-        return j.available === true;
-      } catch {
-        return false;
-      }
-    })();
-  }
-  return available;
+export type FallbackReason = 'offline' | 'network' | 'http' | 'fallback' | 'invalid';
+export type SemanticResult = { ok: true; parse: SemanticParse } | { ok: false; reason: FallbackReason };
+
+const isSemantic = (p: unknown): p is SemanticParse => {
+  const o = p as SemanticParse | null;
+  return !!o && (o.engine === 'gemini' || o.engine === 'groq') && Array.isArray(o.meals) && Array.isArray(o.liquids) && Array.isArray(o.medications) && Array.isArray(o.activities);
+};
+
+export interface SemanticRequest {
+  text: string;
+  mode: ParseMode;
+  savedMeals: string[];
+  medications: string[];
+  /** "HH:mm" del celular; por defecto, la hora actual. */
+  localTime?: string;
 }
 
-/** Sólo para tests: olvida la detección. */
-export const resetLlmAvailability = () => {
-  available = null;
-};
+const hhmm = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
-const looksLikeParse = (p: unknown): p is LlmParse => {
-  const o = p as LlmParse | null;
-  return !!o && Array.isArray(o.meals) && Array.isArray(o.liquids) && Array.isArray(o.medications) && !!o.habits && typeof o.habits === 'object';
-};
-
-export async function requestLlmParse(
-  body: { text: string; mode: ParseMode; savedMeals: string[]; medications: string[] },
-  f: Fetch = fetch,
-  timeoutMs = 9000,
-): Promise<LlmParse | null> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-  if (!(await llmParseAvailable(f))) return null;
+/** Pide la comprensión semántica. Nunca tira error: dice por qué hay que usar el motor offline. */
+export async function requestSemanticParse(body: SemanticRequest, f: Fetch = fetch, timeoutMs = 15000): Promise<SemanticResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, reason: 'offline' };
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeoutMs);
   try {
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), timeoutMs);
-    const res = await f('/api/parse-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: c.signal });
+    const res = await f('/api/parse-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, localTime: body.localTime ?? hhmm() }),
+      signal: c.signal,
+    });
+    if (!res.ok) return { ok: false, reason: 'http' };
+    let j: unknown;
+    try {
+      j = await res.json();
+    } catch {
+      return { ok: false, reason: 'invalid' };
+    }
+    if ((j as { fallback?: boolean } | null)?.fallback) return { ok: false, reason: 'fallback' };
+    return isSemantic(j) ? { ok: true, parse: j } : { ok: false, reason: 'invalid' };
+  } catch {
+    return { ok: false, reason: 'network' };
+  } finally {
     clearTimeout(t);
-    if (!res.ok) return null;
-    const j = (await res.json()) as { fallback?: boolean; parsed?: unknown };
-    if (j.fallback || !looksLikeParse(j.parsed)) return null;
-    return j.parsed;
-  } catch {
-    return null;
   }
 }
 
-/** Entiende la frase con el mejor nivel disponible. Nunca tira error: en el peor caso, el parser offline. */
+/** Entiende la frase: semántica (Gemini) aterrizada en la base; el motor offline sólo si la IA no está disponible. */
 export async function understandDayLog(text: string, ctx: DayLogContext, mode: ParseMode, f: Fetch = fetch): Promise<DayLogParse> {
-  const local = () => parseFullDayConversationalLog(text, ctx);
-  try {
-    const llm = await requestLlmParse({ text, mode, savedMeals: ctx.recipes.map((r) => r.name).slice(0, 50), medications: (ctx.medications ?? []).filter((m) => m.active !== false).map((m) => m.name).slice(0, 30) }, f);
-    if (!llm) return local();
-    const grounded = groundLlmParse(llm, ctx);
-    return isEmptyParse(grounded) ? local() : grounded;
-  } catch {
-    return local();
-  }
+  const r = await requestSemanticParse(
+    {
+      text,
+      mode,
+      savedMeals: ctx.recipes.map((x) => x.name).slice(0, 50),
+      medications: (ctx.medications ?? []).filter((m) => m.active !== false).map((m) => m.name).slice(0, 30),
+      ...(ctx.now ? { localTime: hhmm(ctx.now) } : {}),
+    },
+    f,
+  );
+  if (!r.ok) return { ...parseFullDayConversationalLog(text, ctx), engine: 'local' };
+  return groundSemanticParse(r.parse, ctx, text);
 }
