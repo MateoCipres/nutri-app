@@ -162,6 +162,7 @@ CÓMO ENTENDER (principios, no palabras sueltas):
 1. Relato y persona: puede hablar en 1ra persona ("comí") o contar lo de otra persona en 3ra ("José tomó", "mamá almorzó"). Todo lo contado se registra igual, para la persona de la app. Ignorá muletillas ("sí, porque", "y bueno", "este", "o sea", "viste").
 2. Correcciones: si la persona se corrige ("dos, no, perdón, fueron tres"; "unas medialunas... dos precisamente"), vale SÓLO la última versión. Nunca dupliques un alimento por haberlo nombrado dos veces al corregirse.
 3. Artefactos del dictado: el reconocimiento de voz a veces escribe signos dichos en voz alta ("barra" = "/", "coma", "punto", "guion"). "merienda barra snack" significa "merienda o snack" (un momento del día), NO un alimento. Sólo es una barrita si habla claramente de comerla ("una barrita de cereal", "una barra de proteína").
+3b. Errores fonéticos del dictado (iPhone / Android): el reconocimiento de voz a veces escribe palabras que SUENAN parecido pero no tienen sentido en una comida. Reconstruí la palabra de comida obvia por el sonido y el contexto antes de entender la frase, por ejemplo: "queso reactiva" → "queso derretido"; "una receta de queso" / "afrentar de queso" → "una feta de queso"; "milanesa a la napo litana" → "milanesa a la napolitana"; "cien gramos de arroz" dicho como "sien gramos" → 100 g. Hacelo sólo cuando la intención sea evidente; si no lo es, dejá lo que se dijo (no inventes alimentos para "arreglar" la frase).
 4. Momento del día (slot): usá el que se dice o se deduce del relato ("a la mañana", "al mediodía" = almuerzo, "a la tarde" = merienda, "a la noche" = cena, "de snack"/"de colación"/"entre comidas" = snack). Si se pide mover algo a un momento ("eso agregalo en la merienda"), respetalo. Si no hay ninguna pista, usá la hora local que te paso.
 5. Platos y alimentos compuestos: un plato que se come junto es UNA sola comida. "baseFoodQuery" es el alimento principal en singular y genérico (como figura en una tabla de alimentos: "medialuna", "medallón de carne de hamburguesa", "milanesa de carne", "churrasco"), "quantity" cuántas unidades de ese base, y "components" TODO lo demás que lleva (rellenos, agregados, pan, guarniciones dichas en la misma frase) con gramos realistas por el total. Ejemplos:
    - "dos medialunas con queso derretido adentro" → base "medialuna" ×2 (categoría panaderia) + components [{"query":"queso","grams":40,"category":"lacteos"}].
@@ -352,15 +353,30 @@ export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch): P
 /** Resultado de un proveedor: el texto o por qué falló (se devuelve como fallbackReason). */
 export type Ask = { text: string } | { error: string };
 
-/** Modelos en orden: si uno falla (HTTP, timeout, respuesta vacía), se reintenta con el siguiente. */
-export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+/**
+ * Modelos de Gemini en orden (v1beta/models/<modelo>:generateContent). Los nombres fijos se retiran con el tiempo y
+ * dan 404 (gemini-2.0-flash ya no existe y gemini-2.5-flash no está habilitado para claves nuevas): por eso siguen
+ * los alias "-latest", que Google mantiene apuntando a un modelo vigente. GEMINI_MODEL (env) va primero si existe.
+ */
+export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+/** "thinking" con presupuesto 0 sólo se acepta en la familia 2.5; en otras el campo puede dar 400. */
+const thinkingOff = (model: string) => (model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {});
+/** El motivo más útil: un error que no sea "modelo inexistente" (404) dice más que el 404 del último alias. */
+const worse = (prev: string | null, next: string) => (prev && prev !== 'gemini_http_404' && next === 'gemini_http_404' ? prev : next);
 
-export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, perModelMs = 10000): Promise<Ask> {
+export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, perModelMs = 10000, budgetMs = 22000): Promise<Ask> {
   const models = [...new Set([process.env.GEMINI_MODEL, ...GEMINI_MODELS].filter(Boolean) as string[])];
-  let last = 'gemini_error';
+  const start = Date.now();
+  let last: string | null = null;
   for (const model of models) {
+    // Tope total por debajo de maxDuration (25 s): nunca se corta la función a mitad de un pedido.
+    const left = budgetMs - (Date.now() - start);
+    if (left < 1500) {
+      last = worse(last, 'timeout');
+      break;
+    }
     const c = new AbortController();
-    const t = setTimeout(() => c.abort(), perModelMs);
+    const t = setTimeout(() => c.abort(), Math.min(perModelMs, left));
     try {
       const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
@@ -374,26 +390,25 @@ export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, 
             maxOutputTokens: MAX_TOKENS,
             responseMimeType: 'application/json',
             responseSchema: RESPONSE_SCHEMA,
-            // "thinking" sólo existe en la familia 2.5: en 2.0 el campo da 400.
-            ...(model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            ...thinkingOff(model),
           },
         }),
       });
       if (!res.ok) {
-        last = `gemini_http_${res.status}`;
+        last = worse(last, `gemini_http_${res.status}`);
         continue;
       }
       const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
       const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim();
       if (text) return { text };
-      last = 'gemini_empty';
+      last = worse(last, 'gemini_empty');
     } catch (err) {
-      last = (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network';
+      last = worse(last, (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network');
     } finally {
       clearTimeout(t);
     }
   }
-  return { error: last };
+  return { error: last ?? 'gemini_error' };
 }
 
 /** Lógica completa sin depender de Vercel (se testea con fetch simulado). */

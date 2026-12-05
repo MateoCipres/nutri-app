@@ -139,11 +139,31 @@ export function sanitizeWatch(raw: unknown): WatchParse | null {
 
 type Fetch = typeof fetch;
 
-export async function askGeminiVision(img: { imageBase64: string; mimeType: string }, key: string, f: Fetch = fetch): Promise<string | null> {
-  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-flash-latest'].filter(Boolean) as string[])];
+/**
+ * Modelos de Gemini en orden (v1beta/models/<modelo>:generateContent). Los nombres fijos se retiran con el tiempo y
+ * dan 404 (gemini-2.0-flash ya no existe y gemini-2.5-flash no está habilitado para claves nuevas): por eso siguen
+ * los alias "-latest", que Google mantiene apuntando a un modelo vigente. GEMINI_MODEL (env) va primero si existe.
+ */
+export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+/** "thinking" con presupuesto 0 sólo se acepta en la familia 2.5; en otras el campo puede dar 400. */
+const thinkingOff = (model: string) => (model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {});
+/** El motivo más útil: un error que no sea "modelo inexistente" (404) dice más que el 404 del último alias. */
+const worse = (prev: string | null, next: string) => (prev && prev !== 'gemini_http_404' && next === 'gemini_http_404' ? prev : next);
+
+export type Ask = { text: string } | { error: string };
+
+export async function askGeminiVision(img: { imageBase64: string; mimeType: string }, key: string, f: Fetch = fetch, perModelMs = 12000, budgetMs = 22000): Promise<Ask> {
+  const models = [...new Set([process.env.GEMINI_MODEL, ...GEMINI_MODELS].filter(Boolean) as string[])];
+  const start = Date.now();
+  let last: string | null = null;
   for (const model of models) {
+    const left = budgetMs - (Date.now() - start);
+    if (left < 1500) {
+      last = worse(last, 'timeout');
+      break;
+    }
     const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 20000);
+    const t = setTimeout(() => c.abort(), Math.min(perModelMs, left));
     try {
       const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
@@ -151,38 +171,44 @@ export async function askGeminiVision(img: { imageBase64: string; mimeType: stri
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: WATCH_PROMPT }, { inline_data: { mime_type: img.mimeType, data: img.imageBase64 } }] }],
-          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: 512, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, thinkingConfig: { thinkingBudget: 0 } },
+          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: 512, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, ...thinkingOff(model) },
         }),
       });
-      if (res.status === 404 || res.status === 400) continue; // modelo no disponible: probar el siguiente
-      if (!res.ok) return null;
-      const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() || null;
-    } catch {
-      return null;
+      if (!res.ok) {
+        last = worse(last, `gemini_http_${res.status}`);
+        continue;
+      }
+      const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
+      const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim();
+      if (text) return { text };
+      last = worse(last, 'gemini_empty');
+    } catch (err) {
+      last = worse(last, (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network');
     } finally {
       clearTimeout(t);
     }
   }
-  return null;
+  return { error: last ?? 'gemini_error' };
 }
 
 export async function handleParseWatch(raw: unknown, ip: string, env: Record<string, string | undefined> = process.env, f: Fetch = fetch): Promise<{ status: number; body: Record<string, unknown> }> {
   const key = env.GEMINI_API_KEY?.trim();
-  if (!key) return { status: 200, body: { fallback: true } };
+  const fb = (fallbackReason: string) => ({ status: 200, body: { fallback: true, fallbackReason } });
+  if (!key) return fb('missing_key');
   const img = parseWatchBody(raw);
-  if (!img) return { status: 200, body: { fallback: true, reason: 'imagen' } };
-  if (!rateLimit(ip)) return { status: 200, body: { fallback: true, reason: 'limite' } };
-  const text = await askGeminiVision(img, key, f).catch(() => null);
-  const parsed = text ? sanitizeWatch(text) : null;
-  if (!parsed) return { status: 200, body: { fallback: true } };
+  if (!img) return fb('invalid_image');
+  if (!rateLimit(ip)) return fb('rate_limit');
+  const r = await askGeminiVision(img, key, f).catch(() => ({ error: 'gemini_error' }) as Ask);
+  if ('error' in r) return fb(r.error);
+  const parsed = sanitizeWatch(r.text);
+  if (!parsed) return fb('schema_error');
   return { status: 200, body: { engine: 'gemini', ...parsed } };
 }
 
 export default async function handler(req: Req, res: Res): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {
-    res.status(200).json({ fallback: true });
+    res.status(200).json({ fallback: true, fallbackReason: 'method' });
     return;
   }
   const out = await handleParseWatch(req.body, clientIp(req));
