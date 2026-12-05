@@ -5,7 +5,9 @@
  *   "aterriza" cada ítem contra su base local de +1.500 alimentos, los combos guardados y las reglas médicas.
  * - Comprensión semántica (no reglas palabra por palabra): relato en 1ra/3ra persona, correcciones, artefactos del
  *   dictado ("barra" = "/"), platos compuestos con sus componentes, remedios aunque no se nombren, ánimo y síntomas.
- * - Lee la clave SÓLO del servidor: process.env.GEMINI_API_KEY (gemini-2.5-flash, JSON con responseSchema) y, de
+ * - Acepta texto y/o audio (audioBase64 + audioMimeType, grabado con MediaRecorder): un solo pedido escucha, transcribe
+ *   ("transcript") y estructura.
+ * - Lee la clave SÓLO del servidor: process.env.GEMINI_API_KEY (gemini-flash-latest primero, JSON con responseSchema) y, de
  *   respaldo, process.env.GROQ_API_KEY (llama-3.3-70b-versatile, JSON mode). Nunca VITE_*: no llega al bundle.
  * - Sin clave, con error o con demasiados pedidos: 200 { fallback: true } y la app usa su parser offline.
  * - Rate limit en memoria: 60 pedidos por hora por IP. temperature 0.1.
@@ -23,6 +25,30 @@ export interface ParseLogBody {
   medications: string[];
   /** Hora local "HH:mm" del celular (para ubicar lo que no dice cuándo). */
   localTime: string | null;
+  /** Audio grabado en el celular (base64 sin "data:"): Gemini lo escucha y lo entiende en el mismo pedido. */
+  audio?: { data: string; mimeType: string } | null;
+}
+
+/** Formatos de MediaRecorder: Safari (iPhone) graba mp4/aac; Chrome (Android) webm/opus. */
+export const AUDIO_MIME_TYPES = ['audio/webm', 'audio/mp4', 'audio/aac', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/x-m4a', 'audio/m4a'] as const;
+/** ~1,5 MB de audio: 45 s a 32 kbps son ~180 KB; el tope deja margen a Safari, que a veces ignora el bitrate. */
+export const MAX_AUDIO_BASE64_CHARS = 2_000_000;
+
+/** Valida el audio; null si falta o no sirve. Quita ";codecs=…" del tipo y acepta un data URL. */
+export function parseAudio(data: unknown, mime: unknown): { data: string; mimeType: string } | null {
+  if (typeof data !== 'string') return null;
+  let d = data.trim();
+  let m = typeof mime === 'string' ? mime : '';
+  const du = d.match(/^data:([^;,]+)(?:;[^,]*)?,(.*)$/s);
+  if (du) {
+    m = m || du[1];
+    d = du[2];
+  }
+  m = m.split(';')[0].trim().toLowerCase();
+  if (m === 'audio/x-m4a' || m === 'audio/m4a') m = 'audio/mp4';
+  if (!(AUDIO_MIME_TYPES as readonly string[]).includes(m)) return null;
+  if (d.length < 200 || d.length > MAX_AUDIO_BASE64_CHARS || !/^[A-Za-z0-9+/=\s]+$/.test(d)) return null;
+  return { data: d.replace(/\s/g, ''), mimeType: m };
 }
 
 export const SLOTS = ['desayuno', 'almuerzo', 'merienda', 'cena', 'snack'] as const;
@@ -91,6 +117,8 @@ export interface SemanticParse {
   moodAndSymptoms: SemanticMood | null;
   activities: SemanticActivity[];
   vitals: SemanticVitals;
+  /** Sólo con audio: lo que se dijo, transcripto. */
+  transcript?: string | null;
 }
 
 interface Req {
@@ -149,9 +177,12 @@ export function parseBody(raw: unknown): ParseLogBody | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, 1500) : '';
-  if (!text) return null;
+  const hasAudio = b.audioBase64 != null;
+  const audio = hasAudio ? parseAudio(b.audioBase64, b.audioMimeType) : null;
+  if (hasAudio && !audio) return null;
+  if (!text && !audio) return null;
   const localTime = typeof b.localTime === 'string' && /^\d{1,2}:\d{2}$/.test(b.localTime) ? b.localTime : null;
-  return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals: strList(b.savedMeals, 50, 60), medications: strList(b.medications, 30, 60), localTime };
+  return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals: strList(b.savedMeals, 50, 60), medications: strList(b.medications, 30, 60), localTime, audio };
 }
 
 export function systemPrompt(mode: ParseMode): string {
@@ -191,8 +222,12 @@ Devolvé SÓLO el JSON con esta forma exacta:
  "vitals":{"weightKg":number|null,"sleepHours":number|null,"steps":number|null}}`;
 }
 
+export const AUDIO_INSTRUCTIONS = `AUDIO: además del texto (o en lugar de él) recibís una grabación de la persona hablando en español rioplatense. Escuchala completa y entendela con las mismas reglas, como si fuera el texto. En "transcript" devolvé lo que dijo, palabra por palabra, con ortografía y puntuación correctas (sin muletillas repetidas). Si hay texto escrito antes, el audio lo continúa: entendé las dos cosas juntas, pero en "transcript" va SÓLO lo del audio. Si el audio no se entiende o está en silencio, transcript "" y todo vacío.`;
+
 export function userPrompt(b: ParseLogBody): string {
-  return `Hora local: ${b.localTime ?? 'desconocida'}\nCombos guardados (si nombra uno, usá ese nombre exacto como baseFoodQuery): ${JSON.stringify(b.savedMeals)}\nMedicación cargada: ${JSON.stringify(b.medications)}\n\nTexto: """${b.text}"""`;
+  const ctx = `Hora local: ${b.localTime ?? 'desconocida'}\nCombos guardados (si nombra uno, usá ese nombre exacto como baseFoodQuery): ${JSON.stringify(b.savedMeals)}\nMedicación cargada: ${JSON.stringify(b.medications)}`;
+  if (b.audio) return `${ctx}\n\n${AUDIO_INSTRUCTIONS}\n\nTexto escrito antes del audio: ${b.text ? `"""${b.text}"""` : '(ninguno)'}`;
+  return `${ctx}\n\nTexto: """${b.text}"""`;
 }
 
 /** Esquema para el modo JSON estricto de Gemini (responseSchema). */
@@ -226,6 +261,12 @@ export const RESPONSE_SCHEMA = S('OBJECT', {
   },
   required: ['meals', 'liquids', 'medications', 'activities'],
 });
+/** Con audio, el esquema pide además la transcripción (para mostrarla en la caja de texto). */
+export const RESPONSE_SCHEMA_AUDIO = {
+  ...RESPONSE_SCHEMA,
+  properties: { transcript: S('STRING'), ...(RESPONSE_SCHEMA as unknown as { properties: Record<string, unknown> }).properties },
+  required: ['transcript', ...(RESPONSE_SCHEMA as unknown as { required: string[] }).required],
+};
 
 // ---------------------------------------------------------------------------
 // Validación de la respuesta del modelo (nunca se confía a ciegas en tipos y rangos)
@@ -308,6 +349,7 @@ export function sanitizeSemanticParse(raw: unknown, engine: SemanticParse['engin
     moodAndSymptoms: mood && (mood.moodLevel || mood.energyLevel || mood.spokenPhrase || mood.notes) ? mood : null,
     activities,
     vitals: { weightKg: num(v.weightKg, 25, 350), sleepHours: num(v.sleepHours, 0.25, 20), steps: num(v.steps, 1, 150000) },
+    ...(typeof r.transcript === 'string' ? { transcript: r.transcript.trim().slice(0, 3000) } : {}),
   };
 }
 
@@ -358,54 +400,80 @@ export type Ask = { text: string } | { error: string };
  * dan 404 (gemini-2.0-flash ya no existe y gemini-2.5-flash no está habilitado para claves nuevas): por eso siguen
  * los alias "-latest", que Google mantiene apuntando a un modelo vigente. GEMINI_MODEL (env) va primero si existe.
  */
-export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
-/** "thinking" con presupuesto 0 sólo se acepta en la familia 2.5; en otras el campo puede dar 400. */
-const thinkingOff = (model: string) => (model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {});
+export const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+/**
+ * Menos "thinking" = menos espera. La familia 2.5 acepta thinkingBudget 0; los alias "-latest" (familia nueva) usan
+ * thinkingLevel. Si un modelo rechaza el campo (400), se repite el MISMO modelo sin él.
+ */
+export const thinkingVariants = (model: string): (Record<string, unknown> | null)[] =>
+  model.startsWith('gemini-2.5') ? [{ thinkingBudget: 0 }, null] : [{ thinkingLevel: 'low' }, null];
 /** El motivo más útil: un error que no sea "modelo inexistente" (404) dice más que el 404 del último alias. */
-const worse = (prev: string | null, next: string) => (prev && prev !== 'gemini_http_404' && next === 'gemini_http_404' ? prev : next);
+const worse = (prev: string | null, next: string) => (prev && !prev.startsWith('gemini_http_404') && next.startsWith('gemini_http_404') ? prev : next);
+
+/** "gemini_http_403_key_restricted": el código HTTP y, si Google lo dice, por qué (sin datos de la clave). */
+export async function geminiHttpReason(res: Response): Promise<string> {
+  const base = `gemini_http_${res.status}`;
+  try {
+    const j = (await res.json()) as { error?: { status?: string; message?: string; details?: { reason?: string }[] } };
+    const why = `${(j.error?.details ?? []).map((d) => d.reason ?? '').join(' ')} ${j.error?.status ?? ''} ${j.error?.message ?? ''}`;
+    if (/leak/i.test(why)) return `${base}_key_leaked`;
+    if (/SERVICE_DISABLED|has not been used|is disabled/i.test(why)) return `${base}_api_off`;
+    if (/API_KEY_SERVICE_BLOCKED|blocked/i.test(why) && !/REFERRER|IP_ADDRESS|ANDROID_APP|IOS_APP/i.test(why)) return `${base}_api_blocked`;
+    if (/REFERRER|IP_ADDRESS|ANDROID_APP|IOS_APP/i.test(why)) return `${base}_key_restricted`;
+    if (/API_KEY_INVALID|API key not valid/i.test(why)) return `${base}_key_invalid`;
+    if (/location|region|country/i.test(why)) return `${base}_region`;
+  } catch {
+    /* cuerpo ilegible: alcanza con el código */
+  }
+  return base;
+}
 
 export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, perModelMs = 10000, budgetMs = 22000): Promise<Ask> {
   const models = [...new Set([process.env.GEMINI_MODEL, ...GEMINI_MODELS].filter(Boolean) as string[])];
   const start = Date.now();
   let last: string | null = null;
+  const parts: Record<string, unknown>[] = [{ text: userPrompt(b) }];
+  if (b.audio) parts.push({ inlineData: { mimeType: b.audio.mimeType, data: b.audio.data } });
   for (const model of models) {
-    // Tope total por debajo de maxDuration (25 s): nunca se corta la función a mitad de un pedido.
-    const left = budgetMs - (Date.now() - start);
-    if (left < 1500) {
-      last = worse(last, 'timeout');
-      break;
-    }
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), Math.min(perModelMs, left));
-    try {
-      const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        signal: c.signal,
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt(b) }] }],
-          generationConfig: {
-            temperature: TEMPERATURE,
-            maxOutputTokens: MAX_TOKENS,
-            responseMimeType: 'application/json',
-            responseSchema: RESPONSE_SCHEMA,
-            ...thinkingOff(model),
-          },
-        }),
-      });
-      if (!res.ok) {
-        last = worse(last, `gemini_http_${res.status}`);
-        continue;
+    for (const thinking of thinkingVariants(model)) {
+      // Tope total por debajo de maxDuration (25 s): nunca se corta la función a mitad de un pedido.
+      const left = budgetMs - (Date.now() - start);
+      if (left < 1500) return { error: worse(last, 'timeout') };
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), Math.min(perModelMs, left));
+      try {
+        const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          signal: c.signal,
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: TEMPERATURE,
+              maxOutputTokens: MAX_TOKENS,
+              responseMimeType: 'application/json',
+              responseSchema: b.audio ? RESPONSE_SCHEMA_AUDIO : RESPONSE_SCHEMA,
+              ...(thinking ? { thinkingConfig: thinking } : {}),
+            },
+          }),
+        });
+        if (!res.ok) {
+          last = worse(last, await geminiHttpReason(res));
+          if (res.status === 400 && thinking) continue; // el mismo modelo, sin el campo de "thinking"
+          break;
+        }
+        const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+        const text = j?.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim();
+        if (text) return { text };
+        last = worse(last, 'gemini_empty');
+        break;
+      } catch (err) {
+        last = worse(last, (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network');
+        break;
+      } finally {
+        clearTimeout(t);
       }
-      const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
-      const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim();
-      if (text) return { text };
-      last = worse(last, 'gemini_empty');
-    } catch (err) {
-      last = worse(last, (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network');
-    } finally {
-      clearTimeout(t);
     }
   }
   return { error: last ?? 'gemini_error' };
@@ -421,7 +489,7 @@ export async function handleParseLog(raw: unknown, ip: string, env: Record<strin
   if (!b) return fb('invalid_body');
   if (!rateLimit(ip)) return fb('rate_limit');
   try {
-    // Gemini primero (2.5-flash y, si falla, 2.0-flash); Groq sólo si no hay clave de Gemini o Gemini no respondió.
+    // Gemini primero (cadena GEMINI_MODELS); Groq sólo si no hay clave de Gemini o Gemini no respondió.
     let engine: SemanticParse['engine'] = 'gemini';
     let reason = 'missing_key';
     let text: string | null = null;
@@ -430,7 +498,8 @@ export async function handleParseLog(raw: unknown, ip: string, env: Record<strin
       if ('text' in r) text = r.text;
       else reason = r.error;
     }
-    if (!text && groq) {
+    // Groq no escucha audio: con grabación, si Gemini falla el celular pasa al dictado del sistema.
+    if (!text && groq && !b.audio) {
       const g = await askGroq(b, groq, f).catch(() => null);
       if (g) {
         engine = 'groq';

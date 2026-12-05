@@ -140,31 +140,36 @@ export async function askGroq(b: ChatBody, key: string, f: Fetch = fetch): Promi
  * Modelos de Gemini en orden (v1beta/models/<modelo>:generateContent). Los nombres fijos se retiran con el tiempo y
  * dan 404: por eso siguen los alias "-latest", que Google mantiene apuntando a un modelo vigente.
  */
-export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+export const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
 export async function askGemini(b: ChatBody, key: string, f: Fetch = fetch, perModelMs = 10000, budgetMs = 22000): Promise<string | null> {
   const models = [...new Set([process.env.GEMINI_MODEL, ...GEMINI_MODELS].filter(Boolean) as string[])];
   const start = Date.now();
   for (const model of models) {
-    const left = budgetMs - (Date.now() - start);
-    if (left < 1500) break;
-    const out = await withTimeout(async (signal) => {
-      const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        signal,
-        // La clave va en un header (no en la URL) para que no quede en logs.
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt(b) }] }],
-          generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: TEMPERATURE, ...(model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
-        }),
-      });
-      if (!res.ok) return null; // 404 (modelo retirado), 429, 503…: se prueba el siguiente
-      const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() || null;
-    }, Math.min(perModelMs, left)).catch(() => null);
-    if (out) return out;
+    // Menos "thinking" = respuesta más rápida; si el modelo rechaza el campo (400), se repite sin él.
+    for (const thinking of model.startsWith('gemini-2.5') ? [{ thinkingBudget: 0 }, null] : [{ thinkingLevel: 'low' }, null]) {
+      const left = budgetMs - (Date.now() - start);
+      if (left < 1500) return null;
+      const out = await withTimeout(async (signal) => {
+        const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          signal,
+          // La clave va en un header (no en la URL) para que no quede en logs.
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt(b) }] }],
+            generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: TEMPERATURE, ...(thinking ? { thinkingConfig: thinking } : {}) },
+          }),
+        });
+        if (!res.ok) return res.status === 400 && thinking ? 'retry' : null; // 404, 403, 429, 503…: el siguiente modelo
+        const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+        return j.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim() || null;
+      }, Math.min(perModelMs, left)).catch(() => null);
+      if (out === 'retry') continue;
+      if (out) return out;
+      break;
+    }
   }
   return null;
 }

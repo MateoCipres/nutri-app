@@ -3,7 +3,8 @@
  *
  * POST { imageBase64, mimeType } → { engine: "gemini", steps, sleepHours, weightKg, dateHint, confidence }
  * - La clave vive SÓLO en el servidor: process.env.GEMINI_API_KEY (nunca VITE_*: no llega al bundle).
- * - gemini-2.5-flash con JSON estricto (responseSchema), temperatura 0.1, sin "thinking".
+ * - gemini-flash-latest primero (después los demás de GEMINI_MODELS) con JSON estricto (responseSchema), temperatura 0.1,
+ *   "thinking" mínimo.
  * - Sin clave, imagen inválida, error del proveedor o demasiados pedidos: 200 { fallback: true } y la app ofrece la
  *   carga a mano. Nunca 500.
  * - El cliente achica la imagen (máx. 1024 px, JPEG 0,8) antes de mandarla: el cuerpo queda muy por debajo de 4,5 MB.
@@ -144,11 +145,33 @@ type Fetch = typeof fetch;
  * dan 404 (gemini-2.0-flash ya no existe y gemini-2.5-flash no está habilitado para claves nuevas): por eso siguen
  * los alias "-latest", que Google mantiene apuntando a un modelo vigente. GEMINI_MODEL (env) va primero si existe.
  */
-export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
-/** "thinking" con presupuesto 0 sólo se acepta en la familia 2.5; en otras el campo puede dar 400. */
-const thinkingOff = (model: string) => (model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {});
+export const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+/**
+ * Menos "thinking" = menos espera. La familia 2.5 acepta thinkingBudget 0; los alias "-latest" (familia nueva) usan
+ * thinkingLevel. Si un modelo rechaza el campo (400), se repite el MISMO modelo sin él.
+ */
+export const thinkingVariants = (model: string): (Record<string, unknown> | null)[] =>
+  model.startsWith('gemini-2.5') ? [{ thinkingBudget: 0 }, null] : [{ thinkingLevel: 'low' }, null];
 /** El motivo más útil: un error que no sea "modelo inexistente" (404) dice más que el 404 del último alias. */
-const worse = (prev: string | null, next: string) => (prev && prev !== 'gemini_http_404' && next === 'gemini_http_404' ? prev : next);
+const worse = (prev: string | null, next: string) => (prev && !prev.startsWith('gemini_http_404') && next.startsWith('gemini_http_404') ? prev : next);
+
+/** "gemini_http_403_key_restricted": el código HTTP y, si Google lo dice, por qué (sin datos de la clave). */
+export async function geminiHttpReason(res: Response): Promise<string> {
+  const base = `gemini_http_${res.status}`;
+  try {
+    const j = (await res.json()) as { error?: { status?: string; message?: string; details?: { reason?: string }[] } };
+    const why = `${(j.error?.details ?? []).map((d) => d.reason ?? '').join(' ')} ${j.error?.status ?? ''} ${j.error?.message ?? ''}`;
+    if (/leak/i.test(why)) return `${base}_key_leaked`;
+    if (/SERVICE_DISABLED|has not been used|is disabled/i.test(why)) return `${base}_api_off`;
+    if (/API_KEY_SERVICE_BLOCKED|blocked/i.test(why) && !/REFERRER|IP_ADDRESS|ANDROID_APP|IOS_APP/i.test(why)) return `${base}_api_blocked`;
+    if (/REFERRER|IP_ADDRESS|ANDROID_APP|IOS_APP/i.test(why)) return `${base}_key_restricted`;
+    if (/API_KEY_INVALID|API key not valid/i.test(why)) return `${base}_key_invalid`;
+    if (/location|region|country/i.test(why)) return `${base}_region`;
+  } catch {
+    /* cuerpo ilegible: alcanza con el código */
+  }
+  return base;
+}
 
 export type Ask = { text: string } | { error: string };
 
@@ -157,35 +180,37 @@ export async function askGeminiVision(img: { imageBase64: string; mimeType: stri
   const start = Date.now();
   let last: string | null = null;
   for (const model of models) {
-    const left = budgetMs - (Date.now() - start);
-    if (left < 1500) {
-      last = worse(last, 'timeout');
-      break;
-    }
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), Math.min(perModelMs, left));
-    try {
-      const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        signal: c.signal,
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: WATCH_PROMPT }, { inline_data: { mime_type: img.mimeType, data: img.imageBase64 } }] }],
-          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: 512, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, ...thinkingOff(model) },
-        }),
-      });
-      if (!res.ok) {
-        last = worse(last, `gemini_http_${res.status}`);
-        continue;
+    for (const thinking of thinkingVariants(model)) {
+      const left = budgetMs - (Date.now() - start);
+      if (left < 1500) return { error: worse(last, 'timeout') };
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), Math.min(perModelMs, left));
+      try {
+        const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          signal: c.signal,
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: WATCH_PROMPT }, { inline_data: { mime_type: img.mimeType, data: img.imageBase64 } }] }],
+            generationConfig: { temperature: TEMPERATURE, maxOutputTokens: 512, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, ...(thinking ? { thinkingConfig: thinking } : {}) },
+          }),
+        });
+        if (!res.ok) {
+          last = worse(last, await geminiHttpReason(res));
+          if (res.status === 400 && thinking) continue;
+          break;
+        }
+        const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+        const text = j?.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim();
+        if (text) return { text };
+        last = worse(last, 'gemini_empty');
+        break;
+      } catch (err) {
+        last = worse(last, (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network');
+        break;
+      } finally {
+        clearTimeout(t);
       }
-      const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
-      const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim();
-      if (text) return { text };
-      last = worse(last, 'gemini_empty');
-    } catch (err) {
-      last = worse(last, (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network');
-    } finally {
-      clearTimeout(t);
     }
   }
   return { error: last ?? 'gemini_error' };
