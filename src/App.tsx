@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils } from 'lucide-react';
 import { UpdateBanner } from './components/layout/UpdateBanner';
+import { AutoBackupNotice } from './components/layout/AutoBackupNotice';
 import { DayLogBar } from './components/dashboard/DayLogBar';
 import { AssistantSheet } from './components/assistant/AssistantSheet';
 import { createTapGuard } from './utils/tapGuard';
@@ -568,6 +569,7 @@ export default function App() {
         }}
       />
       <UpdateBanner />
+      <AutoBackupNotice />
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
         <div className="fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">

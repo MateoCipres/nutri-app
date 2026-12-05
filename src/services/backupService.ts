@@ -48,7 +48,7 @@ export function buildBackup(tables: Partial<Record<BackupTable, Row[]>>, schemaV
 
 export const backupFileName = (now = new Date()) => {
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `kcala-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.json`;
+  return `kcala-respaldo-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.json`;
 };
 
 const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);

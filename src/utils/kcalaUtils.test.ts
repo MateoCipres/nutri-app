@@ -121,7 +121,7 @@ describe('Respaldo .json', () => {
     const b = buildBackup(tables, 60, new Date('2026-12-02T10:00:00Z'));
     expect(b).toMatchObject({ app: 'KCALA', schemaVersion: 60, exportedAt: '2026-12-02T10:00:00.000Z' });
     expect(JSON.stringify(b)).not.toContain('AIza');
-    expect(backupFileName(new Date(2026, 11, 2))).toBe('kcala-backup-2026-12-02.json');
+    expect(backupFileName(new Date(2026, 11, 2))).toBe('kcala-respaldo-2026-12-02.json');
   });
   it('valida y resume antes de restaurar', () => {
     const { summary, backup } = parseBackup(JSON.stringify(buildBackup(tables, 60)));

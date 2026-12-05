@@ -4,6 +4,7 @@ import { AlertTriangle, Download, Share2, ShieldCheck, Upload } from 'lucide-rea
 import { BottomSheet } from '../layout/MobileShell';
 import { createBackup, restoreBackup } from '../../db/database';
 import { backupFileName, parseBackup, type ParsedBackup } from '../../services/backupService';
+import { daysAgoLabel, lastAutoBackupAt, onAutoBackup, runAutoBackup } from '../../services/autoBackup';
 
 function downloadFile(file: File) {
   const url = URL.createObjectURL(file);
@@ -30,12 +31,15 @@ export function BackupSection() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, setPending] = useState<ParsedBackup | null>(null);
   const [busy, setBusy] = useState(false);
+  const [autoAt, setAutoAt] = useState<number | null>(() => lastAutoBackupAt());
+  useEffect(() => onAutoBackup((e) => e.kind === 'saved' && setAutoAt(e.at)), []);
 
   async function handleExport() {
     try {
       const { file, total } = await backupFile();
       downloadFile(file);
       setMessage({ ok: true, text: `Respaldo descargado: ${file.name} (${total} registros).` });
+      void runAutoBackup({ force: true }); // de paso, renueva la copia guardada en el celular
     } catch (err) {
       setMessage({ ok: false, text: `No se pudo exportar: ${(err as Error).message}` });
     }
@@ -99,15 +103,18 @@ export function BackupSection() {
         <ShieldCheck size={20} className="text-golden" /> Respaldo y Seguridad de Datos
       </h2>
       <p className="text-sm text-creamMuted">
-        Tus datos viven sólo en este celular. Guardá un respaldo de vez en cuando: si cambiás de teléfono o borrás el navegador, lo restaurás acá. El archivo no
-        incluye tu API Key.
+        Tus datos viven en este celular. Cada 5 días KCALA guarda sola una copia acá mismo y, si un día la app aparece vacía, la recupera
+        sin que hagas nada. Para cambiar de teléfono, descargá el respaldo y restauralo en el nuevo. El archivo no incluye tu API Key.
       </p>
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" className="btn-primary" onClick={handleExport}>
-          <Download size={18} /> Exportar
+      <p className="text-sm font-semibold text-cream" data-testid="auto-backup-at">
+        Último respaldo automático: {daysAgoLabel(autoAt)}
+      </p>
+      <div className="grid grid-cols-1 gap-2">
+        <button type="button" className="btn-primary min-h-[48px]" onClick={handleExport}>
+          <Download size={18} /> Descargar respaldo ahora
         </button>
-        <button type="button" className="btn-secondary" onClick={() => importRef.current?.click()}>
-          <Upload size={18} /> Importar
+        <button type="button" className="btn-secondary min-h-[48px]" onClick={() => importRef.current?.click()}>
+          <Upload size={18} /> Restaurar archivo
         </button>
       </div>
       <button type="button" className="btn-secondary w-full" onClick={handleShare}>
