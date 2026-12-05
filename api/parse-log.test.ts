@@ -17,20 +17,20 @@ const sentBody = (f: typeof fetch, i = 0) => JSON.parse((f as unknown as { mock:
 describe('/api/parse-log (comprensión semántica)', () => {
   it('sin claves: 200 { fallback: true } sin llamar a nadie', async () => {
     const f = vi.fn() as unknown as typeof fetch;
-    expect(await handleParseLog(body, '1.1.1.1', {}, f)).toEqual({ status: 200, body: { fallback: true } });
+    expect(await handleParseLog(body, '1.1.1.1', {}, f)).toEqual({ status: 200, body: { fallback: true, fallbackReason: 'missing_key' } });
     expect(f).not.toHaveBeenCalled();
   });
 
-  it('Gemini: gemini-2.5-flash, temperatura 0.1, JSON estricto con esquema y engine "gemini"', async () => {
+  it('Gemini: gemini-flash-latest primero, temperatura 0.1, JSON estricto con esquema y engine "gemini"', async () => {
     const f = geminiOk();
     const r = await handleParseLog(body, '2.2.2.2', { GEMINI_API_KEY: 'test' }, f);
     expect(r.status).toBe(200);
     expect(r.body.engine).toBe('gemini');
-    expect(r.body.meals).toEqual(semantic.meals);
+    expect(r.body.meals).toMatchObject(semantic.meals);
     expect(r.body.liquids).toEqual(semantic.liquids);
     expect(r.body.activities).toEqual(semantic.activities);
     const url = (f as unknown as { mock: { calls: [string][] } }).mock.calls[0][0];
-    expect(url).toContain('gemini-2.5-flash');
+    expect(url).toContain('/models/gemini-flash-latest:generateContent');
     const sent = sentBody(f);
     expect(sent.generationConfig.temperature).toBe(TEMPERATURE);
     expect(TEMPERATURE).toBe(0.1);
@@ -68,19 +68,19 @@ describe('/api/parse-log (comprensión semántica)', () => {
 
   it('error del proveedor, JSON roto o red caída: { fallback: true }, nunca 500', async () => {
     const bad = vi.fn(async () => new Response('no', { status: 500 })) as unknown as typeof fetch;
-    expect((await handleParseLog(body, '4.4.4.4', { GEMINI_API_KEY: 'x' }, bad)).body).toEqual({ fallback: true });
+    expect((await handleParseLog(body, '4.4.4.4', { GEMINI_API_KEY: 'x' }, bad)).body).toEqual({ fallback: true, fallbackReason: 'gemini_http_500' });
     const broken = vi.fn(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'no es json' }] } }] }))) as unknown as typeof fetch;
-    expect((await handleParseLog(body, '4.4.4.5', { GEMINI_API_KEY: 'x' }, broken)).body).toEqual({ fallback: true });
+    expect((await handleParseLog(body, '4.4.4.5', { GEMINI_API_KEY: 'x' }, broken)).body).toEqual({ fallback: true, fallbackReason: 'schema_error' });
     const thrown = vi.fn(async () => {
       throw new Error('red');
     }) as unknown as typeof fetch;
-    expect((await handleParseLog(body, '4.4.4.6', { GEMINI_API_KEY: 'x' }, thrown)).body).toEqual({ fallback: true });
+    expect((await handleParseLog(body, '4.4.4.6', { GEMINI_API_KEY: 'x' }, thrown)).body).toEqual({ fallback: true, fallbackReason: 'gemini_network' });
   });
 
   it('cuerpo inválido: fallback', async () => {
     expect(parseBody({})).toBeNull();
     expect(parseBody('{roto')).toBeNull();
-    expect((await handleParseLog({ text: '' }, '5.5.5.5', { GEMINI_API_KEY: 'x' }, geminiOk())).body).toEqual({ fallback: true });
+    expect((await handleParseLog({ text: '' }, '5.5.5.5', { GEMINI_API_KEY: 'x' }, geminiOk())).body).toEqual({ fallback: true, fallbackReason: 'invalid_body' });
   });
 
   it('rate limit: 60 por hora por IP', () => {

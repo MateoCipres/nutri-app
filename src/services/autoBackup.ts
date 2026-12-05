@@ -206,7 +206,9 @@ export async function runAutoBackup(opts: { force?: boolean; now?: number } = {}
     const ok = await storeSnapshot(await createBackup(), store);
     if (!ok) return false;
     store.setItem(KEY_AT, String(now));
-    emit({ kind: 'saved', at: now });
+    // El primer respaldo (recién instalada, casi sin datos) es silencioso: el aviso de "¿Guardás también una copia?"
+    // aparece desde el respaldo de cada 5 días.
+    if (last) emit({ kind: 'saved', at: now });
     return true;
   } catch {
     return false;

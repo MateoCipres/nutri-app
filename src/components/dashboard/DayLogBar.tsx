@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2, MessageCircle, Mic, MicOff, Send, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
+import { urgentHealthReply } from '../../services/localAssistantEngine';
 import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
 import { isEmptyParse, type DayLogParse } from '../../utils/fullDayParser';
 import { understandDayLog, understandDayLogAudio } from '../../services/parseLogClient';
@@ -48,6 +49,11 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
   const [preview, setPreview] = useState<DayLogParse | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [undo, setUndo] = useState<DayLogUndo | null>(null);
+  // Signos de alarma ("me duele el pecho", "me falta el aire"): el aviso del 107 / 911 aparece apenas se escriben o dicen.
+  const alarm = useMemo(() => {
+    const r = text.trim() ? urgentHealthReply(text, { mode: clinical ? 'prescribed' : 'standard', fluidsMl: 0, hasMeds: false }) : null;
+    return r?.intent === 'alarm' ? r.text : null;
+  }, [text, clinical]);
   const onSpeech = useCallback((t: string) => setText(t), []);
   const speech = useSpeechInput(onSpeech, text);
 
@@ -179,6 +185,11 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
         </p>
       )}
       {speech.listening && <p className="text-sm font-semibold text-golden" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
+      {alarm && (
+        <p role="alert" data-testid="alarm-reply" className="rounded-xl border-2 border-red-400 bg-red-500/15 px-3 py-2 text-base font-bold text-cream">
+          {alarm}
+        </p>
+      )}
       {(speech.error || recorder.error || notice) && <p className="text-sm text-[#D97706]">{speech.error ?? recorder.error ?? notice}</p>}
       {(remaining || yesterdayStages.length > 0) && (
         <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +231,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
         }}
       />
       {undo && (
-        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
           <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
             <span>Guardado en tu día</span>
             <button

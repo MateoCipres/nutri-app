@@ -7,6 +7,7 @@ import { applySavedMealVariants, findSavedMeal, fuzzyMatchFood, resolveMealText 
 import { macrosFor } from '../utils/naturalLanguageParser';
 import { dayBalance, rubroOfGroup, type BalanceItem } from './dayBalance';
 import { answerQuestion } from './voiceLog';
+import { fluidGoal } from './foodGuide';
 import type { SafetyStatus } from './clinicalTools';
 
 /**
@@ -74,7 +75,7 @@ export interface AssistantSuggestion {
   tip?: string;
 }
 
-export type AssistantIntent = 'meds' | 'status' | 'suggest' | 'can_eat' | 'more_of' | 'cooking' | 'calc' | 'unknown';
+export type AssistantIntent = 'alarm' | 'symptom' | 'meds' | 'status' | 'suggest' | 'can_eat' | 'more_of' | 'cooking' | 'calc' | 'unknown';
 
 export interface AssistantReply {
   text: string;
@@ -166,8 +167,17 @@ function stageFromQuestion(q: string, now: string): { stage: MealStage; word: st
   return { stage: 'cena', word: 'cena' };
 }
 
+/** Signos de alarma: se responde siempre lo mismo, con el número de emergencias, sin esperar a la IA. */
+const ALARM_RE = /\b(dolor (fuerte )?(de|en el) pecho|me duele (mucho )?el pecho|pecho apretado|opresion en el pecho|falta de aire|me falta el aire|le falta el aire|no (puedo|puede) respirar|me ahogo|se ahoga|desmay\w*|perdi el conocimiento|perdio el conocimiento|sangr\w*|convulsi\w*|confundid[oa]|confusion|no (puedo|puede) hablar|habla raro|boca torcida|cara torcida|no (puedo|puede) mover|se me duerme (la cara|el brazo|la pierna)|paralis\w*|vomit\w* sangre)\b/;
+/** Síntomas comunes (no de alarma): consejo prudente y cuándo llamar. */
+const SYMPTOM_RE = /\b(marea(d[oa]s?|o|os)|me siento mal|se siente mal|cansad[oa]s?|cansancio|agotad[oa]|debil|debilidad|decaid[oa]|nauseas?|ganas de vomitar|vomit\w*|dolor de cabeza|me duele la cabeza|hinchad[oa]s?|hinchazon|calambres?|fiebre|diarrea|presion (alta|baja)|me baja la presion|mucha sed)\b/;
+/** "¿Tomo dos juntas?", "¿duplico la dosis?", "¿tomo el doble?". */
+const DOUBLE_DOSE_RE = /\b(dupli\w*|el doble|doble dosis|dosis doble|dos (juntas|juntos|pastillas|comprimidos|dosis|tomas)|las dos (juntas|tomas|pastillas)|tomo (las|los) dos|tomarlas juntas|recuperar la (toma|dosis)|compensar)\b/;
+
 export function detectIntent(question: string): AssistantIntent {
   const q = normalizeText(question);
+  if (ALARM_RE.test(q)) return 'alarm';
+  if (SYMPTOM_RE.test(q) && !/\b(puedo|puede) (comer|tomar)\b/.test(q)) return 'symptom';
   if (/\b(remedio|remedios|pastilla|pastillas|medicacion|medicamento|medicamentos|comprimido|dosis|me toca tomar|ya tome la)\b/.test(q)) return 'meds';
   if (/\bcalcula(me|r)?\b|\bcuant[oa]s? (calorias|kcal|proteinas?) tiene\b|\bcuanto tiene\b/.test(q)) return 'calc';
   if (/\bcomo (cocino|preparo|hago|cocinar|preparar)\b|\bcoccion\b|\bremojo\b|\breceta de\b|\bcomo se cocina\b/.test(q)) return 'cooking';
@@ -183,7 +193,61 @@ export function detectIntent(question: string): AssistantIntent {
 // Respuestas
 // ---------------------------------------------------------------------------
 
+const DOUBLE_DOSE_REPLY: AssistantReply = {
+  intent: 'meds',
+  confident: true,
+  light: 'rojo',
+  text: '🔴 No: no dupliques la dosis ni tomes dos juntas por tu cuenta, aunque se te haya pasado una. Llamá a tu médico o preguntá en la farmacia qué hacer con esa toma, y seguí con el horario de siempre en la próxima.',
+};
+
+const ALARM_TEXT = '🚨 Eso puede ser una urgencia: llamá YA al 107 (emergencias médicas) o al 911, o pedí a alguien que te lleve a la guardia. No esperes a ver si se pasa y no manejes.';
+
+function answerAlarm(): AssistantReply {
+  return { intent: 'alarm', confident: true, light: 'rojo', text: ALARM_TEXT };
+}
+
+/** Síntoma sin signos de alarma: nunca diagnostica ni cambia remedios; consejo prudente, consultar y cuándo llamar. */
+function answerSymptom(ctx: AssistantContext): AssistantReply {
+  return symptomReply({ mode: ctx.mode, plan: ctx.plan, fluidsMl: ctx.clinical?.fluidsMl ?? ctx.waterMl, hasMeds: ctx.meds.length > 0 });
+}
+
+export interface HealthReplyOptions {
+  mode: AssistantMode;
+  plan?: NutritionistPlan | null;
+  fluidsMl: number;
+  hasMeds: boolean;
+}
+
+/**
+ * Lo urgente antes que cualquier semáforo de comida, en cualquier entrada (Asistente, "Hablar (comí o pregunto)",
+ * "¿Puede comer esto?"): signos de alarma → 107 / 911; síntomas → consejo prudente; dosis doble → no.
+ */
+export function urgentHealthReply(text: string, opts: HealthReplyOptions): AssistantReply | null {
+  const q = normalizeText(text);
+  if (ALARM_RE.test(q)) return answerAlarm();
+  if (DOUBLE_DOSE_RE.test(q) && /\b(pastillas?|remedios?|dosis|comprimidos?|medicacion|medicamentos?|toma|tomas|las dos|dos juntas)\b/.test(q)) return DOUBLE_DOSE_REPLY;
+  if (SYMPTOM_RE.test(q) && !/\b(puedo|puede) (comer|tomar)\b/.test(q)) return symptomReply(opts);
+  return null;
+}
+
+function symptomReply(opts: HealthReplyOptions): AssistantReply {
+  const ctx = { mode: opts.mode, plan: opts.plan, meds: opts.hasMeds ? [1] : [] };
+  const parts = ['No puedo saber qué te pasa ni reemplazar a tu médico, pero mientras tanto:', 'sentate o acostate en un lugar fresco y levantate despacio; no manejes.'];
+  const goal = ctx.plan ? fluidGoal(ctx.plan) : null;
+  const had = opts.fluidsMl;
+  if (ctx.mode === 'prescribed' && goal?.type === 'max') {
+    const left = goal.ml - had;
+    parts.push(left > 0 ? `No tomes más líquido que tu tope aunque tengas sed (te quedan ${thousands(left)} ml de ${thousands(goal.ml)} ml).` : `No tomes más líquido aunque tengas sed: ya llegaste a tu tope de ${thousands(goal.ml)} ml.`);
+  } else if (ctx.mode === 'prescribed') parts.push('Si tu indicación lo permite, tomá un poco de agua.');
+  else parts.push('Tomá un poco de agua de a sorbos.');
+  if (ctx.meds.length) parts.push('No tomes remedios de más ni dejes los tuyos por tu cuenta; si tenés tensiómetro o medidor de azúcar, medite y anotalo.');
+  parts.push('Avisale hoy a tu médico.');
+  parts.push('Si aparece dolor de pecho, falta de aire, desmayo, confusión, no podés hablar bien o se te duerme un lado del cuerpo, llamá YA al 107 o al 911.');
+  return { intent: 'symptom', confident: true, light: 'amarillo', text: `🟡 ${parts.join(' ')}` };
+}
+
 function answerMeds(q: string, ctx: AssistantContext): AssistantReply {
+  if (DOUBLE_DOSE_RE.test(q)) return DOUBLE_DOSE_REPLY;
   if (!ctx.meds.length) {
     return { intent: 'meds', confident: true, text: 'No tenés medicamentos cargados para hoy. Si tomás alguno, cargalo en Perfil → Medicación y te aviso a cada horario.' };
   }
@@ -286,7 +350,7 @@ const VERDICT_EMOJI = { verde: '🟢', amarillo: '🟡', rojo: '🔴' } as const
 
 /** "¿Puedo / puede comer…?" con el semáforo de la guía del médico cruzado con lo ya registrado hoy (igual que la barra de voz). */
 function answerFromGuide(question: string, plan: NutritionistPlan, c: NonNullable<AssistantContext['clinical']>): AssistantReply | null {
-  const r = answerQuestion(question, plan, c.items);
+  const r = answerQuestion(question, plan, c.items, { fluidsMl: c.fluidsMl });
   if (!r || !r.answers.length) return null;
   const light = r.answers.map((a) => LIGHT_OF[a.status] ?? 'amarillo').reduce((w, l) => (LIGHT_RANK[l!] > LIGHT_RANK[w!] ? l : w), 'verde' as AssistantReply['light'])!;
   const extra = light === 'verde' && plan.noAddedSalt ? ' Preparalo sin sal agregada.' : '';
@@ -561,10 +625,14 @@ export function answerLocally(question: string, ctx: AssistantContext, data: Eng
   const intent = detectIntent(question);
   const q = normalizeText(question);
   const prescribed = ctx.mode === 'prescribed';
-  if (prescribed && !ctx.plan && intent !== 'meds' && intent !== 'unknown') {
+  if (prescribed && !ctx.plan && intent !== 'meds' && intent !== 'unknown' && intent !== 'alarm' && intent !== 'symptom') {
     return { intent, confident: true, text: 'Todavía no cargaste la indicación de tu médico. Cargala desde Hoy → "Cargar mi plan" y te respondo con tus gramos y tus alimentos permitidos.' };
   }
   switch (intent) {
+    case 'alarm':
+      return answerAlarm();
+    case 'symptom':
+      return answerSymptom(ctx);
     case 'meds':
       return answerMeds(q, ctx);
     case 'status':

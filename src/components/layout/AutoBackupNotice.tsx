@@ -4,7 +4,8 @@ import { onAutoBackup, saveBackupFile, takeUnseenEvent, type AutoBackupEvent } f
 
 /**
  * Aviso chico (no bloquea nada): "Tus datos se recuperaron automáticamente" o, después del respaldo de cada 5 días,
- * la opción de guardar una copia del archivo. Se cierra solo o con la cruz.
+ * la opción de guardar una copia del archivo. Se cierra solo o con la cruz. Va debajo del encabezado para no tapar el
+ * menú ni el Asistente.
  */
 export function AutoBackupNotice() {
   const [event, setEvent] = useState<AutoBackupEvent | null>(null);
@@ -30,7 +31,7 @@ export function AutoBackupNotice() {
 
   if (!event && !done) return null;
   return (
-    <div className="fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-50 px-3" role="status" aria-live="polite">
+    <div className="fixed inset-x-0 top-[calc(4.25rem+env(safe-area-inset-top))] z-[45] px-3" role="status" aria-live="polite">
       <div className="mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-golden bg-surface p-2 pl-3 shadow-lg shadow-black/40">
         <ShieldCheck size={20} className="shrink-0 text-golden" />
         {done ? (

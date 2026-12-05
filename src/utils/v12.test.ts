@@ -399,7 +399,7 @@ describe('Asistente subordinado a la guía real del médico (auditoría v12.1)',
 
   it('el estado usa la meta de líquidos de la guía, no la meta genérica de 2.500 ml', () => {
     const r = answerLocally('¿Cómo vengo hoy?', ctxGuide(), data);
-    expect(r.text).toMatch(/600 de 2000 ml/);
+    expect(r.text).toMatch(/600 ml de 2\.000 ml/);
     expect(r.text).not.toMatch(/2\.500/);
   });
 

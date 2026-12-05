@@ -1,5 +1,6 @@
 import { checkPhraseForDay, type BalanceItem } from '../../services/dayBalance';
 import { answerQuestion, isQuestion, questionFood } from '../../services/voiceLog';
+import { urgentHealthReply } from '../../services/localAssistantEngine';
 import { canListen, canSpeak, speak, useSpeechRecognition } from '../../utils/speech';
 import { audioRecordingSupported, canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import { requestSemanticParse } from '../../services/parseLogClient';
@@ -182,7 +183,7 @@ const partStyle = (p: PhrasePart) => SAFETY_STYLE[p.overPortion && p.status === 
 
 export const SAFETY_EXAMPLES = ['dos tomates a la mañana', 'arroz con pollo', 'fideos con queso rallado'];
 
-export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today?: BalanceItem[] }) {
+export function SafetyCheckCard({ plan, today, fluidsMl }: { plan: NutritionistPlan; today?: BalanceItem[]; fluidsMl?: number }) {
   const [q, setQ] = useState('');
   const rec = useSpeechRecognition();
   // 🎙️ con internet: graba con el mismo grabador de toda la app y Gemini transcribe; sin internet, el dictado del celular.
@@ -204,9 +205,14 @@ export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today
   const recorder = useAudioRecorder(onAudio);
   const listening = recorder.recording || rec.listening;
   const query = rec.listening || rec.text ? rec.text : q;
-  const result = useMemo(() => (today ? checkPhraseForDay(isQuestion(query) ? questionFood(query) || query : query, plan, today) : canEatPhrase(query, plan)), [query, plan, today]);
-  const answer = useMemo(() => (today && query.trim() && !listening ? answerQuestion(query, plan, today) : null), [query, plan, today, listening]);
+  const result = useMemo(
+    () => (today ? checkPhraseForDay(isQuestion(query) ? questionFood(query) || query : query, plan, today, { fluidsMl }) : canEatPhrase(query, plan, { fluidsMl })),
+    [query, plan, today, fluidsMl],
+  );
+  const answer = useMemo(() => (today && query.trim() && !listening ? answerQuestion(query, plan, today, { fluidsMl }) : null), [query, plan, today, listening, fluidsMl]);
   const understoodLine = result?.parts.map((p) => p.understood).filter(Boolean)[0];
+  // "Me duele el pecho", "¿tomo dos juntas?", "estoy mareada": primero lo urgente, no el semáforo de comida.
+  const health = useMemo(() => (query.trim() && !listening ? urgentHealthReply(query, { mode: 'prescribed', plan, fluidsMl: fluidsMl ?? 0, hasMeds: true }) : null), [query, listening, plan, fluidsMl]);
   const setQuery = (v: string) => {
     rec.setText('');
     setQ(v);
@@ -261,9 +267,14 @@ export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today
           ))}
         </div>
       )}
-      {understoodLine && <p className="text-sm font-semibold text-cream">{understoodLine}</p>}
-      {result ? <PhraseResultView result={result} /> : <p className="text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>}
-      {answer && (
+      {health && (
+        <div role="alert" data-testid="health-reply" className={`rounded-xl border-2 px-3 py-3 text-base font-semibold text-cream ${health.light === 'rojo' ? 'border-red-400 bg-red-500/15' : 'border-amber-300 bg-amber-400/15'}`}>
+          <p className="break-words">{health.text}</p>
+        </div>
+      )}
+      {!health && understoodLine && <p className="text-sm font-semibold text-cream">{understoodLine}</p>}
+      {health ? null : (answer?.result ?? result) ? <PhraseResultView result={(answer?.result ?? result)!} /> : <p className="text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>}
+      {answer && !health && (
         <div className="space-y-2" data-testid="safety-answer">
           {answer.answers.map((a) => (
             <div key={a.label} className="rounded-xl border border-line px-3 py-2 text-sm text-cream">

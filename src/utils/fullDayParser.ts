@@ -356,7 +356,8 @@ function segmentByStage(t: string, fallback: MealStage): { stage: MealStage; lab
   const segs: { stage: MealStage; label: string; text: string }[] = [];
   if (!cuts.length) return [{ stage: fallback, label: STAGE_LABEL[fallback], text: t }];
   const head = t.slice(0, cuts[0].at);
-  if (head.replace(/[\s,.;]/g, '')) segs.push({ stage: fallback, label: STAGE_LABEL[fallback], text: head });
+  // "De snack comí…": la preposición suelta antes del momento no es una comida.
+  if (head.replace(/\b(?:de|del|a|al|la|el|en|para|por|y|e|hoy|mira|bueno|che)\b/g, '').replace(/[\s,.;]/g, '')) segs.push({ stage: fallback, label: STAGE_LABEL[fallback], text: head });
   cuts.forEach((c, i) => segs.push({ stage: c.stage, label: c.label, text: t.slice(c.end, cuts[i + 1]?.at ?? t.length) }));
   return segs;
 }
@@ -364,6 +365,9 @@ function segmentByStage(t: string, fallback: MealStage): { stage: MealStage; lab
 // ---------------------------------------------------------------------------
 // Parser integral
 // ---------------------------------------------------------------------------
+
+/** Cláusulas que no hablan de comida: estados, trabajo, negaciones ("no pude", "nada"). */
+const NOT_FOOD_RE = /^(?:no\s|nunca\b|estuve|estoy|estaba|estuvimos|tuve|tengo|tenia|hice|hago|pude|puedo|trabaj\w*|labure|laburo|el trabajo|la oficina|la facu|el colegio|la escuela|muy ocupad\w*|ocupad\w*|re ocupad\w*|cansad\w*|todo el dia|mucho trabajo|nada)\b/;
 
 const REPEAT_RE = /\b(?:lo mismo (?:de|que) ayer|igual que ayer|lo de ayer|repeti lo de ayer|como ayer)\b/;
 
@@ -437,6 +441,10 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
   const pushItems = (stage: MealStage, label: string, all: ResolvedItem[]) => {
     // Basura (una "palabra" de 30 letras, sin vocales): se avisa abajo, no se ofrece como comida a elegir.
     const junk = (it: ResolvedItem) => !it.food && !it.ingredients && (/\S{26,}/.test(it.raw) || !/[aeiou]/.test(it.raw));
+    // Lo no reconocido que es claramente otra cosa ("estuve muy ocupada", "el trabajo", "no pude hacer nada") no se
+    // ofrece como comida a elegir: se descarta sin aviso.
+    const notFood = (it: ResolvedItem) => !it.food && !it.ingredients && NOT_FOOD_RE.test(normalizeText(it.raw));
+    all = all.filter((it) => !notFood(it));
     all.filter(junk).forEach((it) => result.unknown.push(it.raw));
     const items = all.filter((it) => !junk(it));
     if (!items.length) return;
@@ -451,7 +459,7 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
       if (!result.repeatYesterday.includes(seg.stage)) result.repeatYesterday.push(seg.stage);
       seg.text = seg.text.replace(REPEAT_RE, ' , ');
     }
-    for (const rawClause of seg.text.split(/\s*(?:[,;]|\.(?!\d))\s*/)) {
+    for (const rawClause of joinDishToppings(seg.text.split(/\s*(?:[,;]|\.(?!\d))\s*/))) {
       const clause = stripLead(rawClause.replace(/^[,\s]+|[,\s]+$/g, ''));
       if (!clause || clause.replace(/[\s,]/g, '').length < 2 || JUNK_RE.test(clause)) continue;
 
@@ -529,6 +537,28 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
 }
 
 const capitalizeFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * "hamburguesa doble con tomate, lechuga, huevo, paleta y queso": las comas de la lista de ingredientes no cortan el
+ * plato. Después de un plato armado con "con", se le pegan los pedazos que siguen mientras sean sólo ingredientes (sin
+ * verbo, sin medida de bebida, sin remedio y cortos).
+ */
+function joinDishToppings(raw: string[]): string[] {
+  const out: string[] = [];
+  let open = false;
+  for (const r of raw) {
+    const c = r.trim();
+    const bare = c && stripLead(c) === c && !VERB_RE.test(c) && !MED_RE.test(c) && !parseLiquidMeasure(c) && !isPlainOnly(c) && c.split(/\s+/).length <= 4 && !/^(?:\d|un |una |dos |tres )/.test(c);
+    if (open && bare) {
+      out[out.length - 1] += `, ${c}`;
+      continue;
+    }
+    out.push(r);
+    const lead = stripLead(c);
+    open = isBuiltDish(lead) && /\bcon\b/.test(lead);
+  }
+  return out;
+}
 
 /** ¿El pedazo es SÓLO la bebida sin calorías? ("agua", "mate", "té") — "té con leche" o "café con leche" no. */
 export const isPlainOnly = (s: string) => /^(?:de\s+)?(?:agua(?: con gas| mineral| fria| caliente)?|soda|mates?|matecitos?|mate amargo|terere|mate cocido|te|tecito|te verde|te negro|infusion|manzanilla|boldo|tilo|cafe|cafecito|cafe solo|cafe negro|caldo)$/.test(s.trim());

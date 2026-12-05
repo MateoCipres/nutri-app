@@ -202,7 +202,7 @@ describe('Cliente: el motor offline SÓLO sin IA disponible', () => {
   });
 
   it('HTTP 500, red caída o respuesta ilegible: motor offline', async () => {
-    expect(await requestSemanticParse({ text: 'x', mode: 'standard', savedMeals: [], medications: [] }, vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toEqual({ ok: false, reason: 'http' });
+    expect(await requestSemanticParse({ text: 'x', mode: 'standard', savedMeals: [], medications: [] }, vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toEqual({ ok: false, reason: 'http', detail: 'http_500' });
     const thrown = vi.fn(async () => {
       throw new Error('red');
     }) as unknown as typeof fetch;
