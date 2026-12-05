@@ -79,7 +79,8 @@ export default function App() {
   const [welcomeTap] = useState(() => createTapGuard());
   const [entryActions, setEntryActions] = useState<EntryActionsTarget | null>(null);
   // Eliminar con "Deshacer" (4 s): se guardan los registros borrados para reponerlos con el mismo id.
-  const [undo, setUndo] = useState<{ entries: MealEntry[]; message: string } | null>(null);
+  // kind 'added' = "↻ Repetir ayer": deshacer borra lo copiado.
+  const [undo, setUndo] = useState<{ entries: MealEntry[]; message: string; kind?: 'deleted' | 'added' } | null>(null);
   useEffect(() => {
     if (!undo) return;
     const t = setTimeout(() => setUndo(null), 4000);
@@ -259,13 +260,16 @@ export default function App() {
   }, []);
   const closeSuppEditor = useCallback(() => setSuppEditor(null), []);
 
+  /** "↻ Repetir ayer": copia esa comida de ayer con la hora actual (si es hoy) y ofrece deshacer. */
   const copyYesterday = useCallback(
-    (stage: MealStage) =>
-      db.entries.bulkAdd(
-        yesterdayEntries
-          .filter((e) => e.stage === stage && !e.supplementLogId)
-          .map(({ id: _id, ...rest }) => ({ ...rest, date })),
-      ),
+    async (stage: MealStage) => {
+      const time = date === toDateKey() ? currentTimeHHmm() : defaultTimeForStage(stage);
+      const rows = yesterdayEntries.filter((e) => e.stage === stage && !e.supplementLogId).map(({ id: _id, ...rest }) => ({ ...rest, date, time }));
+      if (!rows.length) return;
+      const ids = (await db.entries.bulkAdd(rows, { allKeys: true })) as number[];
+      setToast(null);
+      setUndo({ entries: rows.map((r, i) => ({ ...r, id: ids[i] })), message: 'Copiado desde ayer', kind: 'added' });
+    },
     [yesterdayEntries, date],
   );
 
@@ -584,9 +588,10 @@ export default function App() {
               type="button"
               className="min-h-[40px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
               onClick={async () => {
-                const list = undo.entries;
+                const { entries: list, kind } = undo;
                 setUndo(null);
-                await db.entries.bulkPut(list);
+                if (kind === 'added') await db.entries.bulkDelete(list.map((e) => e.id!).filter((id) => id != null));
+                else await db.entries.bulkPut(list);
               }}
             >
               Deshacer
