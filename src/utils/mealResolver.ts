@@ -266,7 +266,9 @@ const CATALOG_ALIASES = new Map<string, string[]>(WORLD_CATALOG.filter((c) => c.
  */
 const OWN_STOP = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'y', 'e', 'un', 'una', 'unos', 'unas', 'mi', 'mis', 'su', 'que', 'a', 'al', 'en', 'sabor', 'marca', 'tipo', 'mas']);
 /** Lo que se dice para señalar algo propio ("que guardé ayer", "que escaneé") no es parte del nombre. */
-const OWN_HINT = /\b(?:(?:el|la|lo)\s+)?que\s+(?:guarde|escanee|cargue|anote|saque|compre|registre)(?:\s+(?:ayer|hoy|antes|el otro dia|la otra vez|recien))?\b/g;
+const OWN_HINT = /\b(?:(?:el|la|lo)\s+)?que\s+(?:(?:te|me|le|les)\s+)?(?:guarde|escanee|cargue|anote|saque|compre|registre|pase|mostre|pasaste)(?:\s+(?:ayer|hoy|antes|el otro dia|la otra vez|recien|anoche))?\b/g;
+/** Palabras de "tipo" que se dicen delante de la marca ("el yogur … del Ilolay"): una sola puede sobrar. */
+const OWN_KIND = new Set(['leche', 'yogur', 'yogurt', 'bebida', 'batido', 'producto', 'postre', 'queso', 'cereal', 'barrita', 'galletita']);
 const ownTokens = (s: string) =>
   normalizeText(s.replace(/\+/g, ' mas ').replace(OWN_HINT, ' '))
     .split(' ')
@@ -288,7 +290,9 @@ export function matchOwnByTokens<T extends { name: string; brand?: string }>(que
   for (const it of items) {
     const f = ownTokens(`${it.name} ${it.brand ?? ''}`);
     if (!f.length) continue;
-    if (!q.every((w) => f.some((x) => tokEq(w, x)))) continue;
+    const miss = q.filter((w) => !f.some((x) => tokEq(w, x)));
+    // Una palabra de "tipo" de más se tolera si lo demás nombra al producto con al menos 2 palabras.
+    if (miss.length > 1 || (miss.length === 1 && (!OWN_KIND.has(miss[0]) || q.length - 1 < 2))) continue;
     const named = ownTokens(it.name);
     const coverage = named.length ? named.filter((x) => q.some((w) => tokEq(w, x))).length / named.length : 0;
     if (coverage < 0.6 || (q.length === 1 && named.length > 1 && coverage < 1)) continue;

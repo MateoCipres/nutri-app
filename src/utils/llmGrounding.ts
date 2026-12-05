@@ -83,8 +83,29 @@ const UNIT_WORD: Record<string, string> = { unidad: '', unidades: '', feta: 'fet
 
 /** Gramos del alimento base: los dichos, los estimados por la IA o la porción típica de la base. */
 function baseGrams(m: SemanticMeal, food: FoodItem): { grams: number; label: string } {
+  const g = baseGramsRaw(m, food);
+  // Nunca colapsar a 1 g: con cantidad ≥ 1 y una porción conocida de más de 10 g, se usa cantidad × porción.
+  if (g.grams < 10 && m.quantity >= 1 && normalizeText(m.unit) !== 'g' && normalizeText(m.unit) !== 'ml') {
+    const serving = servingOf(food);
+    if (serving) return { grams: serving.grams * m.quantity, label: `${fmt(m.quantity)} × ${serving.label}` };
+  }
+  return g;
+}
+
+/** Porción habitual de un alimento (la primera de más de 10 g que no sea la de referencia "100 g"). */
+export function servingOf(food: FoodItem): { grams: number; label: string } | null {
+  const p = (food.portions ?? []).find((x) => x.gramsOrMl > 10 && !/^100 (?:g|ml)$/.test(x.label.trim()));
+  return p ? { grams: p.gramsOrMl, label: p.label } : null;
+}
+
+function baseGramsRaw(m: SemanticMeal, food: FoodItem): { grams: number; label: string } {
   const unit = normalizeText(m.unit);
-  if (unit === 'g' || unit === 'ml') return { grams: m.quantity, label: `${fmt(m.quantity)} ${unit}` };
+  if (unit === 'g' || unit === 'ml' || unit === 'cc') {
+    // "250 ml" a veces llega como quantity 1 + explicitGrams 250: mandan los gramos/ml dichos (ml = g, 1 a 1).
+    const v = m.explicitGrams && m.explicitGrams > m.quantity ? m.explicitGrams : m.quantity;
+    const u = unit === 'cc' ? 'ml' : unit;
+    return { grams: v, label: `${fmt(v)} ${u}` };
+  }
   const units = `${fmt(m.quantity)} ${unit === 'unidad' || unit === 'unidades' ? (m.quantity === 1 ? 'unidad' : 'unidades') : (UNIT_WORD[unit] ?? unit)}`;
   if (m.explicitGrams && m.explicitGrams > 0) return { grams: m.explicitGrams, label: `${units} (${Math.round(m.explicitGrams)} ${food.unitType})` };
   const word = UNIT_WORD[unit];
@@ -103,6 +124,19 @@ export function setPartGrams(it: ResolvedItem, idx: number | null, grams: number
   const ings = parts.map((p, i) => ingredientFrom(p.food, p.grams, i === idx || idx == null ? `${p.grams} ${p.food.unitType}` : it.ingredients![i].portionLabel));
   const tot = totalsOf(ings);
   const { sodiumMg: _na, potassiumMg: _k, ...rest } = it;
+  return withMinerals({ ...rest, parts, ingredients: ings, grams: tot.grams, calories: tot.calories, protein: tot.protein, carbs: tot.carbs, fat: tot.fat }, parts);
+}
+
+/**
+ * Cambia el alimento de un componente de un plato (el "Pan lactal" del sándwich por "Pan casero") manteniendo sus
+ * gramos, y recalcula ese componente y el total del plato (peso, kcal, P/C/G, sodio y potasio) desde la base.
+ */
+export function setPartFood(it: ResolvedItem, idx: number, food: FoodItem): ResolvedItem {
+  if (!it.parts || !it.ingredients || it.parts.length !== it.ingredients.length || !it.parts[idx]) return it;
+  const parts = it.parts.map((p, i) => (i === idx ? { food, grams: p.grams } : p));
+  const ings = parts.map((p, i) => (i === idx ? ingredientFrom(food, p.grams, `${p.grams} ${food.unitType}`) : it.ingredients![i]));
+  const tot = totalsOf(ings);
+  const { sodiumMg: _na, potassiumMg: _k, note: _note, ...rest } = it;
   return withMinerals({ ...rest, parts, ingredients: ings, grams: tot.grams, calories: tot.calories, protein: tot.protein, carbs: tot.carbs, fat: tot.fat }, parts);
 }
 

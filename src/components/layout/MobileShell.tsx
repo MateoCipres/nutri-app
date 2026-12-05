@@ -158,6 +158,8 @@ export function BottomSheet({ open, title, onClose, children, footer }: BottomSh
 
   return (
     <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-backdrop/45" onClick={onClose}>
+      {/* Franja sólida bajo el reloj / Dynamic Island: con la hoja abierta, el fondo oscurecido no se ve detrás de la hora. */}
+      <div aria-hidden="true" data-testid="safe-top-mask" className="pointer-events-none fixed inset-x-0 top-0 h-[env(safe-area-inset-top)] bg-charcoal" />
       <div
         role="dialog"
         aria-modal="true"

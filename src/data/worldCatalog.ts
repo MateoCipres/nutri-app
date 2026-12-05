@@ -267,7 +267,7 @@ add('panaderia', [
   ['Pan integral', 244, 10, 43, 3.6, 450, 250, 'r30', 'pan'],
   ['Pan de salvado', 240, 10, 41, 4, 430, 280, 'r30', 'pan'],
   ['Pan árabe', 271, 9, 56, 1.2, 530, 120, 'u60', 'pan pita'],
-  ['Pan de campo', 272, 8.5, 54, 2.5, 550, 120, 'r40', 'pan'],
+  ['Pan de campo', 272, 8.5, 54, 2.5, 550, 120, 'r40', 'pan,pan casero'],
   ['Pan de molde sin gluten', 260, 3, 48, 6.5, 450, 100, 'r30', 'pan celiaco'],
   ['Pan de centeno', 259, 8.5, 48, 3.3, 600, 166, 'r30', 'pan'],
   ['Pan rallado', 395, 13, 72, 5, 730, 200, 'c10'],

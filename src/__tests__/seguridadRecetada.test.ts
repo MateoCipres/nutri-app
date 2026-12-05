@@ -281,3 +281,40 @@ describe('Lo urgente en la entrada de voz y en "¿Puede comer esto?"', () => {
     expect(parseDailyVoiceOrTextLog('estoy cansada, comí una manzana', vctx()).foods.map((f) => f.text)).toEqual(['una manzana']);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// "Revisá antes de guardar" en Dieta Recetada: cambiar un alimento con el semáforo de la indicación
+// ---------------------------------------------------------------------------------------------------------------
+import { clinicalSwapCandidates, foodNameOf, swapFoodText } from '../utils/reviewSwap';
+import { planVocabulary } from '../services/clinicalTools';
+
+describe('Cambiar un alimento en la revisión (Dieta Recetada)', () => {
+  const vocab = planVocabulary(plan);
+  it('se conserva la cantidad dicha y sólo cambia el alimento', () => {
+    expect(swapFoodText('200 g de pan lactal', 'Pan casero')).toBe('200 g de pan casero');
+    expect(swapFoodText('una banana', 'Manzana')).toBe('una manzana');
+    expect(swapFoodText('2 rodajas pan lactal', 'Pan casero')).toBe('2 rodajas de pan casero');
+    expect(swapFoodText('pan lactal', 'Pan casero')).toBe('pan casero');
+    expect(foodNameOf('200 g de pan lactal')).toBe('pan lactal');
+  });
+  it('el semáforo se recalcula con el alimento nuevo: banana 🔴 → manzana deja de ser 🔴', () => {
+    expect(check('una banana').status).toBe('prohibido');
+    const nuevo = swapFoodText('una banana', 'Manzana');
+    expect(check(nuevo).status).not.toBe('prohibido');
+  });
+  it('cada opción trae su semáforo; lo que la indicación pide evitar va al final (y la vista pide confirmarlo)', () => {
+    const c = clinicalSwapCandidates('banana', plan, [], vocab);
+    const banana = c.find((x) => /^banana$/i.test(x.name))!;
+    expect(banana.status).toBe('prohibido');
+    expect(banana.why).toMatch(/potasio/);
+    const idx = c.indexOf(banana);
+    expect(c.slice(idx + 1).every((x) => x.status === 'prohibido')).toBe(true);
+  });
+  it('lo que nombra la indicación aparece primero y en verde', () => {
+    const c = clinicalSwapCandidates('arroz', plan, [], vocab);
+    expect(c[0].status).toBe('permitido');
+    expect(c[0].name.toLowerCase()).toContain('arroz');
+    const firstRed = c.findIndex((x) => x.status === 'prohibido');
+    if (firstRed >= 0) expect(c.slice(firstRed).every((x) => x.status === 'prohibido')).toBe(true);
+  });
+});
