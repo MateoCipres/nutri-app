@@ -181,7 +181,7 @@ export function WorkoutFormModal({ open, initial, profile, weightKg, onClose, on
             {avgPct != null && (
               <>
                 {' '}
-                · Promedio al {avgPct}%: zona <span className="font-semibold text-golden">{ZONE_LABELS[zoneFromHrPct(avgPct)].toLowerCase()}</span>
+                · Promedio al {avgPct}%: zona <span className="font-semibold text-accent">{ZONE_LABELS[zoneFromHrPct(avgPct)].toLowerCase()}</span>
               </>
             )}
           </p>
@@ -215,7 +215,7 @@ export function WorkoutFormModal({ open, initial, profile, weightKg, onClose, on
         </label>
 
         {error && (
-          <p className="text-sm text-[#D97706]" role="alert">
+          <p className="text-sm text-caution-ink" role="alert">
             {error}
           </p>
         )}

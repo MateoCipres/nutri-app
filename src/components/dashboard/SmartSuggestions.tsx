@@ -15,7 +15,7 @@ export function SmartSuggestions({ goals, consumed, foods }: SmartSuggestionsPro
   return (
     <section className="card p-4" aria-label="Sugerencias">
       <div className="flex items-center gap-2">
-        <Sparkles size={18} className="text-golden" />
+        <Sparkles size={18} className="text-accent" />
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Sugerencias</h2>
       </div>
       <p className="mt-2 font-semibold text-cream">{result.headline}</p>

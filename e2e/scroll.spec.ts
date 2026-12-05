@@ -774,12 +774,12 @@ test('Hoy accesible: lo que toca ahora, medicación compacta, líquidos en 1 toq
   const undo = page.getByTestId('undo-banner');
   const undoBtn = undo.getByRole('button', { name: '↩️ Me equivoqué, deshacer' });
 
-  // Orden de Hoy: lo que toca ahora → medicación → líquidos → semáforo → reglas → plan → balance.
+  // Orden de Hoy: líquidos (héroe) → lo que toca ahora → semáforo → reglas → medicación → plan → balance.
   await expect
     .poll(() =>
       page.evaluate(() => [...document.querySelectorAll('.clinical-today > section, .clinical-today > [role="note"]')].map((e) => e.getAttribute('aria-label')).slice(0, 7)),
     )
-    .toEqual(['Lo que toca ahora', 'Medicación de Hoy', 'Líquidos del día', '¿Puede comer esto?', 'Restricción de sal', 'Plan del día', 'Balance clínico del día']);
+    .toEqual(['Líquidos del día', 'Lo que toca ahora', '¿Puede comer esto?', 'Restricción de sal', 'Medicación de Hoy', 'Plan del día', 'Balance clínico del día']);
 
   // 1) Lo que toca ahora: el remedio atrasado; "Ya lo tomé" y deshacer.
   const now = page.getByRole('region', { name: 'Lo que toca ahora' });

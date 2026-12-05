@@ -50,7 +50,7 @@ export function DailyCheckInBanner({ profile, goals, goalData }: { profile: User
   return (
     <section
       aria-label="Resumen de ayer"
-      className={`relative rounded-2xl border border-line border-l-4 bg-surface p-4 pr-12 ${good ? 'border-l-golden' : 'border-l-[#D97706]'}`}
+      className={`relative rounded-2xl bg-surface border-l-4 bg-surface p-4 pr-12 ${good ? 'border-l-golden' : 'border-l-caution-ink'}`}
     >
       <button
         type="button"
@@ -61,7 +61,7 @@ export function DailyCheckInBanner({ profile, goals, goalData }: { profile: User
         <X size={18} />
       </button>
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <Icon size={20} className={`shrink-0 ${good ? 'text-golden' : 'text-[#D97706]'}`} />
+        <Icon size={20} className={`shrink-0 ${good ? 'text-accent' : 'text-caution-ink'}`} />
         {feedback.title}
       </h2>
       <p className="mt-1.5 text-sm leading-relaxed text-cream">{feedback.message}</p>
@@ -72,7 +72,7 @@ export function DailyCheckInBanner({ profile, goals, goalData }: { profile: User
             <span
               key={p}
               className={`rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
-                isTrend ? (good ? 'bg-golden text-charcoal' : 'border border-[#D97706]/60 text-[#D97706]') : 'bg-surfaceHover text-creamMuted'
+                isTrend ? (good ? 'bg-golden text-ink' : 'border border-caution-ink/25 text-caution-ink') : 'bg-surfaceHover text-creamMuted'
               }`}
             >
               {isTrend && feedback.scenario !== 'E' ? `Tendencia: ${p}` : p}

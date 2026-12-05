@@ -83,9 +83,9 @@ export class GlobalErrorBoundary extends Component<{ children: ReactNode }, Stat
     if (!this.state.error) return this.props.children;
     return (
       <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-charcoal px-5 text-cream">
-        <p className="text-base font-black tracking-[0.18em] text-golden">KCALA</p>
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <TriangleAlert size={32} className="text-golden" />
+        <p className="text-base font-black tracking-[0.18em] text-accent">KCALA</p>
+        <div className="rounded-2xl bg-surface p-5">
+          <TriangleAlert size={32} className="text-accent" />
           <h1 className="mt-3 text-xl font-extrabold">Algo se trabó</h1>
           <p className="mt-1 text-sm text-creamMuted">
             La pantalla tuvo un error inesperado. Tus datos siguen guardados en el celular. Probá reintentar; si vuelve a pasar, descargá un respaldo de emergencia.
@@ -103,7 +103,7 @@ export class GlobalErrorBoundary extends Component<{ children: ReactNode }, Stat
             </button>
           </div>
           {this.state.status && (
-            <p role="status" className="mt-3 text-sm text-golden">
+            <p role="status" className="mt-3 text-sm text-accent">
               {this.state.status}
             </p>
           )}

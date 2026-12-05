@@ -43,7 +43,7 @@ export function ModeSelectorCard({ profile, hasPlan, onNeedPlan }: { profile: Us
             onClick={() => choose(id)}
             className={`flex min-h-[64px] w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${mode === id ? 'border-golden bg-golden/10' : 'border-line bg-surfaceHover'}`}
           >
-            <Icon size={22} className={mode === id ? 'shrink-0 text-golden' : 'shrink-0 text-creamMuted'} />
+            <Icon size={22} className={mode === id ? 'shrink-0 text-accent' : 'shrink-0 text-creamMuted'} />
             <span className="min-w-0 flex-1">
               <span className="block font-bold text-cream">{title}</span>
               <span className="block text-xs text-creamMuted">{desc}</span>
@@ -83,7 +83,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
       <h1 className="text-2xl font-extrabold text-cream">Recetas e ideas</h1>
       <section className="card space-y-2 p-4">
         <div className="flex items-start gap-2">
-          <ClipboardList size={20} className="mt-0.5 shrink-0 text-golden" />
+          <ClipboardList size={20} className="mt-0.5 shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
             <p className="font-bold text-cream">{plan.name}</p>
             {plan.diagnosis && <p className="text-sm text-creamMuted">{plan.diagnosis}</p>}
@@ -118,7 +118,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
               {!open && all.length > 3 && (
                 <button
                   type="button"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-golden"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-accent"
                   onClick={() => setSalt((s) => ({ ...s, [meal.id]: (s[meal.id] ?? 0) + 1 }))}
                 >
                   <RefreshCw size={16} /> Más ideas
@@ -133,7 +133,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
                     type="button"
                     aria-pressed={f === t.id}
                     onClick={() => setFilters((s) => ({ ...s, [meal.id]: t.id }))}
-                    className={`min-h-[44px] rounded-full border px-3 text-sm font-semibold ${f === t.id ? 'border-golden bg-golden text-charcoal' : 'border-white/15 bg-white/5 text-cream'}`}
+                    className={`min-h-[44px] rounded-full border px-3 text-sm font-semibold ${f === t.id ? 'border-golden bg-golden text-ink' : 'border-line bg-surface text-cream'}`}
                   >
                     {t.label}
                   </button>
@@ -144,7 +144,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
               {ideas.map((d) => (
                 <li key={d.name} className="rounded-xl bg-surfaceHover p-3">
                   <p className="flex items-start gap-1.5 font-semibold text-cream">
-                    <Sparkles size={16} className="mt-0.5 shrink-0 text-golden" /> <span className="min-w-0 break-words">{d.name}</span>
+                    <Sparkles size={16} className="mt-0.5 shrink-0 text-accent" /> <span className="min-w-0 break-words">{d.name}</span>
                   </p>
                   {d.items.length > 0 ? (
                     <>
@@ -158,7 +158,7 @@ export function RecipesIdeasView({ plan, onLoadPlan, onEditPlan }: { plan: Nutri
               ))}
             </ul>
             {all.length > 3 && (
-              <button type="button" className="mt-2 min-h-[44px] text-sm font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => setExpanded((s) => ({ ...s, [meal.id]: !open }))}>
+              <button type="button" className="mt-2 min-h-[44px] text-sm font-semibold text-accent underline decoration-dotted underline-offset-4" onClick={() => setExpanded((s) => ({ ...s, [meal.id]: !open }))}>
                 {open ? 'Ver menos' : `Ver las ${all.length} ideas`}
               </button>
             )}
@@ -206,7 +206,7 @@ export function ClinicalProgressView({ plan }: { plan: NutritionistPlan | null; 
       <h1 className="text-2xl font-extrabold text-cream">Progreso clínico</h1>
       <div className="grid grid-cols-3 gap-1 rounded-xl bg-charcoal p-1" role="tablist" aria-label="Período">
         {PROGRESS_RANGES.map((d) => (
-          <button key={d} type="button" role="tab" aria-selected={range === d} onClick={() => setRange(d)} className={`min-h-[44px] rounded-lg text-sm font-bold ${range === d ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}>
+          <button key={d} type="button" role="tab" aria-selected={range === d} onClick={() => setRange(d)} className={`min-h-[44px] rounded-lg text-sm font-bold ${range === d ? 'bg-golden text-ink' : 'text-creamMuted'}`}>
             {d} días
           </button>
         ))}

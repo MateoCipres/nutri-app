@@ -115,7 +115,7 @@ export function ClinicalShareActions({ plan, compact = false }: { plan: Nutritio
           </p>
         </div>
       ) : qr === null ? (
-        <p className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">El plan es muy largo para un QR: mandalo por WhatsApp o con el código.</p>
+        <p className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">El plan es muy largo para un QR: mandalo por WhatsApp o con el código.</p>
       ) : (
         <div className="aspect-square w-full animate-pulse rounded-xl bg-surfaceHover" aria-label="Armando el QR" />
       )}
@@ -141,13 +141,13 @@ export function ClinicalShareActions({ plan, compact = false }: { plan: Nutritio
         <Download size={18} /> Descargar plan (.json)
       </button>
       {status && (
-        <p role="status" className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
+        <p role="status" className="rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">
           {status}
         </p>
       )}
 
       {big && qr && (
-        <div className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-4 bg-black p-3" role="dialog" aria-modal="true" aria-label="QR del plan en grande">
+        <div className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-4 bg-ink p-3" role="dialog" aria-modal="true" aria-label="QR del plan en grande">
           <div className="w-full max-w-[min(100vw,100vh)]">
             <QrSvg qr={qr} label={qrLabel} />
           </div>

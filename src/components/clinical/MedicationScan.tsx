@@ -109,19 +109,19 @@ export function MedicationScanSheet({ open, apiKey, onClose, onSaved }: { open: 
 
         {step === 'loading' && (
           <div className="flex flex-col items-center gap-3 py-10 text-center" role="status">
-            <Loader2 size={32} className="animate-spin text-golden" />
+            <Loader2 size={32} className="animate-spin text-accent" />
             <p className="text-sm text-cream">Leyendo la receta…</p>
           </div>
         )}
 
         {step === 'review' && (
           <>
-            <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">Revisá nombre, dosis y horarios antes de guardar. Destildá lo que no quieras cargar.</p>
+            <p className="rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">Revisá nombre, dosis y horarios antes de guardar. Destildá lo que no quieras cargar.</p>
             <ul className="space-y-3">
               {rows.map((r, i) => (
                 <li key={i} className={`space-y-2 rounded-2xl border p-3 ${r.include ? 'border-line' : 'border-line opacity-60'}`} aria-label={`Medicamento detectado ${i + 1}`}>
                   <label className="flex min-h-[44px] items-center gap-3">
-                    <input type="checkbox" className="h-6 w-6 shrink-0 accent-[#F5B700]" checked={r.include} onChange={(e) => set(i, { include: e.target.checked })} />
+                    <input type="checkbox" className="h-6 w-6 shrink-0 accent-golden" checked={r.include} onChange={(e) => set(i, { include: e.target.checked })} />
                     <span className="text-sm font-semibold text-cream">Cargar este medicamento</span>
                   </label>
                   <label className="block">
@@ -137,8 +137,8 @@ export function MedicationScanSheet({ open, apiKey, onClose, onSaved }: { open: 
                     <input className="field" value={r.notes ?? ''} placeholder="Ej. En ayunas" onChange={(e) => set(i, { notes: e.target.value })} />
                   </label>
                   {r.needsConfirmation && (
-                    <p className="flex items-start gap-2 rounded-xl border border-golden/60 bg-golden/10 px-3 py-2 text-xs text-cream" role="note">
-                      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-golden" />
+                    <p className="flex items-start gap-2 rounded-xl bg-golden/15 px-3 py-2 text-xs text-cream" role="note">
+                      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-accent" />
                       <span>
                         {r.times.length ? 'Horarios sugeridos: confirmalos o cambialos.' : 'La receta no dice horarios: elegí al menos uno.'}
                         {r.frequency ? ` La receta dice: "${r.frequency}".` : ''}
@@ -168,7 +168,7 @@ export function MedicationScanSheet({ open, apiKey, onClose, onSaved }: { open: 
         )}
 
         {error && (
-          <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+          <p role="alert" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
             {error}
           </p>
         )}

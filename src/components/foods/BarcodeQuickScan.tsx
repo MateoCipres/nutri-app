@@ -108,9 +108,9 @@ export function BarcodeQuickScan({ open, onClose, onFound }: BarcodeQuickScanPro
     <BottomSheet open={open} title="📷 Escanear código de barras" onClose={onClose}>
       <div className="space-y-3">
         {Native ? (
-          <video ref={videoRef} className="aspect-video w-full rounded-2xl bg-black object-cover" muted playsInline aria-label="Cámara" />
+          <video ref={videoRef} className="aspect-video w-full rounded-2xl bg-ink object-cover" muted playsInline aria-label="Cámara" />
         ) : (
-          <div id={READER_ID} className="aspect-video w-full overflow-hidden rounded-2xl bg-black" />
+          <div id={READER_ID} className="aspect-video w-full overflow-hidden rounded-2xl bg-ink" />
         )}
         {status === 'scanning' && <p className="text-sm text-creamMuted">Apuntá al código del envase (EAN-13 / UPC-A). Se lee solo.</p>}
         {status === 'buscando' && (
@@ -118,7 +118,7 @@ export function BarcodeQuickScan({ open, onClose, onFound }: BarcodeQuickScanPro
             <Loader2 size={16} className="animate-spin" /> Buscando el producto…
           </p>
         )}
-        {error && <p className="text-sm text-[#FFF8E6]">{error}</p>}
+        {error && <p className="text-sm text-cream">{error}</p>}
         <form
           className="flex gap-2"
           onSubmit={(e) => {

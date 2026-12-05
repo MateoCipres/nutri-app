@@ -12,11 +12,12 @@ interface DailySummaryCardProps {
 
 export const BADGE_STYLES: Record<BalanceStatus, string> = {
   sin_datos: 'bg-surfaceHover border-line text-creamMuted',
-  deficit: 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300',
-  mantenimiento: 'bg-[#F5B700]/15 border-[#F5B700]/40 text-[#F5B700]',
-  superavit: 'bg-amber-950/60 border-amber-500/50 text-amber-300',
+  deficit: 'bg-safe border-safe-ink/25 text-safe-ink',
+  mantenimiento: 'bg-golden/15 border-golden/40 text-accent',
+  superavit: 'bg-caution border-caution-ink/25 text-caution-ink',
 };
 
+/** Barra fina de 6 px (relleno con scaleX: sólo transform). */
 function ProgressBar({ value, max, color, label }: { value: number; max: number; color: string; label: string }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
@@ -26,13 +27,28 @@ function ProgressBar({ value, max, color, label }: { value: number; max: number;
       aria-valuemin={0}
       aria-valuemax={max}
       aria-valuenow={value}
-      className="h-3 w-full overflow-hidden rounded-full bg-surfaceHover"
+      className="h-1.5 w-full overflow-hidden rounded-full bg-track"
     >
-      <div className={`h-full rounded-full transition-[width] duration-500 ${color}`} style={{ width: `${pct}%` }} />
+      <div className={`kc-bar h-full w-full rounded-full ${color}`} style={{ transform: `scaleX(${pct / 100})` }} />
     </div>
   );
 }
 
+const num = (n: number) => Math.round(n).toLocaleString('es-AR');
+
+/** Una columna de la tira de macros: nombre arriba, consumido / meta abajo. */
+function MacroCol({ label, value, goal, unit = 'g' }: { label: string; value: number; goal: number; unit?: string }) {
+  return (
+    <div className="min-w-0 px-3 first:pl-0 last:pr-0">
+      <dt className="mb-0.5 text-xs text-creamMuted">{label}</dt>
+      <dd className="truncate text-sm font-bold tabular-nums text-cream">
+        {fmt(value)} <span className="font-normal text-creamMuted">/ {goal}{unit}</span>
+      </dd>
+    </div>
+  );
+}
+
+/** Héroe de Hoy (modo Normal): balance calórico directo sobre la página, tira de macros y un renglón de detalle. */
 export function DailySummaryCard({ consumed, goals, trainingExtra = 0 }: DailySummaryCardProps) {
   const fiberTarget = fiberTargetFor(goals.targetCalories - trainingExtra);
   const fiber = consumed.fiber ?? 0;
@@ -40,84 +56,41 @@ export function DailySummaryCard({ consumed, goals, trainingExtra = 0 }: DailySu
   const remaining = goals.targetCalories - consumed.calories;
 
   return (
-    <section className="card p-4" aria-label="Resumen del día">
-      <div className="flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wide text-creamMuted">Calorías</p>
-          <p className="mt-1 leading-none tabular-nums">
-            <span className="text-[32px] font-extrabold text-cream">{consumed.calories}</span>
-            <span className="ml-1 text-sm font-semibold text-creamMuted">/ {goals.targetCalories} kcal</span>
-          </p>
-        </div>
-        <p className="shrink-0 text-right text-sm text-creamMuted">
-          {remaining >= 0 ? (
-            <>
-              Te quedan
-              <br />
-              <span className="text-base font-bold text-golden tabular-nums">{remaining} kcal</span>
-            </>
-          ) : (
-            <>
-              Te pasaste
-              <br />
-              <span className="text-base font-bold text-amber-300 tabular-nums">{Math.abs(remaining)} kcal</span>
-            </>
-          )}
-        </p>
+    <section className="pt-1" aria-label="Resumen del día">
+      <div className="mb-1 flex items-baseline justify-between gap-3">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-creamMuted">Balance calórico</span>
+        <span className={`text-xs font-semibold tabular-nums ${remaining >= 0 ? 'text-accent' : 'text-caution-ink'}`}>
+          {remaining >= 0 ? `Quedan ${num(remaining)} kcal` : `Te pasaste ${num(-remaining)} kcal`}
+        </span>
       </div>
-
-      <div className="mt-3">
-        <ProgressBar value={consumed.calories} max={goals.targetCalories} color="bg-golden" label="Progreso de calorías" />
-      </div>
+      <p className="mb-3 flex items-baseline gap-1.5 tabular-nums">
+        <span className="text-[42px] font-bold leading-none tracking-tight text-cream">{num(consumed.calories)}</span>
+        <span className="text-sm text-creamMuted">/ {num(goals.targetCalories)} kcal</span>
+      </p>
+      <ProgressBar value={consumed.calories} max={goals.targetCalories} color="bg-golden" label="Progreso de calorías" />
       {trainingExtra > 0 && (
-        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-golden">
+        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-accent">
           <Dumbbell size={14} className="shrink-0" /> Día de entreno: +{trainingExtra} kcal (en carbohidratos)
         </p>
       )}
 
-      <div className="mt-4">
-        <div className="mb-1 flex items-baseline justify-between text-sm">
-          <span className="font-semibold text-cream">Proteínas</span>
-          <span className="tabular-nums text-creamMuted">
-            <span className="font-bold text-cream">{fmt(consumed.protein)}</span> / {goals.targetProtein} g
-          </span>
-        </div>
-        <ProgressBar value={consumed.protein} max={goals.targetProtein} color="bg-cream" label="Progreso de proteínas" />
-      </div>
-
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-        <div className="rounded-xl bg-surfaceHover px-3 py-2">
-          <dt className="text-xs text-creamMuted">Carbohidratos</dt>
-          <dd className="tabular-nums">
-            <span className="font-bold text-cream">{fmt(consumed.carbs)}</span>
-            <span className="text-creamMuted"> / {goals.targetCarbs} g</span>
-          </dd>
-        </div>
-        <div className="rounded-xl bg-surfaceHover px-3 py-2">
-          <dt className="text-xs text-creamMuted">Grasas</dt>
-          <dd className="tabular-nums">
-            <span className="font-bold text-cream">{fmt(consumed.fat)}</span>
-            <span className="text-creamMuted"> / {goals.targetFat} g</span>
-          </dd>
-        </div>
+      <dl className="mt-5 grid grid-cols-3 divide-x divide-line border-y border-line py-3.5">
+        <MacroCol label="Proteínas" value={consumed.protein} goal={goals.targetProtein} />
+        <MacroCol label="Carbos" value={consumed.carbs} goal={goals.targetCarbs} />
+        <MacroCol label="Grasas" value={consumed.fat} goal={goals.targetFat} />
       </dl>
 
-      <div className="mt-3">
-        <div className="mb-1 flex items-baseline justify-between text-xs">
-          <span className="font-semibold text-cream">Fibra</span>
-          <span className="tabular-nums text-creamMuted">
-            <span className="font-bold text-cream">{fmt(fiber)}</span> / {fiberTarget} g
-          </span>
-        </div>
-        <ProgressBar value={fiber} max={fiberTarget} color="bg-creamMuted" label="Progreso de fibra" />
-      </div>
-
-      <div className={`mt-4 rounded-2xl border px-3 py-2 ${BADGE_STYLES[balance.status]}`} aria-live="polite">
-        <p className="text-sm font-bold leading-snug">{balance.title}</p>
-        <p className="text-xs opacity-90">
-          {balance.subtitle} · Mantenimiento: {goals.tdee} kcal
-        </p>
-      </div>
+      <p className="mt-2 text-xs leading-relaxed text-creamMuted tabular-nums" aria-live="polite">
+        <span className={`font-semibold ${BALANCE_TEXT[balance.status]}`}>{balance.title}</span>
+        {' · '}Fibra {fmt(fiber)} / {fiberTarget} g · Mantenimiento {num(goals.tdee)} kcal
+      </p>
     </section>
   );
 }
+
+const BALANCE_TEXT: Record<BalanceStatus, string> = {
+  sin_datos: 'text-creamMuted',
+  deficit: 'text-safe-ink',
+  mantenimiento: 'text-accent',
+  superavit: 'text-caution-ink',
+};

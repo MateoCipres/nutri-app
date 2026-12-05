@@ -83,7 +83,7 @@ export function RoutineSection({ apiKey, weightKg, onToast }: RoutineSectionProp
 
       {!routine ? (
         <div className="space-y-3 text-center">
-          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-golden/15 text-golden">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-golden/15 text-accent">
             <Dumbbell size={28} />
           </span>
           <p className="text-sm text-creamMuted">Cargá la rutina de tu instructor (PDF, capturas o a mano) y anotá el peso de cada ejercicio para ver cómo progresás semana a semana.</p>
@@ -141,7 +141,7 @@ export function RoutineSection({ apiKey, weightKg, onToast }: RoutineSectionProp
 }
 
 function SleepBanner({ impact }: { impact: SleepImpact }) {
-  const border = impact.level === 'optima' ? 'border-line' : impact.level === 'parcial' ? 'border-golden/60' : 'border-amber-600';
+  const border = impact.level === 'optima' ? 'border-line' : impact.level === 'parcial' ? 'border-golden/60' : 'border-caution-ink/25';
   return (
     <div className={`rounded-xl border ${border} bg-charcoal p-3`} role="status">
       <p className="text-sm font-semibold text-cream">
@@ -153,9 +153,9 @@ function SleepBanner({ impact }: { impact: SleepImpact }) {
 }
 
 const TREND = {
-  progresion: { label: 'Progresión', className: 'bg-golden text-charcoal' },
+  progresion: { label: 'Progresión', className: 'bg-golden text-ink' },
   mantenido: { label: '= Mantenido', className: 'bg-surfaceHover text-cream' },
-  descarga: { label: 'Descarga', className: 'bg-surfaceHover text-amber-300' },
+  descarga: { label: 'Descarga', className: 'bg-surfaceHover text-caution-ink' },
   nuevo: { label: 'Primera marca', className: 'bg-surfaceHover text-creamMuted' },
 } as const;
 
@@ -216,7 +216,7 @@ function ExerciseCard({
   return (
     <li className="space-y-2 rounded-2xl border border-line bg-charcoal p-3">
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-golden/15 text-xs font-bold text-golden tabular-nums">{n}</span>
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-golden/15 text-xs font-bold text-accent tabular-nums">{n}</span>
         <div className="min-w-0 flex-1">
           <p className="font-semibold leading-tight text-cream">
             {exercise.name} <span className="font-normal text-creamMuted">· {exercise.sets} × {exercise.reps}</span>
@@ -227,7 +227,7 @@ function ExerciseCard({
           </p>
           {exercise.notes && <p className="text-xs text-creamMuted">📝 {exercise.notes}</p>}
         </div>
-        {savedToday && <Check size={18} className="mt-0.5 shrink-0 text-golden" aria-label="Marca de hoy guardada" />}
+        {savedToday && <Check size={18} className="mt-0.5 shrink-0 text-accent" aria-label="Marca de hoy guardada" />}
       </div>
 
       <div className="flex items-end gap-2">
@@ -252,7 +252,7 @@ function ExerciseCard({
         </button>
       </div>
       {impact && !impact.allowProgression && reference && Number.isFinite(kgNum) && kgNum > reference.weightKg && (
-        <p className="text-xs font-semibold text-amber-300">Hoy dormiste poco: conviene mantener {kgTxt(reference.weightKg)} kg.</p>
+        <p className="text-xs font-semibold text-caution-ink">Hoy dormiste poco: conviene mantener {kgTxt(reference.weightKg)} kg.</p>
       )}
       <button type="button" className="btn-primary w-full" disabled={saving || !kg || !reps} onClick={save}>
         {savedToday ? 'Actualizar marca ✅' : 'Guardar marca ✅'}

@@ -22,7 +22,7 @@ interface MealStageSectionProps {
 }
 
 export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodId, onAdd, onCopyYesterday, onActions, onDelete, habit, onAddHabit }: MealStageSectionProps) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [copying, setCopying] = useState(false);
   const sorted = [...entries].sort((a, b) => a.time.localeCompare(b.time));
   const totalKcal = sorted.reduce((acc, e) => acc + e.calories, 0);
@@ -32,34 +32,51 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
   const sig = (list: MealEntry[]) => [...new Set(list.map((e) => e.foodName.toLowerCase()))].sort().join('|');
   const showYesterday = yesterdayEntries.length > 0 && !(habit && sig(habit.entries) === sig(yesterdayEntries));
 
+  const isCombo = sorted.some((e) => !!e.ingredients?.length);
+  const summary = sorted.map((e) => e.foodName).join(', ');
+  const sum = (k: 'protein' | 'carbs' | 'fat') => sorted.reduce((acc, e) => acc + e[k], 0);
+
   return (
-    <section className="card overflow-hidden" aria-label={stage.label}>
-      <div className="flex items-center gap-2 py-2 pl-4 pr-2">
-        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left">
-          <ChevronDown size={18} className={`shrink-0 text-creamMuted transition-transform ${open ? '' : '-rotate-90'}`} />
-          <span className="min-w-0">
-            <span className="block truncate text-base font-bold text-cream">{stage.label}</span>
-            <span className="block text-xs text-creamMuted tabular-nums">
-              {time} · {sorted.length} {sorted.length === 1 ? 'alimento' : 'alimentos'}
+    <section className="card py-3.5" aria-label={stage.label}>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="min-h-[44px] min-w-0 flex-1 text-left">
+          <span className="flex items-center justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-xs text-creamMuted tabular-nums">{time}</span>
+              <span className="truncate text-[15px] font-bold text-cream">{stage.label}</span>
+              {isCombo && <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-accent">Mis Combinadas</span>}
+            </span>
+            <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-cream tabular-nums">
+              {totalKcal.toLocaleString('es-AR')} kcal
+              <ChevronDown size={16} aria-hidden className={`text-creamMuted transition-transform duration-300 ease-soft ${open ? 'rotate-180' : ''}`} />
             </span>
           </span>
-          <span className="ml-auto shrink-0 pr-1 text-sm font-bold text-cream tabular-nums">{totalKcal} kcal</span>
+          <span className="mt-0.5 block truncate text-xs leading-relaxed text-creamMuted">
+            {sorted.length ? summary : 'Sin alimentos cargados.'}
+          </span>
         </button>
         <button
           type="button"
           onClick={() => onAdd(stage.id)}
           aria-label={`Agregar a ${stage.label}`}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-golden font-bold text-charcoal active:scale-95"
+          className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface text-accent"
         >
-          <Plus size={22} strokeWidth={3} />
+          <Plus size={20} strokeWidth={2.5} />
         </button>
       </div>
 
       {open && (
-        <div className="border-t border-line">
+        <div className="kc-enter mt-2">
+          {sorted.length > 0 && (
+            <p className="flex flex-wrap gap-1.5 pb-1 text-[11px] font-semibold text-cream tabular-nums" aria-label={`Macros de ${stage.label}`}>
+              <span className="rounded-full bg-surface px-2.5 py-1">{fmt(sum('protein'))}g Prot</span>
+              <span className="rounded-full bg-surface px-2.5 py-1">{fmt(sum('carbs'))}g Carb</span>
+              <span className="rounded-full bg-surface px-2.5 py-1">{fmt(sum('fat'))}g Grasas</span>
+            </p>
+          )}
           {sorted.length === 0 && habit && onAddHabit && (
-            <div className="mx-3 mt-3 flex items-center gap-2 rounded-xl border border-golden/50 bg-golden/10 p-2.5">
-              <Repeat size={18} className="shrink-0 text-golden" />
+            <div className="mt-1 flex items-center gap-2 rounded-2xl bg-golden/15 p-2.5">
+              <Repeat size={18} className="shrink-0 text-accent" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-cream">¿Repetir tu habitual?</p>
                 <p className="truncate text-xs text-creamMuted">
@@ -84,11 +101,9 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
             </div>
           )}
           {sorted.length === 0 ? (
-            <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-              <button type="button" onClick={() => onAdd(stage.id)} className="min-h-[44px] flex-1 text-left text-sm text-creamMuted">
-                Sin alimentos cargados.
-              </button>
-              {showYesterday && (
+            showYesterday && (
+            <div className="flex flex-wrap items-center gap-2 py-1">
+              {(
                 <button
                   type="button"
                   disabled={copying}
@@ -100,12 +115,13 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                       setCopying(false);
                     }
                   }}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 press rounded-xl bg-golden/15 px-3 text-sm font-bold text-accent disabled:opacity-50"
                 >
                   ↻ Repetir ayer ({yesterdayKcal} kcal)
                 </button>
               )}
             </div>
+            )
           ) : (
             <ul className="divide-y divide-line">
               {sorted.map((e) => {
@@ -119,11 +135,11 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                     onSwipeLeft={() => onDelete([e])}
                     onSwipeRight={() => onActions([e], e.foodName, true)}
                   >
-                  <div className="flex items-center gap-2 py-2 pl-4 pr-2">
+                  <div className="flex items-center gap-2 py-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
-                        <p className="line-clamp-2 break-words font-semibold leading-snug text-cream">{e.foodName}</p>
-                        <p className="shrink-0 font-bold text-golden tabular-nums">{e.calories} kcal</p>
+                        <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-cream">{e.foodName}</p>
+                        <p className="shrink-0 text-sm font-bold text-cream tabular-nums">{e.calories} kcal</p>
                       </div>
                       {isRecipe && (
                         <p className="text-xs leading-snug text-creamMuted">
@@ -136,7 +152,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                           {showAmount && ` · ${fmt(e.totalGramsOrMl)}${unit}`}
                         </span>
                         <span>
-                          P: {fmt(e.protein)}g · C: {fmt(e.carbs)}g · G: {fmt(e.fat)}g
+                          {fmt(e.protein)}g Prot · {fmt(e.carbs)}g Carb · {fmt(e.fat)}g Grasas
                         </span>
                         <span>{e.time}</span>
                       </p>
@@ -159,7 +175,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                   <button
                     type="button"
                     onClick={() => onActions(sorted, `${stage.label} completo`)}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 text-sm font-semibold text-golden"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 text-sm font-semibold text-accent"
                   >
                     <CopyPlus size={16} /> Copiar o eliminar {stage.label.toLowerCase()} completo
                   </button>

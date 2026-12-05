@@ -26,7 +26,7 @@ interface AssistantSheetProps {
   onOpenRecipes?: () => void;
 }
 
-const LIGHT: Record<NonNullable<Msg['light']>, string> = { verde: 'border-l-[#22C55E]', amarillo: 'border-l-[#F5B700]', rojo: 'border-l-[#EF4444]' };
+const LIGHT: Record<NonNullable<Msg['light']>, string> = { verde: 'border-l-safe-ink', amarillo: 'border-l-golden', rojo: 'border-l-avoid-ink' };
 
 /** Asistente conversacional accesible: letra de 18 px, botones de 52 px, dictado y lectura en voz alta. */
 export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: AssistantSheetProps) {
@@ -128,14 +128,14 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
           )}
           {msgs.map((m) =>
             m.from === 'yo' ? (
-              <p key={m.id} className="ml-8 rounded-2xl rounded-br-md bg-golden px-3 py-2 font-semibold text-charcoal">
+              <p key={m.id} className="ml-8 rounded-2xl rounded-br-md bg-golden px-3 py-2 font-semibold text-ink">
                 {m.text}
               </p>
             ) : (
               <div key={m.id} className={`mr-4 space-y-2 rounded-2xl rounded-bl-md border-l-4 bg-surfaceHover p-3 text-cream ${m.light ? LIGHT[m.light] : 'border-l-transparent'}`}>
                 <p>{m.text}</p>
                 {m.suggestions?.map((s, i) => (
-                  <div key={i} className="rounded-xl border border-line bg-surface p-2.5">
+                  <div key={i} className="rounded-xl bg-surface p-2.5">
                     <p className="font-bold text-cream">{s.title}</p>
                     <p className="text-base text-creamMuted">{s.detail}</p>
                     {s.action === 'recipes' && (
@@ -155,7 +155,7 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
                     {s.tip && openTip === `${m.id}-${i}` && <p className="mt-2 text-base text-cream">👩‍🍳 {s.tip}</p>}
                   </div>
                 ))}
-                <button type="button" className="inline-flex min-h-[52px] items-center gap-2 rounded-xl px-2 text-base font-bold text-golden" onClick={() => speak(m.text)}>
+                <button type="button" className="inline-flex min-h-[52px] items-center gap-2 rounded-xl px-2 text-base font-bold text-accent" onClick={() => speak(m.text)}>
                   <Volume2 size={20} /> Escuchar
                 </button>
               </div>
@@ -193,7 +193,7 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
             disabled={busy && !recorder.recording}
             aria-label={recorder.recording ? 'Enviar audio' : speech.listening ? 'Dejar de escuchar' : 'Hablar'}
             aria-pressed={recorder.recording || speech.listening}
-            className={`flex h-[52px] shrink-0 items-center gap-1 rounded-2xl border px-3 text-base font-bold ${recorder.recording || speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
+            className={`flex h-[52px] shrink-0 items-center gap-1 rounded-2xl border px-3 text-base font-bold ${recorder.recording || speech.listening ? 'animate-pulse border-golden bg-golden text-ink' : 'border-line bg-surfaceHover text-accent'}`}
           >
             {recorder.recording ? <Send size={20} /> : speech.listening ? <MicOff size={20} /> : <Mic size={20} />} {recorder.recording ? 'Enviar' : speech.listening ? 'Listo' : '🎙️ Hablar'}
           </button>
@@ -203,15 +203,15 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
         </form>
         {recorder.recording && (
           <div className="flex items-center gap-2" role="status" aria-live="polite">
-            <p className="min-w-0 flex-1 text-base font-semibold text-golden tabular-nums">
-              <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[#DC2626] align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
+            <p className="min-w-0 flex-1 text-base font-semibold text-accent tabular-nums">
+              <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-avoid-ink align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
             </p>
             <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[52px] min-w-[52px] shrink-0 items-center justify-center rounded-full border border-line text-xl font-bold text-creamMuted">
               ✕
             </button>
           </div>
         )}
-        {(speech.error || recorder.error || notice) && <p className="text-base text-[#D97706]">{speech.error ?? recorder.error ?? notice}</p>}
+        {(speech.error || recorder.error || notice) && <p className="text-base text-caution-ink">{speech.error ?? recorder.error ?? notice}</p>}
       </div>
     </BottomSheet>
   );

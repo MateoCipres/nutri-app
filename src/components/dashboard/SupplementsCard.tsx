@@ -62,7 +62,7 @@ function SupplementRow({ supplement, log, date }: { supplement: Supplement; log?
           aria-label={`${supplement.name} ${taken ? 'tomado' : 'sin tomar'}`}
           onClick={toggle}
           className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 transition active:scale-95 ${
-            taken ? 'border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-transparent'
+            taken ? 'border-golden bg-golden text-ink' : 'border-line bg-surfaceHover text-transparent'
           }`}
         >
           <Check size={26} strokeWidth={3.5} />
@@ -80,12 +80,12 @@ function SupplementRow({ supplement, log, date }: { supplement: Supplement; log?
       </div>
       {needsRestock(supplement) && (
         <div className="mt-2 flex flex-wrap items-center gap-2 pl-[60px]">
-          <span className="rounded-full border border-[#D97706]/60 bg-[#D97706]/15 px-2.5 py-1 text-xs font-bold text-amber-300 tabular-nums">
+          <span className="rounded-full bg-caution px-2.5 py-1 text-xs font-bold text-caution-ink tabular-nums">
             {supplement.stockServings === 0 ? 'Sin stock' : `Quedan ${supplement.stockServings} ${supplement.stockServings === 1 ? 'toma' : 'tomas'}`}
           </span>
           <button
             type="button"
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-golden/50 px-2.5 text-xs font-bold text-golden"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-golden/50 px-2.5 text-xs font-bold text-accent"
             onClick={async () => setShopMsg((await addSupplementToShopping(supplement)) ? 'Agregado a la lista de compras' : 'Ya está en la lista de compras')}
           >
             <ShoppingCart size={14} /> Agregar a Lista de Compras
@@ -152,7 +152,7 @@ export function SupplementsCard({ date, supplements, logs, sex, onOpenEditor }: 
   return (
     <section className="card p-4" aria-label="Suplementación del Día">
       <div className="flex items-center gap-2">
-        <Pill size={20} className="shrink-0 text-golden" />
+        <Pill size={20} className="shrink-0 text-accent" />
         <h2 className="flex-1 text-base font-bold text-cream">Suplementación del Día</h2>
         <span className="text-sm text-creamMuted tabular-nums">
           {takenCount}/{active.length}
@@ -197,9 +197,9 @@ function ShoppingList() {
   const items = useLiveQuery(() => db.shoppingItems.orderBy('createdAt').toArray(), []);
   if (!items?.length) return null;
   return (
-    <div className="mt-3 rounded-xl border border-line p-3">
+    <div className="mt-3 rounded-xl bg-surface p-3">
       <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-cream">
-        <ShoppingCart size={16} className="text-golden" /> Lista de compras ({items.length})
+        <ShoppingCart size={16} className="text-accent" /> Lista de compras ({items.length})
       </p>
       <ul className="divide-y divide-line">
         {items.map((it) => (

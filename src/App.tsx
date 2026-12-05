@@ -8,6 +8,7 @@ import { useDayFlag, useWeeklyLadder } from './hooks/useWeeklyLadder';
 import { applyLadder } from './utils/weeklyBalanceLadder';
 import { isOutOfHome } from './data/onTheGoReplacements';
 import { ClinicalToday } from './components/clinical/ClinicalToday';
+import { applyThemeMode } from './utils/themeMode';
 import { ClinicalProgressView, RecipesIdeasView } from './components/clinical/ClinicalViews';
 import { PlanWizard } from './components/clinical/PlanWizard';
 import { useMedicationReminders } from './hooks/useMedicationReminders';
@@ -37,6 +38,7 @@ import { useWeeklyCheckIn } from './hooks/useWeeklyCheckIn';
 import { markSupplementTaken } from './services/supplementStock';
 import { MobileShell, releaseStrayScrollLock, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
+import { UtilityStrip } from './components/dashboard/UtilityStrip';
 import { MealStageSection } from './components/dashboard/MealStageSection';
 import { AddEntryModal } from './components/dashboard/AddEntryModal';
 import { SmartSuggestions } from './components/dashboard/SmartSuggestions';
@@ -201,6 +203,12 @@ export default function App() {
   const [planWizard, setPlanWizard] = useState<{ initial: NutritionistPlan | null } | null>(null);
   const [openNewMed, setOpenNewMed] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
+  // Tema del modo: marfil + amarillo solar (Normal) o manteca + miel (Dieta Recetada). Se recuerda para el próximo
+  // arranque (index.html lo aplica antes de pintar, sin parpadeo).
+  useEffect(() => {
+    if (!profile) return;
+    applyThemeMode(clinical ? 'recetada' : 'normal');
+  }, [clinical, profile]);
   useEffect(() => {
     if (!profile) return;
     if (clinical && (tab === 'alimentos' || tab === 'escanear' || tab === 'entrenos')) setTab('diario');
@@ -272,6 +280,17 @@ export default function App() {
     },
     [yesterdayEntries, date],
   );
+  /** "↻ Repetir ayer" de la tira de Hoy: copia todas las comidas de ayer (cada una en su comida) y ofrece deshacer. */
+  const copyAllYesterday = useCallback(async () => {
+    const isTodayDate = date === toDateKey();
+    const rows = yesterdayEntries
+      .filter((e) => !e.supplementLogId)
+      .map(({ id: _id, ...rest }) => ({ ...rest, date, time: isTodayDate ? rest.time : defaultTimeForStage(rest.stage) }));
+    if (!rows.length) return;
+    const ids = (await db.entries.bulkAdd(rows, { allKeys: true })) as number[];
+    setToast(null);
+    setUndo({ entries: rows.map((r, i) => ({ ...r, id: ids[i] })), message: 'Copiado desde ayer', kind: 'added' });
+  }, [yesterdayEntries, date]);
 
   if (bootError) {
     return (
@@ -283,7 +302,7 @@ export default function App() {
 
   if (!ready || !profile || !goals || !dayGoals || !foodsRaw || !recipesRaw || !supplementsRaw) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-charcoal text-golden">
+      <div className="flex min-h-screen items-center justify-center bg-charcoal text-accent">
         <Loader2 className="animate-spin" size={32} aria-label="Cargando" />
       </div>
     );
@@ -299,11 +318,6 @@ export default function App() {
       {tab === 'diario' && clinical && (
         <ClinicalToday
           plan={activePlan ?? null}
-          topSlot={
-            <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setAssistantOpen(true)}>
-              💬 Preguntarle al Asistente
-            </button>
-          }
           onLoadPlan={() => setPlanWizard({ initial: null })}
           onManageMeds={() => {
             setTab('perfil');
@@ -316,20 +330,20 @@ export default function App() {
         <RecipesIdeasView plan={activePlan ?? null} onLoadPlan={() => setPlanWizard({ initial: null })} onEditPlan={() => activePlan && setPlanWizard({ initial: activePlan })} />
       )}
       {tab === 'diario' && !clinical && (
-        <div className="space-y-3">
+        <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               aria-label="Día anterior"
               onClick={() => setDate((d) => shiftDateKey(d, -1))}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-cream"
+              className="press flex h-11 w-11 items-center justify-center rounded-full text-creamMuted"
             >
               <ChevronLeft size={22} />
             </button>
             <button
               type="button"
               onClick={() => setDate(toDateKey())}
-              className="min-h-[44px] flex-1 rounded-xl text-center text-xl font-extrabold capitalize text-cream"
+              className="min-h-[44px] flex-1 rounded-xl text-center text-base font-bold capitalize text-cream"
               aria-label="Volver a hoy"
             >
               {relativeDayLabel(date)}
@@ -338,22 +352,12 @@ export default function App() {
               type="button"
               aria-label="Día siguiente"
               onClick={() => setDate((d) => shiftDateKey(d, 1))}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-cream"
+              className="press flex h-11 w-11 items-center justify-center rounded-full text-creamMuted"
             >
               <ChevronRight size={22} />
             </button>
           </div>
 
-          <DayLogBar
-            date={date}
-            clinical={false}
-            foods={foods}
-            recipes={recipes}
-            weightKg={lastWeight?.weightKg ?? profile.weightKg}
-            remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
-            onToast={setToast}
-            onOpenAssistant={() => setAssistantOpen(true)}
-          />
 
           {hasAnyLog === false && <WelcomeCard
               onAddMeal={() => setAddStage(stageForHour())}
@@ -371,6 +375,12 @@ export default function App() {
           {isToday && <ShortNightCard hours={sleepHours} />}
 
           <DailySummaryCard consumed={consumed} goals={dayGoals} trainingExtra={trainingExtra} />
+          <UtilityStrip
+            steps={dayActivity?.steps?.steps ?? null}
+            sleepHours={sleepHours}
+            repeatKcal={entries.length === 0 ? yesterdayEntries.filter((e) => !e.supplementLogId).reduce((a, e) => a + e.calories, 0) : 0}
+            onRepeat={copyAllYesterday}
+          />
 
           {isToday && todayFlag !== undefined && (
             <OnTheGoCard
@@ -382,7 +392,12 @@ export default function App() {
             />
           )}
 
-          <div className="flex flex-col gap-3">
+          <section aria-label="Comidas de hoy" className="pt-3">
+            <div className="mb-1 flex items-center justify-between">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-creamMuted">Comidas de hoy</h2>
+              <span className="text-xs text-creamMuted">Tocá para ver macros</span>
+            </div>
+            <div className="border-b border-line">
             {MEAL_STAGES.map((stage) => (
               <MealStageSection
                 key={stage.id}
@@ -403,7 +418,8 @@ export default function App() {
                 }}
               />
             ))}
-          </div>
+            </div>
+          </section>
 
           <WaterTrackerCard date={date} goalMl={(profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) + extraWaterForSleep} logs={waterRaw ?? []} />
           <ActivitySleepCard date={date} profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} onToast={setToast} />
@@ -415,6 +431,16 @@ export default function App() {
             onOpenEditor={(initial, scan) => setSuppEditor({ initial, scan })}
           />
           <SmartSuggestions goals={dayGoals} consumed={consumed} foods={foods} />
+          <DayLogBar
+            date={date}
+            clinical={false}
+            foods={foods}
+            recipes={recipes}
+            weightKg={lastWeight?.weightKg ?? profile.weightKg}
+            remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
+            onToast={setToast}
+            onOpenAssistant={() => setAssistantOpen(true)}
+          />
         </div>
       )}
 
@@ -434,7 +460,7 @@ export default function App() {
         <div className="space-y-4">
           <h1 className="text-2xl font-extrabold text-cream">Escanear</h1>
           <div className="card flex flex-col items-center gap-4 p-6 text-center">
-            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-golden/15 text-golden">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-golden/15 text-accent">
               <ScanLine size={40} />
             </span>
             <p className="text-sm text-creamMuted">
@@ -577,16 +603,16 @@ export default function App() {
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
-          <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-black/40">{toast}</p>
+          <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-backdrop/15">{toast}</p>
         </div>
       )}
       {undo && (
         <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
-          <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
+          <div className="flex items-center gap-3 rounded-full bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-backdrop/15">
             <span className="max-w-[180px] truncate">{undo.message}</span>
             <button
               type="button"
-              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
+              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-ink"
               onClick={async () => {
                 const { entries: list, kind } = undo;
                 setUndo(null);
@@ -611,7 +637,7 @@ function CheckInNotice({ goals, onOpen }: { goals: GoalResult; onOpen: () => voi
     <button type="button" onClick={onOpen} className="flex min-h-[44px] w-full items-center gap-2 rounded-full border border-golden/60 bg-surface px-3 text-left text-sm text-cream">
       <span aria-hidden>📊</span>
       <span className="min-w-0 flex-1 truncate">Check-in semanal disponible</span>
-      <span className="shrink-0 font-bold text-golden">Ver</span>
+      <span className="shrink-0 font-bold text-accent">Ver</span>
     </button>
   );
 }
@@ -648,7 +674,7 @@ function ReminderPills({
     <div className="space-y-2">
       {mealsPending.map((m) => (
         <div key={m.stage} className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
-          <Utensils size={16} className="shrink-0 text-golden" />
+          <Utensils size={16} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate text-cream">
             {m.label} sin cargar ({m.time})
           </span>
@@ -659,7 +685,7 @@ function ReminderPills({
       ))}
       {creatinePending && creatine && (
         <div className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
-          <Pill size={16} className="shrink-0 text-golden" />
+          <Pill size={16} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate text-cream">Creatina pendiente ({creatineTime})</span>
           <button type="button" className="btn-primary min-h-[36px] shrink-0 rounded-full px-3 text-sm" onClick={take}>
             <Check size={16} /> Tomada

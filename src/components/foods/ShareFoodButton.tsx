@@ -31,7 +31,7 @@ export function ShareFoodButton({ food }: { food: FoodDraft }) {
   }
 
   return (
-    <div className="space-y-2 rounded-xl border border-line p-3">
+    <div className="space-y-2 rounded-xl bg-surface p-3">
       <p className="text-sm font-semibold text-cream">Compartir este producto</p>
       <div className="grid grid-cols-2 gap-2">
         <button type="button" className="btn-secondary" onClick={share}>

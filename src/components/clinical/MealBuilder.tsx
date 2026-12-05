@@ -49,10 +49,10 @@ export function DishChooserSheet({ plan, date, meal, current, onClose }: { plan:
                   disabled={busy}
                   onClick={() => void pick(d)}
                   aria-current={isCurrent ? 'true' : undefined}
-                  className={`w-full min-h-[56px] rounded-2xl border px-3 py-2 text-left ${isCurrent ? 'border-golden bg-golden/10' : 'border-line bg-white/5'}`}
+                  className={`w-full min-h-[56px] rounded-2xl border px-3 py-2 text-left ${isCurrent ? 'border-golden bg-golden/10' : 'border-line bg-surface'}`}
                 >
                   <span className="block font-bold text-cream break-words">
-                    {isCurrent && <Check size={16} className="mr-1 inline text-golden" />}
+                    {isCurrent && <Check size={16} className="mr-1 inline text-accent" />}
                     {d.name}
                   </span>
                   <span className="mt-0.5 block text-xs text-creamMuted break-words">{ingredientsLine(d)}</span>
@@ -69,7 +69,7 @@ export function DishChooserSheet({ plan, date, meal, current, onClose }: { plan:
 
 function FilterChip({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
   return (
-    <button type="button" aria-pressed={active} onClick={onClick} className={`min-h-[44px] rounded-full border px-3 text-sm font-semibold ${active ? 'border-golden bg-golden text-charcoal' : 'border-white/15 bg-white/5 text-cream'}`}>
+    <button type="button" aria-pressed={active} onClick={onClick} className={`min-h-[44px] rounded-full border px-3 text-sm font-semibold ${active ? 'border-golden bg-golden text-ink' : 'border-line bg-surface text-cream'}`}>
       {label}
     </button>
   );
@@ -146,10 +146,10 @@ export function MealBuilderSheet({ plan, date, initialMealId, onClose }: { plan:
             <ul className="space-y-2">
               {favorites.map((f) => (
                 <li key={f.id} className="flex items-center gap-2">
-                  <button type="button" className="min-h-[44px] flex-1 rounded-xl border border-golden/50 bg-golden/10 px-3 text-left text-sm font-semibold text-cream break-words" onClick={() => loadFavorite(f)}>
+                  <button type="button" className="min-h-[44px] flex-1 rounded-xl bg-golden/15 px-3 text-left text-sm font-semibold text-cream break-words" onClick={() => loadFavorite(f)}>
                     {f.name}
                   </button>
-                  <button type="button" className="grid h-11 w-11 place-items-center rounded-xl border border-line text-creamMuted" aria-label={`Borrar favorito ${f.name}`} onClick={() => void removePlanFavorite(f.id!)}>
+                  <button type="button" className="grid h-11 w-11 place-items-center rounded-xl bg-surface text-creamMuted" aria-label={`Borrar favorito ${f.name}`} onClick={() => void removePlanFavorite(f.id!)}>
                     <Trash2 size={16} />
                   </button>
                 </li>
@@ -160,7 +160,7 @@ export function MealBuilderSheet({ plan, date, initialMealId, onClose }: { plan:
 
         {sections.map((s) => (
           <section key={s.title} aria-label={s.title} className="space-y-2">
-            <h3 className="text-sm font-bold text-golden">{s.title}</h3>
+            <h3 className="text-sm font-bold text-accent">{s.title}</h3>
             <div className="flex flex-wrap gap-2">
               {s.foods.map((f) => (
                 <button
@@ -169,10 +169,10 @@ export function MealBuilderSheet({ plan, date, initialMealId, onClose }: { plan:
                   aria-pressed={selected(f)}
                   data-level={f.level}
                   onClick={() => toggle(f)}
-                  className={`min-h-[44px] max-w-full rounded-xl border px-3 py-1 text-left text-sm font-semibold break-words ${selected(f) ? 'border-golden bg-golden text-charcoal' : f.level === 'moderation' ? 'border-orange-400/70 bg-orange-500/10 text-cream' : 'border-white/15 bg-white/5 text-cream'}`}
+                  className={`min-h-[44px] max-w-full rounded-xl border px-3 py-1 text-left text-sm font-semibold break-words ${selected(f) ? 'border-golden bg-golden text-ink' : f.level === 'moderation' ? 'border-warn-ink/25 bg-warn text-cream' : 'border-line bg-surface text-cream'}`}
                 >
                   {f.level === 'moderation' ? '🟠' : '🟢'} {f.food}
-                  {f.condition && <span className={`block text-xs font-normal ${selected(f) ? 'text-charcoal' : 'text-orange-200'}`}>Con moderación: {f.condition}</span>}
+                  {f.condition && <span className={`block text-xs font-normal ${selected(f) ? 'text-ink' : 'text-warn-ink'}`}>Con moderación: {f.condition}</span>}
                 </button>
               ))}
             </div>
@@ -181,7 +181,7 @@ export function MealBuilderSheet({ plan, date, initialMealId, onClose }: { plan:
         ))}
 
         {picks.length > 0 && (
-          <section aria-label="Lo que elegiste" className="space-y-2 rounded-2xl border border-line p-3">
+          <section aria-label="Lo que elegiste" className="space-y-2 rounded-2xl bg-surface p-3">
             <h3 className="text-sm font-bold text-cream">Lo que elegiste</h3>
             <ul className="space-y-2">
               {picks.map((p) => {
@@ -219,7 +219,7 @@ export function MealBuilderSheet({ plan, date, initialMealId, onClose }: { plan:
           <section aria-label="Cómo cocinarlo paso a paso" className="space-y-2">
             <p className="font-bold text-cream break-words">{preview.name}</p>
             {builderAlerts(plan, preview).length > 0 && (
-              <ul className="space-y-1 rounded-xl border border-orange-400/60 bg-orange-500/10 px-3 py-2 text-sm text-cream" aria-label="Avisos de tu médico">
+              <ul className="space-y-1 rounded-xl bg-warn px-3 py-2 text-sm text-cream" aria-label="Avisos de tu médico">
                 {builderAlerts(plan, preview).map((a) => (
                   <li key={a} className="break-words">⚠️ {a}</li>
                 ))}
@@ -240,7 +240,7 @@ export function MealBuilderSheet({ plan, date, initialMealId, onClose }: { plan:
           </section>
         )}
         {msg && (
-          <p role="status" className="text-sm font-semibold text-golden">
+          <p role="status" className="text-sm font-semibold text-accent">
             {msg}
           </p>
         )}

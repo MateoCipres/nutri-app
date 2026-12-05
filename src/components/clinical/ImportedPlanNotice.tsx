@@ -23,8 +23,8 @@ export function ImportedPlanNotice({ info, onClose }: { info: { planName: string
 
   if (!info) return null;
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 px-4" data-testid="imported-plan-notice">
-      <div role="alertdialog" aria-modal="true" aria-labelledby="imported-plan-title" className="card w-full max-w-sm space-y-4 border-golden p-5 text-center shadow-xl shadow-black/50">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-backdrop/55 px-4" data-testid="imported-plan-notice">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="imported-plan-title" className="card w-full max-w-sm space-y-4 border-golden p-5 text-center shadow-xl shadow-backdrop/15">
         <h2 id="imported-plan-title" className="text-xl font-extrabold leading-snug text-cream">
           {importedTitle(info.planName)}
         </h2>

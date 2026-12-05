@@ -74,7 +74,7 @@ export function ImportFoodSheet({ draft, onClose, onDone }: ImportFoodSheetProps
             Valores cada {draft.baseAmount} {draft.unitType}
             {draft.portions.length ? ` · Porciones: ${draft.portions.map((p) => `${p.label} (${p.gramsOrMl} ${draft.unitType})`).join(', ')}` : ''}.
           </p>
-          {error && <p className="text-sm text-[#D97706]">{error}</p>}
+          {error && <p className="text-sm text-caution-ink">{error}</p>}
         </div>
       )}
     </BottomSheet>

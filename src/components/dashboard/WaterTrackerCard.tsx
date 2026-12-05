@@ -62,7 +62,7 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
   return (
     <section className="card p-4" aria-label="Hidratación">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[44px] w-full items-center gap-2 text-left">
-        <Droplet size={20} className="shrink-0 text-golden" />
+        <Droplet size={20} className="shrink-0 text-accent" />
         <span className="flex-1 text-base font-bold text-cream">Hidratación</span>
         <span className="tabular-nums text-sm text-creamMuted">
           <span className="text-lg font-extrabold text-cream">{formatLiters(total)}</span> / {formatLiters(goalMl)}
@@ -78,7 +78,7 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
         aria-valuenow={total}
         className="mt-2 h-3 w-full overflow-hidden rounded-full bg-surfaceHover"
       >
-        <div className="h-full rounded-full bg-golden transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        <div className="kc-bar h-full w-full rounded-full bg-golden" style={{ transform: `scaleX(${pct / 100})` }} />
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
@@ -88,9 +88,9 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
             type="button"
             onClick={() => addWater(q.ml)}
             aria-label={`Agregar ${q.hint} de agua`}
-            className="flex min-h-[52px] flex-col items-center justify-center rounded-xl border border-line bg-surfaceHover font-bold text-cream active:scale-[0.97]"
+            className="flex min-h-[52px] flex-col items-center justify-center press rounded-xl bg-surfaceHover font-bold text-cream"
           >
-            <span className="text-sm text-golden">{q.label}</span>
+            <span className="text-sm text-accent">{q.label}</span>
             <span className="text-[11px] font-medium text-creamMuted">{q.hint}</span>
           </button>
         ))}
@@ -138,7 +138,7 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
           {sorted.length === 0 ? (
             <p className="py-2 text-sm text-creamMuted">Sin tomas registradas en este día.</p>
           ) : (
-            <ul className="divide-y divide-line">
+            <ul className="kc-enter divide-y divide-line">
               {sorted.map((log) => (
                 <li key={log.id} className="flex items-center gap-2 py-1.5">
                   <span className="w-12 shrink-0 text-sm text-creamMuted tabular-nums">{log.time}</span>
@@ -156,7 +156,7 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
                         />
                         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-creamMuted">ml</span>
                       </label>
-                      <button type="button" onClick={() => saveEdit(log.id!)} aria-label="Guardar toma" className="flex h-11 w-11 items-center justify-center rounded-xl bg-golden text-charcoal">
+                      <button type="button" onClick={() => saveEdit(log.id!)} aria-label="Guardar toma" className="flex h-11 w-11 items-center justify-center rounded-xl bg-golden text-ink">
                         <Check size={18} strokeWidth={3} />
                       </button>
                     </>

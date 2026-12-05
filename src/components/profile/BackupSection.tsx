@@ -100,7 +100,7 @@ export function BackupSection() {
   return (
     <section className="card space-y-3 p-4" aria-label="Respaldo y Seguridad de Datos">
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <ShieldCheck size={20} className="text-golden" /> Respaldo y Seguridad de Datos
+        <ShieldCheck size={20} className="text-accent" /> Respaldo y Seguridad de Datos
       </h2>
       <p className="text-sm text-creamMuted">
         Tus datos viven en este celular. Cada 5 días KCALA guarda sola una copia acá mismo y, si un día la app aparece vacía, la recupera
@@ -122,7 +122,7 @@ export function BackupSection() {
       </button>
       <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={handlePick} />
       {message && (
-        <p role="status" className={`text-sm ${message.ok ? 'text-golden' : 'text-[#D97706]'}`}>
+        <p role="status" className={`text-sm ${message.ok ? 'text-accent' : 'text-caution-ink'}`}>
           {message.text}
         </p>
       )}
@@ -165,8 +165,8 @@ export function BackupSection() {
                 </li>
               ))}
             </ul>
-            <p className="flex gap-2 rounded-xl border border-[#D97706]/60 p-3 text-cream">
-              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[#D97706]" />
+            <p className="flex gap-2 rounded-xl bg-caution p-3 text-cream">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-caution-ink" />
               Los datos de este celular se reemplazan por los del respaldo{pending.backup.data.workoutLogs ? '' : ' (este respaldo no trae entrenos: los tuyos se conservan)'}. Tu API Key
               se mantiene.
             </p>

@@ -34,11 +34,11 @@ export function SwipeableFoodRow({ children, onSwipeLeft, onSwipeRight, label }:
     <div className="relative overflow-hidden" aria-label={label}>
       {/* Fondo revelado al deslizar */}
       <div className="absolute inset-0 flex items-stretch justify-between" aria-hidden>
-        <div className={`flex items-center gap-1.5 bg-golden pl-4 text-sm font-bold text-charcoal transition-opacity ${dx > 0 ? 'opacity-100' : 'opacity-0'}`} style={{ width: Math.max(0, dx) }}>
+        <div className={`flex items-center gap-1.5 bg-golden pl-4 text-sm font-bold text-ink transition-opacity ${dx > 0 ? 'opacity-100' : 'opacity-0'}`} style={{ width: Math.max(0, dx) }}>
           <PencilLine size={18} className="shrink-0" />
           {dx > 60 && <span className="truncate">Editar</span>}
         </div>
-        <div className={`flex items-center justify-end gap-1.5 bg-red-600 pr-4 text-sm font-bold text-white transition-opacity ${dx < 0 ? 'opacity-100' : 'opacity-0'}`} style={{ width: Math.max(0, -dx) }}>
+        <div className={`flex items-center justify-end gap-1.5 bg-avoid-ink pr-4 text-sm font-bold text-avoid transition-opacity ${dx < 0 ? 'opacity-100' : 'opacity-0'}`} style={{ width: Math.max(0, -dx) }}>
           {dx < -60 && <span className="truncate">Eliminar</span>}
           <Trash2 size={18} className="shrink-0" />
         </div>

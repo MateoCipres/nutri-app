@@ -160,7 +160,7 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
             P: {fmt(totals.totalProtein)}g · C: {fmt(totals.totalCarbs)}g · G: {fmt(totals.totalFat)}g
           </p>
           {servings > 1 && (
-            <p className="mt-1 text-sm font-semibold text-golden tabular-nums">
+            <p className="mt-1 text-sm font-semibold text-accent tabular-nums">
               1 porción: {perServing} kcal{cooked > 0 ? ` · ${Math.round(cooked / servings)} g` : ''}
             </p>
           )}
@@ -184,13 +184,13 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
           {ingredients.length === 0 ? (
             <p className="text-sm text-creamMuted">Todavía no agregaste ingredientes.</p>
           ) : (
-            <ul className="divide-y divide-line rounded-xl border border-line">
+            <ul className="divide-y divide-line rounded-xl bg-surface">
               {ingredients.map((ing, i) => (
                 <li key={`${ing.foodId}-${i}`} className="flex items-center gap-2 py-2 pl-3 pr-1">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <p className="break-words font-semibold leading-snug text-cream">{ing.foodName}</p>
-                      <p className="shrink-0 font-bold text-golden tabular-nums">{ing.calories} kcal</p>
+                      <p className="shrink-0 font-bold text-accent tabular-nums">{ing.calories} kcal</p>
                     </div>
                     <p className="text-xs text-creamMuted tabular-nums">
                       {ing.portionLabel} · P: {fmt(ing.protein)}g · C: {fmt(ing.carbs)}g · G: {fmt(ing.fat)}g
@@ -210,12 +210,12 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
           )}
         </div>
 
-        <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+        <fieldset className="space-y-3 rounded-2xl bg-surface p-3">
           <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Agregar ingrediente</legend>
           {food ? (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-golden/60 bg-surfaceHover px-3 py-2">
               <span className="min-w-0 break-words font-semibold text-cream">{food.name}</span>
-              <button type="button" className="min-h-[44px] shrink-0 px-2 text-sm font-semibold text-golden" onClick={() => setPickFoodId('')}>
+              <button type="button" className="min-h-[44px] shrink-0 px-2 text-sm font-semibold text-accent" onClick={() => setPickFoodId('')}>
                 Cambiar
               </button>
             </div>
@@ -231,9 +231,9 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
               <ul className="max-h-56 space-y-1.5 overflow-y-auto" aria-label="Resultados">
                 {pickResults.map((r) => (
                   <li key={r.key}>
-                    <button type="button" className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5 text-left text-sm text-cream" onClick={() => void choose(r.food)}>
+                    <button type="button" className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-surfaceHover px-3 py-1.5 text-left text-sm text-cream" onClick={() => void choose(r.food)}>
                       <span className="min-w-0 break-words">{r.name}</span>
-                      <Plus size={16} className="shrink-0 text-golden" />
+                      <Plus size={16} className="shrink-0 text-accent" />
                     </button>
                   </li>
                 ))}
@@ -307,7 +307,7 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
         </fieldset>
 
         {error && (
-          <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+          <p role="alert" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
             {error}
           </p>
         )}

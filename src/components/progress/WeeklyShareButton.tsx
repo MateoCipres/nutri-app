@@ -71,7 +71,7 @@ export function WeeklyShareButton() {
       <button type="button" className="btn-primary min-h-[52px] w-full text-base" onClick={generate} disabled={busy}>
         {busy ? <Loader2 size={20} className="animate-spin" /> : null} Compartir mi semana 📸
       </button>
-      {status && !preview && <p className="text-sm text-[#D97706]">{status}</p>}
+      {status && !preview && <p className="text-sm text-caution-ink">{status}</p>}
       <BottomSheet
         open={!!preview}
         title="Mi semana"
@@ -91,7 +91,7 @@ export function WeeklyShareButton() {
       >
         {preview && <img src={preview} alt="Tarjeta con el resumen de tu semana" className="mx-auto w-full max-w-[320px] rounded-2xl border border-line" />}
         {status && (
-          <p role="status" className="mt-3 text-center text-sm text-golden">
+          <p role="status" className="mt-3 text-center text-sm text-accent">
             {status}
           </p>
         )}

@@ -36,7 +36,7 @@ export function MedicationPills() {
     <div className="space-y-2">
       {late.map((i) => (
         <div key={`${i.medication.id}-${i.time}`} className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
-          <Pill size={16} className="shrink-0 text-golden" />
+          <Pill size={16} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate text-cream">
             {i.medication.name} · {i.time}
           </span>
@@ -85,7 +85,7 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
   const taken = items.filter((i) => i.status === 'tomado').length;
   if (items.length === 0)
     return (
-      <section className="card p-4" aria-label="Medicación de Hoy">
+      <section className="card py-4" aria-label="Medicación de Hoy">
         <h2 className="text-base font-bold text-cream">Medicación de Hoy 💊</h2>
         <div className="mt-2 space-y-2">
           <p className="text-sm text-creamMuted">No cargaste medicación. Si tu médico te indicó alguna, sumala para recibir los recordatorios.</p>
@@ -96,7 +96,7 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
       </section>
     );
   return (
-    <section className="card p-4" aria-label="Medicación de Hoy" data-med-collapsed={pending.length === 0 ? 'true' : 'false'}>
+    <section className="card py-4" aria-label="Medicación de Hoy" data-med-collapsed={pending.length === 0 ? 'true' : 'false'}>
       {pending.length > 0 && (
         <>
           <div className="flex items-center gap-2">
@@ -105,23 +105,23 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
               {marked.length}/{items.length}
             </span>
           </div>
-          <ul className="mt-2 space-y-2">
+          <ul className="kc-enter mt-1 divide-y divide-line">
             {pending.map((i) => {
               const soon = !i.late && toMin(i.time) - nowMin <= 60;
               const lock = medLock(i, items, nowMin);
               return (
-                <li key={`${i.medication.id}-${i.time}`} data-med-pending className={`rounded-2xl border p-3 ${i.late ? 'border-golden/70' : 'border-line'}`}>
+                <li key={`${i.medication.id}-${i.time}`} data-med-pending className={`py-3 ${i.late ? '-mx-3 rounded-2xl bg-golden/15 px-3' : ''}`}>
                   <div className="flex items-start gap-3">
                     <span className="w-16 shrink-0 text-xl font-extrabold text-cream tabular-nums">{i.time}</span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-lg font-bold text-cream">{i.medication.name}</p>
                       <p className="text-sm text-creamMuted">{i.medication.dose}</p>
                       {i.medication.instructions && <p className="text-sm text-creamMuted">{i.medication.instructions}</p>}
-                      <p className={`mt-1 text-sm font-bold ${i.late ? 'text-golden' : 'text-creamMuted'}`}>{i.late ? 'Pendiente · ya es la hora' : soon ? 'Pendiente · en menos de 1 h' : 'Pendiente'}</p>
+                      <p className={`mt-1 text-sm font-bold ${i.late ? 'text-accent' : 'text-creamMuted'}`}>{i.late ? 'Pendiente · ya es la hora' : soon ? 'Pendiente · en menos de 1 h' : 'Pendiente'}</p>
                     </div>
                   </div>
                   {lock ? (
-                    <p role="status" className="mt-2 rounded-xl border border-line px-3 py-2 text-sm font-semibold text-cream">
+                    <p role="status" className="mt-2 rounded-xl bg-surface px-3 py-2 text-sm font-semibold text-cream">
                       🔒 Ya marcaste {i.medication.name} a las {lock}. Para no anotarlo dos veces, esta toma se puede marcar en unos minutos.
                     </p>
                   ) : (
@@ -145,13 +145,13 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
           <span className="min-w-0 flex-1 break-words">
             💊 Medicación de hoy: {taken}/{items.length} {taken === 1 ? 'tomada' : 'tomadas'}
           </span>
-          <span className="shrink-0 text-golden underline decoration-dotted underline-offset-4">{open ? 'Ocultar' : 'Ver'}</span>
+          <span className="shrink-0 text-accent underline decoration-dotted underline-offset-4">{open ? 'Ocultar' : 'Ver'}</span>
         </button>
       )}
       {open && marked.length > 0 && (
-        <ul className="mt-1 space-y-2">
+        <ul className="kc-enter mt-1 divide-y divide-line">
           {marked.map((i) => (
-            <li key={`${i.medication.id}-${i.time}`} className="flex flex-wrap items-center gap-2 rounded-2xl border border-golden/40 bg-golden/5 p-3">
+            <li key={`${i.medication.id}-${i.time}`} className="flex flex-wrap items-center gap-2 py-2 opacity-65 transition-opacity duration-300 ease-soft">
               <span className="min-w-0 flex-1 break-words text-sm text-cream">
                 <span className="font-bold tabular-nums">{i.time}</span> {i.medication.name} · {i.status === 'tomado' ? `Tomado ✅ ${i.takenAt ?? ''}` : 'Omitido'}
               </span>
@@ -183,7 +183,7 @@ export function MedicationManager({ autoOpen = false, onAutoOpened, apiKey }: { 
   return (
     <section className="card space-y-3 p-4" aria-label="Mi medicación">
       <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
-        <Pill size={16} className="text-golden" /> Mi medicación
+        <Pill size={16} className="text-accent" /> Mi medicación
       </h2>
       {active.length === 0 && <p className="text-sm text-creamMuted">Todavía no cargaste medicamentos.</p>}
       <ul className="divide-y divide-line">
@@ -196,7 +196,7 @@ export function MedicationManager({ autoOpen = false, onAutoOpened, apiKey }: { 
                   {m.dose} · {m.times.join(', ')}
                 </span>
               </span>
-              {m.notify ? <Bell size={16} className="shrink-0 text-golden" aria-label="Con aviso" /> : <BellOff size={16} className="shrink-0 text-creamMuted" aria-label="Sin aviso" />}
+              {m.notify ? <Bell size={16} className="shrink-0 text-accent" aria-label="Con aviso" /> : <BellOff size={16} className="shrink-0 text-creamMuted" aria-label="Sin aviso" />}
             </button>
           </li>
         ))}
@@ -210,7 +210,7 @@ export function MedicationManager({ autoOpen = false, onAutoOpened, apiKey }: { 
         </button>
       )}
       {saved && (
-        <p role="status" className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
+        <p role="status" className="rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">
           {saved}. Se incluyen al compartir el plan con un familiar.
         </p>
       )}
@@ -341,7 +341,7 @@ function MedicationEditor({ value, onClose, onScan }: { value: Medication | 'new
             <span className="block text-sm font-semibold text-cream">Avisarme con una notificación</span>
             <span className="block text-xs text-creamMuted">Hasta 2 h después de cada horario, con KCALA abierta o en segundo plano.</span>
           </span>
-          <input type="checkbox" className="h-6 w-6 shrink-0 accent-[#F5B700]" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+          <input type="checkbox" className="h-6 w-6 shrink-0 accent-golden" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
         </label>
         {error && (
           <p role="alert" className="text-sm text-cream">

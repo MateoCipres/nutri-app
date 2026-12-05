@@ -130,7 +130,7 @@ function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: Nutri
   return (
     <BottomSheet open={open} title="Lista de compras (7 días)" onClose={onClose} footer={footer}>
       <div className="space-y-4">
-        <p role="note" className="rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm font-semibold leading-snug text-cream break-words">
+        <p role="note" className="rounded-xl bg-avoid px-3 py-2 text-sm font-semibold leading-snug text-cream break-words">
           ⛔ Comprá sólo lo de esta lista: es lo que pide la receta.{no.length ? ` No comprar: ${no.join(', ')}.` : ''}
         </p>
         <p className="text-sm text-creamMuted">
@@ -140,12 +140,12 @@ function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: Nutri
         {week && !items.length && <p className="text-sm text-creamMuted">Tu plan todavía no tiene alimentos cargados para comprar.</p>}
         {groups.map(([cat, list]) => (
           <section key={cat} aria-label={SHOPPING_CATEGORY_LABELS[cat]}>
-            <h3 className="text-xs font-bold uppercase tracking-wide text-golden">{SHOPPING_CATEGORY_LABELS[cat]}</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wide text-accent">{SHOPPING_CATEGORY_LABELS[cat]}</h3>
             <ul className="mt-1 divide-y divide-line">
               {list.map((i: ShoppingItem) => (
                 <li key={i.key}>
                   <label className="flex min-h-[48px] cursor-pointer items-center gap-3 py-1">
-                    <input type="checkbox" className="h-6 w-6 shrink-0 accent-[#F5B700]" checked={checked.has(i.key)} onChange={() => toggle(i.key)} />
+                    <input type="checkbox" className="h-6 w-6 shrink-0 accent-golden" checked={checked.has(i.key)} onChange={() => toggle(i.key)} />
                     <span className={`min-w-0 flex-1 break-words text-sm ${checked.has(i.key) ? 'text-creamMuted line-through' : 'text-cream'}`}>{i.food}</span>
                     <span className="shrink-0 text-sm font-semibold tabular-nums text-cream">{shoppingQuantity(i)}</span>
                   </label>
@@ -169,13 +169,13 @@ function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: Nutri
 // ---------------------------------------------------------------------------
 
 export const SAFETY_STYLE = {
-  permitido: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15', title: 'text-emerald-300' },
-  procesamiento: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
-  moderacion: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
-  prohibido: { emoji: '🔴', box: 'border-red-400 bg-red-500/15', title: 'text-red-300' },
-  'no-figura': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
+  permitido: { emoji: '🟢', box: 'border-safe-ink/25 bg-safe', title: 'text-safe-ink' },
+  procesamiento: { emoji: '🟠', box: 'border-warn-ink/25 bg-warn', title: 'text-warn-ink' },
+  moderacion: { emoji: '🟠', box: 'border-warn-ink/25 bg-warn', title: 'text-warn-ink' },
+  prohibido: { emoji: '🔴', box: 'border-avoid-ink/25 bg-avoid', title: 'text-avoid-ink' },
+  'no-figura': { emoji: '🟡', box: 'border-caution-ink/25 bg-caution', title: 'text-caution-ink' },
   /** Permitido, pero la cantidad pasa la porción por comida. */
-  excede: { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
+  excede: { emoji: '🟡', box: 'border-caution-ink/25 bg-caution', title: 'text-caution-ink' },
 } as const;
 
 /** Estilo de una parte: 🟡 si lo único que falla es la cantidad. */
@@ -228,47 +228,62 @@ export function SafetyCheckCard({ plan, today, fluidsMl }: { plan: NutritionistP
     else rec.start();
   };
   return (
-    <section className="card space-y-3 p-4" aria-label="¿Puede comer esto?">
+    <section className="card space-y-3 py-4" aria-label="¿Puede comer esto?">
       <h2 className="text-base font-bold text-cream">¿Puede comer esto? 🚦</h2>
-      <label className="relative block">
-        <span className="sr-only">Alimento, comida o frase</span>
-        <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
-        <input className="field pl-10" type="search" enterKeyHint="search" placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"' value={query} onChange={(e) => setQuery(e.target.value)} />
-      </label>
-      {(canListen() || audioRecordingSupported()) && (
-        <button type="button" disabled={hearing} className={`${listening ? 'btn-secondary border-red-400' : 'btn-secondary'} min-h-[52px] w-full text-base`} onClick={micTap}>
-          {listening ? '⏹️ Listo, ya pregunté' : hearing ? '✨ Entendiendo lo que dijiste…' : '🎙️ Preguntar hablando'}
-        </button>
-      )}
+      <div className="flex items-center gap-2">
+        <label className="relative block min-w-0 flex-1">
+          <span className="sr-only">Alimento, comida o frase</span>
+          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-creamMuted" />
+          <input
+            className="block min-h-[52px] w-full rounded-full border-0 bg-surface pl-11 pr-4 text-base text-cream outline-none transition placeholder:text-creamMuted focus:ring-2 focus:ring-golden/40"
+            type="search"
+            enterKeyHint="search"
+            placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"'
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        {(canListen() || audioRecordingSupported()) && (
+          <button
+            type="button"
+            disabled={hearing}
+            aria-label={listening ? 'Listo, ya pregunté' : hearing ? 'Entendiendo lo que dijiste' : 'Preguntar hablando'}
+            className={`press flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full text-xl ${listening ? 'bg-avoid text-avoid-ink' : 'bg-surface text-cream'}`}
+            onClick={micTap}
+          >
+            <span aria-hidden>{listening ? '⏹️' : hearing ? '✨' : '🎙️'}</span>
+          </button>
+        )}
+      </div>
       {recorder.recording && (
         <div className="flex items-center gap-2" role="status" aria-live="polite">
-          <p className="min-w-0 flex-1 text-lg font-bold text-red-300 tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>
+          <p className="min-w-0 flex-1 text-lg font-bold text-avoid-ink tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>
           <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[52px] min-w-[52px] shrink-0 items-center justify-center rounded-full border border-line text-xl font-bold text-creamMuted">
             ✕
           </button>
         </div>
       )}
       {rec.listening && (
-        <p role="status" className="text-lg font-bold text-red-300">
+        <p role="status" className="text-lg font-bold text-avoid-ink">
           🔴 Escuchando... hablá tranquila
         </p>
       )}
       {(recorder.error || rec.error || notice) && (
-        <p role="alert" className="text-sm font-semibold text-amber-200">
+        <p role="alert" className="text-sm font-semibold text-caution-ink">
           {recorder.error ?? rec.error ?? notice}
         </p>
       )}
       {!query.trim() && (
         <div className="flex flex-wrap gap-2" aria-label="Ejemplos">
           {SAFETY_EXAMPLES.map((ex) => (
-            <button key={ex} type="button" onClick={() => setQuery(ex)} className="min-h-[44px] rounded-full border border-white/15 bg-white/5 px-3 text-sm font-semibold text-cream">
+            <button key={ex} type="button" onClick={() => setQuery(ex)} className="min-h-[44px] rounded-full bg-surface px-3 text-sm font-semibold text-cream">
               {ex}
             </button>
           ))}
         </div>
       )}
       {health && (
-        <div role="alert" data-testid="health-reply" className={`rounded-xl border-2 px-3 py-3 text-base font-semibold text-cream ${health.light === 'rojo' ? 'border-red-400 bg-red-500/15' : 'border-amber-300 bg-amber-400/15'}`}>
+        <div role="alert" data-testid="health-reply" className={`rounded-2xl px-3 py-3 text-base font-semibold text-cream ${health.light === 'rojo' ? 'border-avoid-ink/25 bg-avoid' : 'border-caution-ink/25 bg-caution'}`}>
           <p className="break-words">{health.text}</p>
         </div>
       )}
@@ -277,7 +292,7 @@ export function SafetyCheckCard({ plan, today, fluidsMl }: { plan: NutritionistP
       {answer && !health && (
         <div className="space-y-2" data-testid="safety-answer">
           {answer.answers.map((a) => (
-            <div key={a.label} className="rounded-xl border border-line px-3 py-2 text-sm text-cream">
+            <div key={a.label} className="rounded-xl bg-surface px-3 py-2 text-sm text-cream">
               <p>
                 <span className="font-bold">Cantidad que indica el médico{answer.answers.length > 1 ? ` (${a.label})` : ''}: </span>
                 {a.portion}
@@ -307,7 +322,7 @@ export function PhraseResultView({ result }: { result: PhraseResult }) {
     const p = result.parts[0];
     const st = partStyle(p);
     return (
-      <div role="status" aria-live="polite" data-status={p.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
+      <div role="status" aria-live="polite" data-status={p.status} className={`rounded-2xl px-3 py-2 ${st.box}`}>
         <p className={`text-base font-extrabold ${st.title}`}>
           {st.emoji} {p.result.title}
         </p>
@@ -327,13 +342,13 @@ export function PhraseResultView({ result }: { result: PhraseResult }) {
   }
   const st = SAFETY_STYLE[result.status === 'moderacion' && result.title === OVER_PORTION_TITLE ? 'excede' : result.status];
   return (
-    <div role="status" aria-live="polite" data-status={result.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
+    <div role="status" aria-live="polite" data-status={result.status} className={`rounded-2xl px-3 py-2 ${st.box}`}>
       <p className={`text-base font-extrabold leading-snug ${st.title}`}>
         {st.emoji} {result.title}
       </p>
       <ul className="mt-2 space-y-2 text-sm text-cream" aria-label="Ingrediente por ingrediente">
         {result.parts.map((p) => (
-          <li key={p.text} data-part-status={p.status} className="break-words rounded-lg bg-black/20 px-2 py-1.5">
+          <li key={p.text} data-part-status={p.status} className="break-words rounded-lg bg-backdrop/5 px-2 py-1.5">
             <span className="font-bold">
               {partStyle(p).emoji} {p.label}
               {p.amount ? ` (${p.amount})` : ''}
@@ -367,7 +382,7 @@ export function SodiumBanner({ plan }: { plan: NutritionistPlan }) {
 export function RestrictionsBannerView({ model, expanded, onToggle }: { model: RestrictionsBanner; expanded: boolean; onToggle: () => void }) {
   const open = model.collapsible && expanded;
   return (
-    <div role="note" aria-label="Restricción de sal" className="rounded-xl border border-golden/60 bg-golden/10 px-3 py-2 text-sm font-semibold leading-snug text-cream" data-expanded={open ? 'true' : 'false'}>
+    <div role="note" aria-label="Restricción de sal" className="rounded-xl bg-golden/15 px-3 py-2 text-sm font-semibold leading-snug text-cream" data-expanded={open ? 'true' : 'false'}>
       {open ? (
         <ul id="restrictions-list" className="space-y-1 break-words">
           {model.rules.map((r, i) => (
@@ -380,7 +395,7 @@ export function RestrictionsBannerView({ model, expanded, onToggle }: { model: R
         </p>
       )}
       {model.collapsible && (
-        <button type="button" aria-expanded={open} aria-controls="restrictions-list" onClick={onToggle} className="-mb-1 min-h-[44px] text-sm font-bold text-golden underline decoration-dotted underline-offset-4">
+        <button type="button" aria-expanded={open} aria-controls="restrictions-list" onClick={onToggle} className="-mb-1 min-h-[44px] text-sm font-bold text-accent underline decoration-dotted underline-offset-4">
           {open ? 'Ver menos' : `Ver todas las reglas del médico (${model.rules.length})`}
         </button>
       )}
@@ -404,12 +419,12 @@ export function ToleranceControl({ date, dish }: { date: string; dish: PlanDish 
 
   if (log && !open) {
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-red-400/50 bg-red-500/10 px-3 py-1 text-sm text-cream">
+      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-avoid px-3 py-1 text-sm text-cream">
         <span className="min-w-0 flex-1 break-words">
           😣 {SYMPTOM_LABELS[log.symptom]}
           {log.note ? ` — ${log.note}` : ''}
         </span>
-        <button type="button" className="min-h-[44px] px-2 text-sm font-semibold text-golden" onClick={() => setOpen(true)}>
+        <button type="button" className="min-h-[44px] px-2 text-sm font-semibold text-accent" onClick={() => setOpen(true)}>
           Cambiar
         </button>
       </div>
@@ -423,7 +438,7 @@ export function ToleranceControl({ date, dish }: { date: string; dish: PlanDish 
     );
   }
   return (
-    <div className="mt-2 space-y-2 rounded-xl border border-line p-2" aria-label={`Tolerancia de ${dish.mealLabel}`}>
+    <div className="mt-2 space-y-2 rounded-xl bg-surface p-2" aria-label={`Tolerancia de ${dish.mealLabel}`}>
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Síntoma">
         {(Object.keys(SYMPTOM_LABELS) as ToleranceSymptom[]).map((s) => (
           <button key={s} type="button" role="radio" aria-checked={symptom === s} className={`chip min-h-[44px] ${symptom === s ? 'chip-on' : 'chip-off'}`} onClick={() => setSymptom(s)}>
@@ -517,12 +532,12 @@ function DoctorSummarySheet({ plan, onClose }: { plan: NutritionistPlan | null; 
       <div className="space-y-3">
         <div className="grid grid-cols-3 gap-1 rounded-xl bg-charcoal p-1" role="tablist" aria-label="Período del resumen">
           {RANGES.map((d) => (
-            <button key={d} type="button" role="tab" aria-selected={range === d} onClick={() => setRange(d)} className={`min-h-[44px] rounded-lg text-sm font-bold ${range === d ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}>
+            <button key={d} type="button" role="tab" aria-selected={range === d} onClick={() => setRange(d)} className={`min-h-[44px] rounded-lg text-sm font-bold ${range === d ? 'bg-golden text-ink' : 'text-creamMuted'}`}>
               {d} días
             </button>
           ))}
         </div>
-        <pre data-testid="doctor-summary" className="whitespace-pre-wrap break-words rounded-xl bg-white p-3 font-sans text-sm leading-relaxed text-neutral-900">
+        <pre data-testid="doctor-summary" className="whitespace-pre-wrap break-words rounded-xl bg-charcoal p-3 font-sans text-sm leading-relaxed text-ink">
           {text || 'Preparando…'}
         </pre>
         {status && (
@@ -566,8 +581,8 @@ export function GuideCard({ plan }: { plan: NutritionistPlan }) {
         </ol>
       ) : null}
       {personal.length > 0 && (
-        <div className="rounded-xl border border-golden/50 bg-golden/10 px-3 py-2">
-          <p className="text-xs font-bold uppercase tracking-wide text-golden">Tus indicaciones personales</p>
+        <div className="rounded-xl bg-golden/15 px-3 py-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-accent">Tus indicaciones personales</p>
           <ul className="mt-1 space-y-0.5 text-sm text-cream">
             {personal.map((x) => (
               <li key={x} className="break-words">
@@ -580,7 +595,7 @@ export function GuideCard({ plan }: { plan: NutritionistPlan }) {
       {plan.proteinPortion && <p className="break-words text-sm text-cream">🍗 Porción de proteína: {plan.proteinPortion}</p>}
       {seasonings.length > 0 && <p className="break-words text-sm text-cream">🌿 Condimentos permitidos: {seasonings.join(', ')}</p>}
       {guide.length > 0 && (
-        <div className="rounded-xl border border-line">
+        <div className="rounded-xl bg-surface">
           <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3 text-left text-sm font-bold text-cream">
             Ver tabla por grupos ({guide.length})<span className="text-creamMuted">{open ? '▲' : '▼'}</span>
           </button>

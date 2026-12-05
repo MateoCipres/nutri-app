@@ -68,7 +68,7 @@ export function VisualPortionsPanel({ date, stage, stageLabel, time, onDone }: V
                     {p.estimate ? ' (estimación)' : ''}
                   </span>
                 </span>
-                <span className="shrink-0 text-sm font-bold text-golden tabular-nums">{p.calories} kcal</span>
+                <span className="shrink-0 text-sm font-bold text-accent tabular-nums">{p.calories} kcal</span>
               </button>
             </li>
           );
@@ -82,7 +82,7 @@ export function VisualPortionsPanel({ date, stage, stageLabel, time, onDone }: V
   return (
     <div className="space-y-4">
       {selected && s && (
-        <div className="sticky top-0 z-10 space-y-2 rounded-2xl border border-golden bg-surface p-3 shadow-lg shadow-black/40">
+        <div className="sticky top-0 z-10 space-y-2 rounded-2xl border border-golden bg-surface p-3 shadow-lg shadow-backdrop/15">
           <p className="text-sm font-semibold text-cream">{selected.label}</p>
           <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Cantidad">
             {VISUAL_MULTIPLIERS.map((m) => (

@@ -81,7 +81,7 @@ export function ReceivePlanPanel({ onImported }: { onImported: (r: ReceivedPlan)
       </button>
       {scanning && (
         <div className="space-y-2">
-          <div id={QR_READER_ID} className="aspect-square w-full overflow-hidden rounded-xl bg-black" />
+          <div id={QR_READER_ID} className="aspect-square w-full overflow-hidden rounded-xl bg-ink" />
           <p className="text-center text-xs text-creamMuted">Apuntá al QR que tiene tu familiar en su pantalla, bien cerca y derecho.</p>
         </div>
       )}
@@ -118,11 +118,11 @@ export function ReceivePlanPanel({ onImported }: { onImported: (r: ReceivedPlan)
       />
       {busy && (
         <p role="status" className="flex items-center justify-center gap-2 text-sm text-cream">
-          <Loader2 size={18} className="animate-spin text-golden" /> Cargando el plan…
+          <Loader2 size={18} className="animate-spin text-accent" /> Cargando el plan…
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+        <p role="alert" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
           {error}
         </p>
       )}

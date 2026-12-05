@@ -110,7 +110,7 @@ function WeeklySummarySheet({ clinical, plan, kcalGoal, onClose }: { clinical: b
           <MoodBlock s={summary} />
           <ActivityBlock s={summary} />
           {status && (
-            <p role="status" className="text-center text-sm font-semibold text-golden">
+            <p role="status" className="text-center text-sm font-semibold text-accent">
               {status}
             </p>
           )}
@@ -125,7 +125,7 @@ const dec = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 1 
 
 function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-surfaceHover p-3">
+    <div className="min-w-0 rounded-xl bg-surfaceHover p-3">
       <p className="text-xs font-semibold text-creamMuted">{label}</p>
       <p className="break-words text-lg font-bold text-cream tabular-nums">{value}</p>
       {detail && <p className="break-words text-xs text-creamMuted">{detail}</p>}
@@ -136,7 +136,7 @@ function Tile({ label, value, detail }: { label: string; value: string; detail?:
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-bold uppercase tracking-wide text-golden">{title}</h3>
+      <h3 className="text-sm font-bold uppercase tracking-wide text-accent">{title}</h3>
       {children}
     </section>
   );

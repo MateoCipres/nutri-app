@@ -17,9 +17,9 @@ export function WelcomeCard({ onAddMeal, onAddWater, onPrescribed }: { onAddMeal
         )}
       </div>
       {onPrescribed && (
-        <button type="button" className="flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-line px-3 text-left text-sm text-creamMuted" onClick={onPrescribed}>
-          <Stethoscope size={16} className="shrink-0 text-golden" />
-          <span>¿Seguís una dieta indicada por tu médico? <span className="font-semibold text-golden">Modo Dieta Recetada 📋</span></span>
+        <button type="button" className="flex min-h-[44px] w-full items-center gap-2 rounded-xl bg-surface px-3 text-left text-sm text-creamMuted" onClick={onPrescribed}>
+          <Stethoscope size={16} className="shrink-0 text-accent" />
+          <span>¿Seguís una dieta indicada por tu médico? <span className="font-semibold text-accent">Modo Dieta Recetada 📋</span></span>
         </button>
       )}
     </section>

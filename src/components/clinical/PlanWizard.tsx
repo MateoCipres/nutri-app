@@ -142,11 +142,11 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved, onImported
                 </button>
               </>
             ) : (
-              <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
+              <p className="rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">
                 ¿Un familiar te mandó tu plan? Importalo acá: <span className="font-bold">no hace falta ninguna clave</span> ni internet. Si no, cargalo a mano.
               </p>
             )}
-            <div className="space-y-2 rounded-2xl border border-line p-3">
+            <div className="space-y-2 rounded-2xl bg-surface p-3">
               <h3 className="text-sm font-bold text-cream">¿Te lo mandó un familiar?</h3>
               <ReceivePlanPanel
                 onImported={(r) => {
@@ -179,7 +179,7 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved, onImported
 
         {step === 'loading' && (
           <div className="flex flex-col items-center gap-3 py-10 text-center" role="status">
-            <Loader2 size={32} className="animate-spin text-golden" />
+            <Loader2 size={32} className="animate-spin text-accent" />
             <p className="text-sm text-cream">Leyendo el plan…</p>
             <p className="text-xs text-creamMuted">Puede tardar unos segundos.</p>
           </div>
@@ -187,9 +187,9 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved, onImported
 
         {step === 'review' && draft && (
           <>
-            <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">Revisá y corregí todo antes de confirmar: es lo que vas a seguir cada día.</p>
+            <p className="rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">Revisá y corregí todo antes de confirmar: es lo que vas a seguir cada día.</p>
             {notice && (
-              <p role="status" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+              <p role="status" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
                 {notice}
               </p>
             )}
@@ -199,15 +199,15 @@ export function PlanWizard({ open, apiKey, initial, onClose, onSaved, onImported
 
         {step === 'done' && saved && (
           <>
-            <p className="flex items-start gap-2 rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">
-              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-golden" /> Plan guardado. ¿Se lo querés mandar listo a un familiar?
+            <p className="flex items-start gap-2 rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-accent" /> Plan guardado. ¿Se lo querés mandar listo a un familiar?
             </p>
             <ClinicalShareActions plan={saved} />
           </>
         )}
 
         {error && (
-          <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+          <p role="alert" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
             {error}
           </p>
         )}
@@ -248,7 +248,7 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
         <input className="field" value={p.diagnosis ?? ''} onChange={(e) => set({ diagnosis: e.target.value || undefined })} placeholder="Ej. Hipertensión" />
       </label>
 
-      <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+      <fieldset className="space-y-3 rounded-2xl bg-surface p-3">
         <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Topes diarios</legend>
         <div className="grid grid-cols-2 gap-2">
           <label className="block min-w-0">
@@ -276,7 +276,7 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
               type="button"
               role="radio"
               aria-checked={fluidType === t}
-              className={`min-h-[44px] rounded-lg px-1 text-sm font-bold ${fluidType === t ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              className={`min-h-[44px] rounded-lg px-1 text-sm font-bold ${fluidType === t ? 'bg-golden text-ink' : 'text-creamMuted'}`}
               onClick={() => {
                 const ml = fluidGoal(p)?.ml;
                 set(t === 'min' ? { minLiquidsMl: ml, maxLiquidsMl: undefined, fluidTargetType: 'min' } : { maxLiquidsMl: ml, minLiquidsMl: undefined, fluidTargetType: 'max' });
@@ -289,7 +289,7 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
         {p.personal?.liquidsText && <p className="break-words text-xs text-creamMuted">La receta dice: “{p.personal.liquidsText}”.</p>}
         <label className="flex min-h-[44px] items-center justify-between gap-3">
           <span className="text-sm font-semibold text-cream">Sin sal agregada</span>
-          <input type="checkbox" className="h-6 w-6 accent-[#F5B700]" checked={p.noAddedSalt} onChange={(e) => set({ noAddedSalt: e.target.checked })} />
+          <input type="checkbox" className="h-6 w-6 accent-golden" checked={p.noAddedSalt} onChange={(e) => set({ noAddedSalt: e.target.checked })} />
         </label>
         <div>
           <span className="field-label">Cocción permitida (ninguna marcada = sin límite)</span>
@@ -315,11 +315,11 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
         </div>
       </fieldset>
 
-      <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+      <fieldset className="space-y-2 rounded-2xl bg-surface p-3">
         <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Alimentos prohibidos ({p.prohibited.length})</legend>
         <div className="flex flex-wrap gap-2">
           {p.prohibited.map((t) => (
-            <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 pl-3 pr-1 text-sm text-cream">
+            <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-avoid pl-3 pr-1 text-sm text-cream">
               {t}
               <button type="button" aria-label={`Quitar ${t}`} className="flex h-8 w-8 items-center justify-center rounded-full text-creamMuted" onClick={() => set({ prohibited: p.prohibited.filter((x) => x !== t) })}>
                 <X size={14} />
@@ -359,7 +359,7 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
       <ProcessingEditor value={p.processingRules ?? []} onChange={(v) => set({ processingRules: v.length ? v : undefined })} />
 
       {p.meals.map((m, i) => (
-        <fieldset key={m.id} className="space-y-2 rounded-2xl border border-line p-3">
+        <fieldset key={m.id} className="space-y-2 rounded-2xl bg-surface p-3">
           <legend className="sr-only">{m.label}</legend>
           <div className="grid grid-cols-[1fr_96px_44px] gap-2">
             <input aria-label="Nombre de la comida" className="field min-w-0 font-bold" value={m.label} onChange={(e) => setMeal(i, { label: e.target.value })} />
@@ -476,13 +476,13 @@ function AllowedList({
     setText('');
   };
   return (
-    <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+    <fieldset className="space-y-2 rounded-2xl bg-surface p-3">
       <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">
         {legend} ({value.length})
       </legend>
       <div className="flex flex-wrap gap-2">
         {value.map((t) => (
-          <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-golden/40 bg-golden/10 pl-3 pr-1 text-sm text-cream">
+          <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-golden/15 pl-3 pr-1 text-sm text-cream">
             {t}
             <button type="button" aria-label={`Quitar ${t}`} className="flex h-8 w-8 items-center justify-center rounded-full text-creamMuted" onClick={() => onChange(value.filter((x) => x !== t))}>
               <X size={14} />
@@ -523,7 +523,7 @@ function SubstitutionsEditor({ value, onChange }: { value: AuthorizedSubstitutio
   };
   const g = (n?: number, ml?: number) => (ml ? ` ${ml} ml` : n ? ` ${n} g` : '');
   return (
-    <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+    <fieldset className="space-y-2 rounded-2xl bg-surface p-3">
       <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Reemplazos autorizados ({value.length})</legend>
       <p className="text-xs text-creamMuted">Sólo los que escribió tu profesional (ej. "100 g de pollo = 100 g de merluza").</p>
       {value.length > 0 && (
@@ -576,7 +576,7 @@ const AVOID: { m: CookingMethod; label: string }[] = [
 function ProcessingEditor({ value, onChange }: { value: ProcessingRule[]; onChange: (v: ProcessingRule[]) => void }) {
   const update = (k: number, patch: Partial<ProcessingRule>) => onChange(value.map((r, i) => (i === k ? { ...r, ...patch } : r)));
   return (
-    <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+    <fieldset className="space-y-3 rounded-2xl bg-surface p-3">
       <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Procesamiento especial ({value.length})</legend>
       <p className="text-xs text-creamMuted">Sólo si tu médico lo indica (ej. dieta renal: pelar, cortar chico, hervir y tirar el agua de cocción).</p>
       {value.map((r, k) => (
@@ -656,7 +656,7 @@ function GuideReview({ plan, onChange }: { plan: NutritionistPlan; onChange: (pa
     </span>
   );
   return (
-    <fieldset className="space-y-3 rounded-2xl border border-line p-3">
+    <fieldset className="space-y-3 rounded-2xl bg-surface p-3">
       <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Guía por grupos ({guide.length})</legend>
       <p className="text-xs text-creamMuted">🟢 Mejor elección arma tus platos. 🟠 Con moderación y 🔴 Limitar o evitar quedan fuera.</p>
       {guide.map((g, k) => (
@@ -664,13 +664,13 @@ function GuideReview({ plan, onChange }: { plan: NutritionistPlan; onChange: (pa
           <p className="text-sm font-bold text-cream">{g.group}</p>
           <div className="flex flex-wrap gap-1.5">
             {g.allowed.map((a) =>
-              chip(`🟢 ${a}`, () => setGroup(k, { ...g, allowed: g.allowed.filter((x) => x !== a) }, { allowed: without(plan.allowed ?? [], a) }), 'border-emerald-400/50 bg-emerald-500/10'),
+              chip(`🟢 ${a}`, () => setGroup(k, { ...g, allowed: g.allowed.filter((x) => x !== a) }, { allowed: without(plan.allowed ?? [], a) }), 'border-safe-ink/25 bg-safe'),
             )}
             {g.conditionalOrModeration.map((m) =>
-              chip(`🟠 ${m.food}${m.condition ? `: ${m.condition}` : ''}`, () => setGroup(k, { ...g, conditionalOrModeration: g.conditionalOrModeration.filter((x) => x !== m) }), 'border-orange-400/50 bg-orange-500/10'),
+              chip(`🟠 ${m.food}${m.condition ? `: ${m.condition}` : ''}`, () => setGroup(k, { ...g, conditionalOrModeration: g.conditionalOrModeration.filter((x) => x !== m) }), 'border-warn-ink/25 bg-warn'),
             )}
             {g.avoid.map((a) =>
-              chip(`🔴 ${a.food}${a.reason ? ` (${a.reason})` : ''}`, () => setGroup(k, { ...g, avoid: g.avoid.filter((x) => x !== a) }, { prohibited: without(plan.prohibited, a.food) }), 'border-red-500/40 bg-red-500/10'),
+              chip(`🔴 ${a.food}${a.reason ? ` (${a.reason})` : ''}`, () => setGroup(k, { ...g, avoid: g.avoid.filter((x) => x !== a) }, { prohibited: without(plan.prohibited, a.food) }), 'border-avoid-ink/25 bg-avoid'),
             )}
           </div>
         </div>
@@ -678,7 +678,7 @@ function GuideReview({ plan, onChange }: { plan: NutritionistPlan; onChange: (pa
       {hasModeration && (
         <label className="flex min-h-[44px] items-center justify-between gap-3">
           <span className="text-sm font-semibold text-cream">Sumar a los platos lo "Con moderación" (con su condición)</span>
-          <input type="checkbox" className="h-6 w-6 shrink-0 accent-[#F5B700]" checked={!!plan.includeModeration} onChange={(e) => onChange({ includeModeration: e.target.checked || undefined })} />
+          <input type="checkbox" className="h-6 w-6 shrink-0 accent-golden" checked={!!plan.includeModeration} onChange={(e) => onChange({ includeModeration: e.target.checked || undefined })} />
         </label>
       )}
     </fieldset>

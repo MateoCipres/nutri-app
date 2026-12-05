@@ -190,7 +190,7 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
             mineral con su cantidad.
           </p>
           {busy ? (
-            <div className="flex min-h-[120px] flex-col items-center justify-center gap-3 rounded-2xl border border-line text-golden" role="status">
+            <div className="flex min-h-[120px] flex-col items-center justify-center gap-3 rounded-2xl bg-surface text-accent" role="status">
               <Loader2 size={32} className="animate-spin" />
               <p className="text-sm text-cream">{progress || 'Procesando…'}</p>
             </div>
@@ -207,14 +207,14 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
               </button>
             </>
           )}
-          {error && <p className="rounded-xl border border-[#D97706]/60 p-3 text-sm text-cream">{error}</p>}
+          {error && <p className="rounded-xl border border-caution-ink/25 p-3 text-sm text-cream">{error}</p>}
           <p className="text-xs text-creamMuted">Lectura: {apiKey ? 'Gemini (IA) con respaldo offline' : 'lector offline (Tesseract)'}.</p>
         </div>
       )}
 
       {step === 'review' && (
         <div className="space-y-4">
-          {notice && <p className="rounded-xl border border-[#D97706]/60 p-3 text-sm text-cream">{notice}</p>}
+          {notice && <p className="rounded-xl border border-caution-ink/25 p-3 text-sm text-cream">{notice}</p>}
 
           <label className="block">
             <span className="field-label">Nombre</span>
@@ -260,7 +260,7 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
             </label>
           </div>
 
-          <fieldset className="rounded-2xl border border-line p-3">
+          <fieldset className="rounded-2xl bg-surface p-3">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Stock del envase (opcional)</legend>
             <div className="grid grid-cols-2 gap-2">
               <label className="min-w-0">
@@ -293,7 +293,7 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
             </p>
           </fieldset>
 
-          <fieldset className="rounded-2xl border border-line p-3">
+          <fieldset className="rounded-2xl bg-surface p-3">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Macros por dosis (opcional)</legend>
             <div className="grid grid-cols-4 gap-2">
               {(
@@ -313,7 +313,7 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
             <label className={`mt-3 flex min-h-[44px] items-center gap-3 text-sm ${hasMacros ? 'text-cream' : 'text-creamMuted'}`}>
               <input
                 type="checkbox"
-                className="h-6 w-6 shrink-0 accent-[#F5B700]"
+                className="h-6 w-6 shrink-0 accent-golden"
                 disabled={!hasMacros}
                 checked={hasMacros && form.addMacrosToDiary}
                 onChange={(e) => set('addMacrosToDiary', e.target.checked)}
@@ -322,7 +322,7 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
             </label>
           </fieldset>
 
-          <fieldset className="space-y-2 rounded-2xl border border-line p-3">
+          <fieldset className="space-y-2 rounded-2xl bg-surface p-3">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Vitaminas, minerales y activos</legend>
             {form.ingredients.length === 0 && <p className="text-sm text-creamMuted">Sin ingredientes cargados.</p>}
             {form.ingredients.map((ing, idx) => (

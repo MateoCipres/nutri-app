@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { createTapGuard } from '../../utils/tapGuard';
 import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, Plus, RefreshCw, Undo2, UtensilsCrossed } from 'lucide-react';
@@ -25,32 +25,26 @@ interface ClinicalTodayProps {
   plan: NutritionistPlan | null;
   onLoadPlan: () => void;
   onManageMeds: () => void;
-  /** v12: acceso al Asistente, debajo del título. */
-  topSlot?: ReactNode;
   /** Recibir un plan nuevo de un familiar (QR, código o archivo). */
   onReceivePlan?: () => void;
 }
 
 /** Hoy en modo Dieta Recetada: medicación, plan del día, topes y bienestar. */
-export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan, topSlot }: ClinicalTodayProps) {
+export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan }: ClinicalTodayProps) {
   const today = toDateKey();
   const raw = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
   const longDate = raw.charAt(0).toUpperCase() + raw.slice(1);
   return (
     <UndoProvider>
-      <div className="clinical-today space-y-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-cream">Hoy</h1>
-          <p className="text-sm text-creamMuted">{longDate}</p>
-        </div>
-        {topSlot}
-        <NowCard plan={plan} date={today} />
-        <MedicationTodayCard onManage={onManageMeds} />
+      <h1 className="sr-only">Hoy, {longDate}</h1>
+      <div className="clinical-today space-y-5">
         {plan ? (
           <>
             <LimitsCard plan={plan} date={today} />
+            <NowCard plan={plan} date={today} />
             <TodaySafetyCheck plan={plan} date={today} />
             <SodiumBanner plan={plan} />
+            <MedicationTodayCard onManage={onManageMeds} />
             <PlanTodayCard plan={plan} date={today} />
             <BalancePanel plan={plan} date={today} />
             {onReceivePlan && (
@@ -60,9 +54,12 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan, t
             )}
           </>
         ) : (
+          <>
+          <NowCard plan={plan} date={today} />
+          <MedicationTodayCard onManage={onManageMeds} />
           <section className="card space-y-3 p-4">
             <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-              <ClipboardList size={20} className="text-golden" /> Tu plan del día
+              <ClipboardList size={20} className="text-accent" /> Tu plan del día
             </h2>
             <p className="text-sm text-creamMuted">Cargá la indicación de tu médico o nutricionista y KCALA arma cada día un menú con esos gramos exactos.</p>
             <button type="button" className="btn-primary w-full" onClick={onLoadPlan}>
@@ -74,6 +71,7 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan, t
               </button>
             )}
           </section>
+          </>
         )}
         <WellbeingCard date={today} />
         <ClinicalDisclaimer />
@@ -106,8 +104,8 @@ function NowCard({ plan, date }: { plan: NutritionistPlan | null; date: string }
   const nextMed = med.items.find((i) => i.status === 'pendiente' && !i.late);
   if (!lateMed && !dish && !nextMed && !med.items.length && !plan) return null;
   return (
-    <section className="card border-2 border-golden/70 p-4" aria-label="Lo que toca ahora">
-      <h2 className="text-lg font-extrabold text-golden">Lo que toca ahora</h2>
+    <section className="card card-action !bg-golden/15 p-4" aria-label="Lo que toca ahora">
+      <h2 className="text-lg font-extrabold text-accent">Lo que toca ahora</h2>
       {lateMed ? (
         <>
           <p className="mt-1 break-words text-xl font-bold text-cream">
@@ -198,7 +196,7 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
   };
 
   return (
-    <section className="card p-4" aria-label="Plan del día">
+    <section className="card py-4" aria-label="Plan del día">
       <div className="flex items-baseline gap-2">
         <h2 className="flex-1 text-base font-bold text-cream">Tu plan de hoy</h2>
         <span className="text-sm text-creamMuted tabular-nums">
@@ -212,7 +210,7 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
       <button type="button" className="btn-secondary mt-2 min-h-[52px] w-full" onClick={() => setAdding({})}>
         <Plus size={18} /> Agregar alimento / comida libre
       </button>
-      <ul className="mt-3 space-y-3">
+      <ul className="kc-enter mt-2 divide-y divide-line">
         {day.dishes.map((d) => (
           <DishCard
             key={d.mealId}
@@ -279,14 +277,14 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
           />
         ))}
         {extras.some((e) => e.mealId === EXTRA_MEAL.id) && (
-          <li className="rounded-2xl border border-line p-3" data-meal="extra">
-            <p className="text-xs font-bold uppercase tracking-wide text-golden">Extra (fuera de las comidas)</p>
+          <li className="py-4" data-meal="extra">
+            <p className="text-xs font-bold uppercase tracking-wide text-accent">Extra (fuera de las comidas)</p>
             <ExtrasList extras={extras.filter((e) => e.mealId === EXTRA_MEAL.id)} />
           </li>
         )}
       </ul>
       {canAddSnack && (
-        <button type="button" className="mt-3 min-h-[44px] text-sm font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => void setPlanSnack(plan.id!, true)}>
+        <button type="button" className="mt-3 min-h-[44px] text-sm font-semibold text-accent underline decoration-dotted underline-offset-4" onClick={() => void setPlanSnack(plan.id!, true)}>
           + Sumar colación de media mañana
         </button>
       )}
@@ -325,8 +323,8 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
   const skipped = !!dish.skipped;
   const shortLabel = dish.mealLabel.replace(/\s*\(.*\)/, '');
   return (
-    <li className={`rounded-2xl border p-3 ${done ? 'border-golden/40 bg-golden/5' : 'border-line'}`} data-meal={dish.mealId}>
-      <p className="text-xs font-bold uppercase tracking-wide text-golden">
+    <li className={`py-4 transition-opacity duration-300 ease-soft ${done ? 'opacity-65' : ''}`} data-meal={dish.mealId}>
+      <p className="text-xs font-bold uppercase tracking-wide text-accent">
         {dish.mealLabel}
         {dish.time && <span className="font-semibold text-creamMuted"> · {dish.time}</span>}
         {dish.optional && <span className="font-semibold normal-case text-creamMuted"> · opcional</span>}
@@ -334,7 +332,7 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
       {skipped ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <p className="flex-1 text-sm text-creamMuted">Hoy no hiciste colación (no cuenta para tu cumplimiento).</p>
-          <button type="button" disabled={busy} className="min-h-[44px] text-sm font-semibold text-golden" onClick={onSkip}>
+          <button type="button" disabled={busy} className="min-h-[44px] text-sm font-semibold text-accent" onClick={onSkip}>
             <Undo2 size={14} className="inline" /> deshacer
           </button>
         </div>
@@ -342,7 +340,7 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
         <>
           <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>
             {dish.name}
-            {dish.custom && <span className="ml-1 text-xs font-semibold text-golden">· armada por vos</span>}
+            {dish.custom && <span className="ml-1 text-xs font-semibold text-accent">· armada por vos</span>}
           </p>
           {dish.items.length > 0 ? (
             <>
@@ -357,14 +355,14 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
               type="button"
               disabled={busy}
               onClick={onRepeat.run}
-              className="mt-2 inline-flex min-h-[44px] items-center rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
+              className="mt-2 inline-flex min-h-[44px] items-center press rounded-xl bg-golden/15 px-3 text-sm font-bold text-accent disabled:opacity-50"
             >
               {onRepeat.label}
             </button>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             {done ? (
-              <button type="button" disabled={busy} className="col-span-2 inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-golden" onClick={onEat}>
+              <button type="button" disabled={busy} className="col-span-2 inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-accent" onClick={onEat}>
                 <Check size={18} /> Comido a las {dish.eatenAt} · <Undo2 size={14} /> deshacer
               </button>
             ) : (
@@ -422,7 +420,7 @@ function SubstitutableIngredients({ plan, date, dish }: { plan: NutritionistPlan
             <div className="flex justify-between gap-2 tabular-nums">
               <span className="min-w-0 break-words">
                 {i.food}
-                {i.substitutedFrom && <span className="text-xs text-golden"> (equivalente de {i.substitutedFrom.food})</span>}
+                {i.substitutedFrom && <span className="text-xs text-accent"> (equivalente de {i.substitutedFrom.food})</span>}
               </span>
               <span className="max-w-[50%] shrink-0 text-right font-semibold text-cream">{amount(i, plan.proteinPortion)}</span>
             </div>
@@ -430,7 +428,7 @@ function SubstitutableIngredients({ plan, date, dish }: { plan: NutritionistPlan
               <button
                 type="button"
                 aria-expanded={open === k}
-                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-golden"
+                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-accent"
                 onClick={() => setOpen(open === k ? null : k)}
               >
                 <ArrowLeftRight size={14} /> Cambiar por equivalente del médico
@@ -502,27 +500,33 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
     const id = await db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind: k });
     offer(`Sumaste ${name} (${n} ml).`, () => db.waterLogs.delete(id));
   };
-  const bar = reached ? 'bg-emerald-400' : level === 'tope' ? 'bg-red-500' : level === 'cerca' ? 'bg-[#D97706]' : 'bg-golden';
+  const atCap = !!goal && !isMin && level === 'tope';
+  const bar = reached ? 'bg-safe-ink' : atCap ? 'bg-limit' : 'bg-golden';
+  const status = !goal ? 'Sin tope indicado' : isMin ? (reached ? 'Meta cumplida' : `Faltan ${target - ml} ml`) : ml > target ? `Te pasaste ${ml - target} ml` : `Restan ${target - ml} ml`;
   return (
-    <section className="card space-y-3 p-4" aria-label="Líquidos del día" data-fluid-type={goal?.type ?? 'none'}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <h2 className="flex items-center gap-1.5 text-base font-bold text-cream">
-          <Droplet size={18} className="text-golden" /> Líquidos del día
-        </h2>
-        <span className={`text-sm tabular-nums ${level === 'ok' ? 'text-creamMuted' : 'font-bold text-amber-300'}`}>
-          {goal ? `${ml} / ${target} ml ${isMin ? 'mínimo' : 'máx.'}` : `${ml} ml hoy`}
+    <section className="space-y-3 pt-1" aria-label="Líquidos del día" data-fluid-type={goal?.type ?? 'none'}>
+      <h2 className="sr-only">Líquidos del día</h2>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-creamMuted">
+          <Droplet size={13} aria-hidden /> Líquidos diarios
         </span>
+        <span className={`text-xs font-semibold tabular-nums ${atCap ? 'text-avoid-ink' : 'text-accent'}`}>{status}</span>
       </div>
+      <p className="flex items-baseline gap-1.5 tabular-nums">
+        <span className="text-[42px] font-bold leading-none tracking-tight text-cream">{ml}</span>
+        <span className="text-sm text-creamMuted">{goal ? ` / ${target} ml ${isMin ? 'mínimo' : 'máx.'}` : ' ml hoy'}</span>
+      </p>
       {goal && (
-        <div className="h-3 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={target} aria-label={isMin ? 'Meta mínima de líquidos' : 'Tope de líquidos'}>
-          <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.min(100, (ml / target) * 100)}%` }} />
+        <div className="h-1.5 overflow-hidden rounded-full bg-track" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={target} aria-label={isMin ? 'Meta mínima de líquidos' : 'Tope de líquidos'}>
+          <div className={`kc-bar h-full w-full rounded-full ${bar}`} style={{ transform: `scaleX(${Math.min(1, ml / target)})` }} />
         </div>
       )}
+      <ClinicalStrip plan={plan} date={date} />
       {!goal ? (
         <p className="text-xs text-creamMuted">Tu plan no tiene un tope de líquidos escrito. Anotalos igual para que el médico los vea.</p>
       ) : isMin ? (
         reached ? (
-          <p role="status" className="rounded-xl border border-emerald-400 bg-emerald-500/15 px-3 py-2 text-sm font-bold text-cream">
+          <p role="status" className="rounded-2xl bg-safe px-3 py-2 text-sm font-bold text-safe-ink">
             ✅ Llegaste a tu mínimo de líquidos del día ({target} ml), como indicó tu médico.
           </p>
         ) : (
@@ -531,20 +535,27 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
           </p>
         )
       ) : level === 'tope' ? (
-        <p role="alert" className="rounded-xl border border-red-400 bg-red-500/15 px-3 py-2 text-sm font-bold text-cream">
+        <p role="alert" className="rounded-2xl bg-avoid px-3 py-2 text-sm font-bold text-avoid-ink">
           🚫 Llegaste al tope de líquidos que indicó tu profesional{ml > target ? ` (te pasaste ${ml - target} ml)` : ''}. No tomes más hoy sin consultarlo.
         </p>
       ) : level === 'cerca' ? (
-        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-400/15 px-3 py-2 text-sm font-bold text-cream">
+        <p role="alert" className="rounded-2xl bg-caution px-3 py-2 text-sm font-bold text-caution-ink">
           ⚠️ Estás cerca del tope: te quedan {target - ml} ml para todo el día.
         </p>
       ) : (
         <p className="text-xs text-creamMuted">Te quedan {target - ml} ml. Cuenta agua, mate, té, infusiones y caldos{fromMeals ? ` (incluye ${fromMeals} ml de comidas del plan)` : ''}.</p>
       )}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="flex gap-2" aria-label="Sumar líquido en un toque" role="group">
         {QUICK_FLUIDS.map((f) => (
-          <button key={f.label} type="button" className="btn-secondary min-h-[56px] flex-col gap-0 px-1 text-base leading-tight" onClick={() => void add(f.ml, f.kind, f.name)}>
-            {f.label}
+          <button
+            key={f.label}
+            type="button"
+            title={atCap ? 'Llegaste al tope: anotalo sólo si ya lo tomaste' : undefined}
+            className={`press inline-flex min-h-[48px] min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-1.5 text-[15px] font-semibold tabular-nums transition-[opacity,background-color] duration-300 ease-soft ${atCap ? 'bg-surface/60 text-creamMuted opacity-70' : 'bg-surface text-cream'}`}
+            aria-label={f.label}
+            onClick={() => void add(f.ml, f.kind, f.name)}
+          >
+            <span aria-hidden>{atCap ? `🔒 ${f.label.replace(/^\S+\s/, '')}` : f.label}</span>
           </button>
         ))}
       </div>
@@ -563,7 +574,7 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
             ↩️ Deshacer último ({last.ml} ml)
           </button>
         )}
-        <button type="button" aria-expanded={other} className="min-h-[52px] text-base font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => setOther((o) => !o)}>
+        <button type="button" aria-expanded={other} className="min-h-[52px] text-base font-semibold text-accent underline decoration-dotted underline-offset-4" onClick={() => setOther((o) => !o)}>
           Otra bebida o cantidad
         </button>
       </div>
@@ -589,6 +600,40 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   );
 }
 
+/** Una columna de la tira clínica: nombre, valor y una aclaración corta. */
+function StripCol({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="min-w-0 px-3 first:pl-0 last:pr-0">
+      <dt className="mb-0.5 text-xs text-creamMuted">{label}</dt>
+      <dd className="truncate text-sm font-bold leading-snug text-cream tabular-nums">{value}</dd>
+      {note && <dd className="text-[11px] leading-snug text-creamMuted">{note}</dd>}
+    </div>
+  );
+}
+
+/**
+ * Tira de 3 columnas bajo los líquidos: sodio, potasio y medicación. KCALA no cuenta miligramos de sodio ni de
+ * potasio: muestra lo ya comido hoy que el plan marca como salado o con potasio, y el tope del médico si está escrito.
+ */
+function ClinicalStrip({ plan, date }: { plan: NutritionistPlan; date: string }) {
+  const { ready, items } = useTodayItems(plan, date);
+  const med = useTodayMedication();
+  if (!ready) return null;
+  const eaten = items.filter((i) => i.eaten);
+  const salty = eaten.filter((i) => i.salty).length;
+  const potassium = eaten.filter((i) => i.potassium).length;
+  const sodiumNote = plan.sodiumMg ? `tope ${plan.sodiumMg.toLocaleString('es-AR')} mg` : plan.noAddedSalt ? 'sin sal agregada' : undefined;
+  const meds = med?.items ?? [];
+  const taken = meds.filter((i) => i.status === 'tomado').length;
+  return (
+    <dl className="grid grid-cols-3 divide-x divide-line border-y border-line py-3.5">
+      <StripCol label="Sodio" value={salty ? `${salty} ${salty === 1 ? 'salado' : 'salados'}` : 'Ninguno'} note={sodiumNote ?? 'salados hoy'} />
+      <StripCol label="Potasio" value={potassium ? `${potassium} ${potassium === 1 ? 'alimento' : 'alimentos'}` : 'Ninguno'} note={potassium ? 'con potasio hoy' : 'alto hoy'} />
+      <StripCol label="Medicación" value={meds.length ? `${taken} / ${meds.length}` : 'Sin remedios'} note={meds.length ? 'tomas hoy' : undefined} />
+    </dl>
+  );
+}
+
 const FEELINGS: { id: WellbeingFeeling; emoji: string }[] = [
   { id: 'bien', emoji: '🙂' },
   { id: 'cansancio', emoji: '😮‍💨' },
@@ -611,7 +656,7 @@ function WellbeingCard({ date }: { date: string }) {
     });
 
   return (
-    <section className="card space-y-3 p-4" aria-label="Bienestar de hoy">
+    <section className="card space-y-3 py-4" aria-label="Bienestar de hoy">
       <h2 className="text-base font-bold text-cream">¿Cómo te sentiste hoy?</h2>
       <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Bienestar">
         {FEELINGS.map((f) => (
@@ -622,7 +667,7 @@ function WellbeingCard({ date }: { date: string }) {
             aria-checked={log?.feeling === f.id}
             onClick={() => save(f.id)}
             className={`flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-xs font-bold leading-tight ${
-              log?.feeling === f.id ? 'border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-cream'
+              log?.feeling === f.id ? 'border-golden bg-golden text-ink' : 'border-line bg-surfaceHover text-cream'
             }`}
           >
             <span className="text-xl" aria-hidden>

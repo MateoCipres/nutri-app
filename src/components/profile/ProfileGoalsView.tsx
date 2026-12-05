@@ -140,7 +140,7 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
           {modeCard}
           <section className="card space-y-3 p-4" aria-label="Dieta Recetada: mi plan">
             <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
-              <ClipboardList size={16} className="text-golden" /> Dieta Recetada · Mi plan
+              <ClipboardList size={16} className="text-accent" /> Dieta Recetada · Mi plan
             </h2>
             {plan ? (
               <>
@@ -200,7 +200,7 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
                 type="button"
                 aria-pressed={sex === s}
                 onClick={() => setSex(s)}
-                className={`min-h-[44px] rounded-lg text-sm font-bold ${sex === s ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                className={`min-h-[44px] rounded-lg text-sm font-bold ${sex === s ? 'bg-golden text-ink' : 'text-creamMuted'}`}
               >
                 {s === 'M' ? 'Hombre' : 'Mujer'}
               </button>
@@ -232,7 +232,7 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
               type="button"
               aria-pressed={goalType === g.id}
               onClick={() => setGoalType(g.id)}
-              className={`min-h-[44px] rounded-lg text-xs font-bold sm:text-sm ${goalType === g.id ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              className={`min-h-[44px] rounded-lg text-xs font-bold sm:text-sm ${goalType === g.id ? 'bg-golden text-ink' : 'text-creamMuted'}`}
             >
               {g.label}
             </button>
@@ -247,7 +247,7 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
 
         <label className="flex min-h-[44px] items-center justify-between gap-3">
           <span className="text-sm font-semibold text-cream">Fijar metas a mano</span>
-          <input type="checkbox" className="h-6 w-6 accent-[#F5B700]" checked={manual} onChange={(e) => setManual(e.target.checked)} />
+          <input type="checkbox" className="h-6 w-6 accent-golden" checked={manual} onChange={(e) => setManual(e.target.checked)} />
         </label>
 
         <div className="grid grid-cols-2 gap-2">
