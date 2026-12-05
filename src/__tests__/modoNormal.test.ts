@@ -147,3 +147,152 @@ describe('Copia automática (gzip en localStorage) y recuperación', () => {
     expect({ entries: await db.entries.count(), water: await db.waterLogs.count(), recipes: await db.recipes.count() }).toEqual(before);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lo propio de la persona (alimentos escaneados y combinadas) y el batido dictado de verdad (Normal, sin conexión)
+// ---------------------------------------------------------------------------------------------------------------
+import { matchOwnByTokens, ownFoods } from '../utils/mealResolver';
+import { fixDictationPhonetics } from '../utils/fullDayParser';
+import { groundSemanticParse } from '../utils/llmGrounding';
+import { parseBody, userPrompt, systemPrompt, type SemanticParse } from '../../api/parse-log';
+import { userFoodsContext, savedCombosContext } from '../services/parseLogClient';
+import type { FoodItem, SavedRecipe } from '../types/nutrition';
+
+const YOGUR: FoodItem = {
+  id: 501, name: 'Yogur de frutilla con proteína', brand: 'Ilolay', unitType: 'g', baseAmount: 100, calories: 70, protein: 8, carbs: 7.5, fat: 0.8,
+  portions: [{ id: 'pote', label: '1 pote', gramsOrMl: 190 }], source: 'ocr', createdAt: 2,
+};
+const BATIDO: SavedRecipe = {
+  id: 7, name: 'Mi batido de proteína', createdAt: 1, totalCalories: 320, totalProtein: 30, totalCarbs: 35, totalFat: 6, totalGramsOrMl: 400,
+  ingredients: [{ foodId: 1, foodName: 'Leche descremada', portionLabel: '300 ml', totalGramsOrMl: 300, calories: 102, protein: 9.9, carbs: 14.4, fat: 0.3 }],
+};
+const whey = (name: string) => /whey|prote[ií]na en polvo|batido de prote/i.test(name);
+
+describe('Alimentos propios escaneados: se reconocen enteros, sin partirlos', () => {
+  it('"yogur de frutilla con proteína" es SU yogur: un solo ítem, sin "proteína" aparte', () => {
+    const p = parse('De merienda comí un yogur de frutilla con proteína', { foods: [YOGUR] });
+    const k = known(p);
+    expect(k).toHaveLength(1);
+    expect(k[0].name).toBe('Yogur de frutilla con proteína');
+    expect(k[0].food?.id).toBe(501);
+    expect(k.filter((i) => whey(i.name))).toEqual([]);
+    expect(stageOf(p, /Yogur/)).toBe('Merienda');
+  });
+  it('por palabras, en otro orden y con "que guardé ayer": también es el suyo', () => {
+    for (const t of ['comí el yogur frutilla proteína que guardé ayer', 'comí un yogur con proteína de frutilla', 'merendé el yogur de frutilla con proteína que escaneé']) {
+      const k = known(parse(t, { foods: [YOGUR] }));
+      expect(k.map((i) => i.name), t).toEqual(['Yogur de frutilla con proteína']);
+    }
+  });
+  it('el parecido por palabras es SÓLO para lo propio: el catálogo genérico sigue estricto', () => {
+    const copia: FoodItem = { ...YOGUR, id: 502, source: 'catalogo' };
+    expect(ownFoods([copia])).toEqual([]);
+    expect(matchOwnByTokens('yogur frutilla proteina', ownFoods([copia]))).toBeNull();
+    // Una palabra suelta no alcanza para elegir un producto de varias ("yogur" no es "Yogur de frutilla con proteína").
+    expect(matchOwnByTokens('yogur', [YOGUR])).toBeNull();
+    // Una palabra que el producto no tiene lo descarta.
+    expect(matchOwnByTokens('yogur de durazno con proteina', [YOGUR])).toBeNull();
+  });
+  it('Mis Combinadas por palabras: "el batido de proteína que guardé" es "Mi batido de proteína"', () => {
+    const p = parse('de merienda me tomé el batido de proteína que guardé', { recipes: [BATIDO] });
+    expect(known(p).map((i) => i.name)).toEqual(['Mi batido de proteína']);
+  });
+});
+
+const BATIDO_REAL =
+  'De merienda me hice un batido con 250 ml de Hilex más proteína. Eh a eso le sumé aproximadamente 300 ml de agua, un scoop de un cuarto de estum y dos scoop de avena, una cucharada de pasta de maní, también le agregué un scoop de avena en polvo, una cucharada de miel y me hice un huevo';
+
+describe('Batido dictado de verdad (4 errores de voz corregidos)', () => {
+  const p = parse(BATIDO_REAL);
+  const k = known(p);
+  it('1) "Hilex más proteína" = Leche Ilolay +Proteína, 250 ml, UNA sola vez (ni "Hilex" desconocido ni whey aparte)', () => {
+    const leche = k.filter((i) => /Ilolay/.test(i.name));
+    expect(leche).toHaveLength(1);
+    expect(leche[0].grams).toBe(250);
+    expect(unknownItems(p)).toEqual([]);
+    expect(p.liquids.some((l) => /hilex|ilolay/i.test(l.label))).toBe(false);
+    expect(k.filter((i) => whey(i.name))).toEqual([]);
+  });
+  it('2) "un scoop de un cuarto de estum" = Nestum común, 0,25 scoop (~7–8 g), sin sabor inventado', () => {
+    const n = k.filter((i) => /Nestum/.test(i.name));
+    expect(n).toHaveLength(1);
+    expect(n[0].name).not.toMatch(/banana|miel|fruta/i);
+    expect(n[0].grams).toBeGreaterThanOrEqual(7);
+    expect(n[0].grams).toBeLessThanOrEqual(8);
+    expect(n[0].portionLabel).toMatch(/0,25/);
+  });
+  it('3) "avena en polvo" es harina de avena, nunca leche en polvo', () => {
+    expect(noneOf(p, /leche en polvo/i)).toEqual([]);
+    expect(find(p, /Harina de avena/)!.grams).toBe(30);
+    expect(find(p, /Avena arrollada/)!.grams).toBe(60); // "dos scoop de avena"
+  });
+  it('4) "y me hice un huevo" al final no se pierde: 1 huevo (~75–90 kcal) en Merienda', () => {
+    const h = find(p, /^Huevo/)!;
+    expect(h).toBeTruthy();
+    expect(h.grams).toBe(55);
+    expect(h.calories).toBeGreaterThanOrEqual(70);
+    expect(h.calories).toBeLessThanOrEqual(90);
+    expect(stageOf(p, /^Huevo/)).toBe('Merienda');
+  });
+  it('todo va a Merienda, el agua cuenta como líquido y nada se duplica', () => {
+    expect(p.meals.map((m) => m.stageLabel)).toEqual(['Merienda']);
+    expect(ml(p, /Agua/)).toBe(300);
+    expect(find(p, /Pasta de man/)!.grams).toBe(15);
+    expect(find(p, /Miel/)).toBeTruthy();
+    const ns = k.map((i) => i.name);
+    expect(new Set(ns).size).toBe(ns.length);
+    expect(noneOf(p, /^Batido/i)).toEqual([]); // "un batido con…" sólo anuncia los ingredientes
+  });
+  it('el arreglo fonético no toca frases comunes', () => {
+    expect(fixDictationPhonetics('250 ml de leche mas un scoop de proteina')).toBe('250 ml de leche mas un scoop de proteina');
+    expect(fixDictationPhonetics('un cuarto de pollo')).toBe('un cuarto de pollo');
+    expect(fixDictationPhonetics('medio scoop de whey')).toBe('0.5 scoop de whey');
+    expect(fixDictationPhonetics('y lo lay mas proteina')).toBe('leche ilolay proteina');
+  });
+});
+
+describe('IA (Gemini): recibe lo propio y lo prioriza', () => {
+  it('el pedido lleva sus alimentos (escaneados primero, recientes de 14 días) y sus combinadas con macros', () => {
+    const generico: FoodItem = { id: 9, name: 'Banana', unitType: 'g', baseAmount: 100, calories: 89, protein: 1.1, carbs: 23, fat: 0.3, portions: [], source: 'catalogo', createdAt: 9 };
+    const viejo: FoodItem = { ...generico, id: 10, name: 'Mandarina' };
+    const uf = userFoodsContext([generico, viejo, YOGUR], ['Banana']);
+    expect(uf.map((f) => [f.name, f.origin])).toEqual([['Yogur de frutilla con proteína', 'escaneado'], ['Banana', 'reciente']]);
+    expect(uf[0]).toMatchObject({ kcal: 70, protein: 8, per: '100 g', serving: '1 pote 190 g', brand: 'Ilolay' });
+    expect(savedCombosContext([BATIDO])).toEqual([{ name: 'Mi batido de proteína', kcal: 320, protein: 30, carbs: 35, fat: 6, grams: 400 }]);
+  });
+  it('el servidor valida lo propio y el prompt le pide coincidir con eso primero, sin partir productos con proteína', () => {
+    const b = parseBody({ text: 'comí el yogur frutilla proteína', mode: 'standard', savedMeals: [], medications: [], userFoods: [...userFoodsContext([YOGUR]), { name: 'x'.repeat(300), kcal: -5 }, 'basura'], savedCombos: savedCombosContext([BATIDO]) })!;
+    expect(b.userFoods).toHaveLength(1);
+    expect(b.savedMeals).toContain('Mi batido de proteína');
+    const up = userPrompt(b);
+    expect(up).toContain('Yogur de frutilla con proteína (Ilolay) · escaneado · 70 kcal');
+    expect(up).toContain('Mi batido de proteína · 320 kcal');
+    const sp = systemPrompt('standard');
+    expect(sp).toMatch(/LO PROPIO DE LA PERSONA PRIMERO/);
+    expect(sp).toMatch(/NUNCA lo partas/);
+    expect(sp).toMatch(/Ilolay \+Proteína/);
+    expect(sp).toMatch(/Nestum/);
+    expect(sp).toMatch(/NUNCA es "leche en polvo"/);
+    expect(sp).toMatch(/me hice un huevo/);
+    expect(sp).toMatch(/0,25 scoop/);
+  });
+  it('lo que devuelve la IA con el nombre exacto se aterriza en SU alimento (un ítem), y la Ilolay en la leche con proteína', () => {
+    const sp: SemanticParse = {
+      engine: 'gemini',
+      meals: [
+        { slot: 'merienda', displayName: 'Yogur de frutilla con proteína', baseFoodQuery: 'Yogur de frutilla con proteína', baseCategory: 'lacteos', quantity: 1, unit: 'unidad', explicitGrams: 190, components: [] },
+        { slot: 'merienda', displayName: 'Batido', baseFoodQuery: 'Leche Ilolay +Proteína', baseCategory: 'lacteos', quantity: 250, unit: 'ml', explicitGrams: 250, components: [{ query: 'Nestum', grams: 7.5, category: 'cereales' }, { query: 'Harina de avena', grams: 30, category: 'cereales' }] },
+        { slot: 'merienda', displayName: 'Huevo', baseFoodQuery: 'huevo', baseCategory: 'huevos', quantity: 1, unit: 'unidad', explicitGrams: null, components: [] },
+      ],
+      liquids: [{ name: 'agua', ml: 300, slot: 'merienda' }],
+      medications: [], moodAndSymptoms: null, activities: [], vitals: { weightKg: null, sleepHours: null, steps: null },
+    };
+    const g = groundSemanticParse(sp, { foods: [YOGUR], recipes: [] });
+    const its = g.meals.flatMap((m) => m.items);
+    expect(its.map((i) => i.name)).toEqual(['Yogur de frutilla con proteína', 'Batido', 'Huevo duro']);
+    expect(its[0].food?.id).toBe(501);
+    expect(its[1].ingredients!.map((x) => x.foodName)).toEqual(['Leche con más proteína (tipo Ilolay +Proteína)', 'Cereal infantil Nestum (sin sabor)', 'Harina de avena']);
+    expect(its.some((i) => i.source === 'sin-coincidencia')).toBe(false);
+    expect(g.liquids).toEqual([expect.objectContaining({ label: 'Agua', ml: 300 })]);
+  });
+});

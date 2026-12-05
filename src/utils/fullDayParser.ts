@@ -91,6 +91,8 @@ export interface DayLogContext {
   now?: Date;
   /** Medicación cargada (para reconocer "me tomé el losartán"). */
   medications?: { id?: number; name: string; active?: boolean }[];
+  /** Nombres de lo registrado en los últimos 14 días (para mandarle a la IA lo que la persona come de verdad). */
+  recentFoodNames?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -328,8 +330,8 @@ export function defaultStage(now: Date): MealStage {
   return 'cena';
 }
 
-const FILLER_RE = /^(?:y|e|mira|bueno|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo|como|ahi|alli|adentro|y ahi|recien|un poco de|algo de|mi mama|mi papa|mi abuela|mi abuelo|mi hijo|mi hija|mi esposa|mi esposo|mi marido|mi senora|mi viejo|mi vieja|el abuelo|la abuela)\b\s*/;
-const VERB_RE = /^(?:comi|come|comio|comimos|comieron|tome|tomo|tomamos|tomaron|bebi|bebio|me comi|me tome|me clave|me hice|me prepare|prepare|almorce|almorzo|almorzamos|cene|ceno|cenamos|desayune|desayuno|desayunamos|merende|merendo|merendamos|probe|probo|pique|pico|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
+const FILLER_RE = /^(?:a eso|a esto|aproximadamente|y|e|mira|bueno|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo|como|ahi|alli|adentro|y ahi|recien|un poco de|algo de|mi mama|mi papa|mi abuela|mi abuelo|mi hijo|mi hija|mi esposa|mi esposo|mi marido|mi senora|mi viejo|mi vieja|el abuelo|la abuela)\b\s*/;
+const VERB_RE = /^(?:comi|come|comio|comimos|comieron|tome|tomo|tomamos|tomaron|bebi|bebio|me comi|me tome|me clave|me hice|me prepare|prepare|(?:se )?hizo(?=\s+(?:un|una|unos|unas|dos|tres|\d))|hice(?=\s+(?:un|una|unos|unas|dos|tres|\d))|agregue|agrego|sume|sumo|puse|meti|le agregue|le sume|le puse|le meti|almorce|almorzo|almorzamos|cene|ceno|cenamos|desayune|desayuno|desayunamos|merende|merendo|merendamos|probe|probo|pique|pico|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
 
 function stripLead(s: string): string {
   let out = s.trim();
@@ -448,11 +450,38 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
   return sanitizeDayLog(parseFullDayRaw(text, context));
 }
 
+/**
+ * Arreglos del dictado (rioplatense) ANTES de cortar la frase: marcas que el reconocimiento de voz rompe, fracciones de
+ * scoop y el "batido con …" que sólo anuncia los ingredientes. Trabaja sobre texto normalizado (sin tildes).
+ */
+export function fixDictationPhonetics(t: string): string {
+  return (
+    t
+      // "Hilex" / "Ilolay" + "más proteína" = una leche con más proteína (un solo alimento, nunca leche + whey).
+      .replace(/\b(?:hilex|hilez|ilex|hilolay|ilolai|ilo lay|hilo lay|y lo lay)\b/g, 'ilolay')
+      .replace(/\b(?:leche\s+)?ilolay\s+(?:mas\s+|\+\s*)?(?:proteinas?|pro)\b/g, 'leche ilolay proteina')
+      // "X más proteína" pegado (sin cantidad en el medio) es el nombre del producto: no se corta en el "más".
+      .replace(/\b([a-z]{3,})\s+(?:mas|\+)\s+(proteinas?)\b(?!\s+(?:en polvo|whey))/g, (m, w: string, p: string) => (/^(?:un|una|dos|tres|scoops?|medidas?|cucharadas?)$/.test(w) ? m : `${w} ${p}`))
+      // "estum" / "nestun" = Nestum (cereal infantil).
+      .replace(/\b(?:n?estum|nestun|nes tum)\b/g, 'nestum')
+      // Fracciones de scoop: "un scoop de un cuarto de X" / "un cuarto de scoop de X" = 0,25 scoop.
+      .replace(/\b(?:un|1) (?:scoop|medida) de (?:un|1) cuarto de\b/g, '0.25 scoop de')
+      .replace(/\b(?:un|1) cuarto de (?:scoop|medida) de\b/g, '0.25 scoop de')
+      .replace(/\b1\/4 (?:de )?(?:scoop|medida) de\b/g, '0.25 scoop de')
+      .replace(/\bmedio (?:scoop|medida) de\b/g, '0.5 scoop de')
+      .replace(/\b(?:un|1) (?:scoop|medida) y medio de\b/g, '1.5 scoop de')
+      // "avena en polvo" / "avena molida" = harina de avena (nunca leche en polvo).
+      .replace(/\bavena (?:en polvo|molida)\b/g, 'harina de avena')
+      // "me hice un batido con 250 ml de leche, …": el batido sólo anuncia los ingredientes que siguen.
+      .replace(/\b(?:(?:me )?(?:hice|prepare)\s+)?(?:un|1)\s+(?:batido|licuado|shake|smoothie)\s+con\s+(?=(?:\d|un |una |dos |tres |medio |media ))/g, '')
+  );
+}
+
 function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
   const saveCombo = extractSaveAsCombo(text);
   const original = (saveCombo ? saveCombo.rest : text).trim();
   // Dictado continuo: se corta en cláusulas delante de cada verbo y de cada marcador de momento.
-  let t = breakClauses(normalizeDayText(original));
+  let t = breakClauses(fixDictationPhonetics(normalizeDayText(original)));
   const result: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [], medications: [], engine: 'local' };
   if (!t) return result;
   const cut = (span: string, replacement = ' , ') => {

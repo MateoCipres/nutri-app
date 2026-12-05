@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2, Mic, MicOff, Send, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
+import { shiftDateKey } from '../../utils/helpers';
 import { urgentHealthReply } from '../../services/localAssistantEngine';
 import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
 import { isEmptyParse, type DayLogParse } from '../../utils/fullDayParser';
@@ -64,13 +65,18 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, onToast }:
   }, [undo]);
 
   const meds = useLiveQuery(() => db.medications.toArray(), []);
+  // Lo registrado en los últimos 14 días: se le manda a la IA para que reconozca lo que la persona come de verdad.
+  const recentFoodNames = useLiveQuery(
+    async () => [...new Set((await db.entries.where('date').between(shiftDateKey(date, -13), date, true, true).toArray()).map((e) => e.foodName))].slice(0, 120),
+    [date],
+  );
   const [busy, setBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
 
   const onAudio = async (a: RecordedAudio) => {
     setAudioBusy(true);
     setNotice(null);
-    const r = await understandDayLogAudio(a, text, { foods, recipes, medications: meds ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setAudioBusy(false));
+    const r = await understandDayLogAudio(a, text, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setAudioBusy(false));
     if (r.ok) {
       setText(r.transcript);
       if (isEmptyParse(r.parse)) {
@@ -106,7 +112,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, onToast }:
     if (!t || busy) return;
     setBusy(true);
     // Nivel 1 (IA del servidor, si hay clave e internet) → Nivel 2 (parser offline) sin mostrar errores.
-    const p = await understandDayLog(t, { foods, recipes, medications: meds ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setBusy(false));
+    const p = await understandDayLog(t, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setBusy(false));
     if (isEmptyParse(p)) {
       setNotice(p.unknown.length ? `No reconocí: ${p.unknown.map(shortUnknown).join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
       return;

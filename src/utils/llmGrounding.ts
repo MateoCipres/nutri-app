@@ -79,7 +79,7 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const fmt = (n: number) => String(r1(n)).replace('.', ',');
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
-const UNIT_WORD: Record<string, string> = { unidad: '', unidades: '', feta: 'fetas', porcion: 'porciones', plato: 'platos', cucharada: 'cucharadas', cucharadita: 'cucharaditas', vaso: 'vasos', taza: 'tazas' };
+const UNIT_WORD: Record<string, string> = { unidad: '', unidades: '', feta: 'fetas', porcion: 'porciones', plato: 'platos', cucharada: 'cucharadas', cucharadita: 'cucharaditas', vaso: 'vasos', taza: 'tazas', scoop: 'scoops' };
 
 /** Gramos del alimento base: los dichos, los estimados por la IA o la porción típica de la base. */
 function baseGrams(m: SemanticMeal, food: FoodItem): { grams: number; label: string } {

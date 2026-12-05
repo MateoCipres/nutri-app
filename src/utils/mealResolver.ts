@@ -264,12 +264,51 @@ const CATALOG_ALIASES = new Map<string, string[]>(WORLD_CATALOG.filter((c) => c.
  * catálogo mundial. Si nada alcanza la confianza mínima (0,82), devuelve null: se muestra "No reconocido".
  * `score` = confianza × 100.
  */
+const OWN_STOP = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'y', 'e', 'un', 'una', 'unos', 'unas', 'mi', 'mis', 'su', 'que', 'a', 'al', 'en', 'sabor', 'marca', 'tipo', 'mas']);
+/** Lo que se dice para señalar algo propio ("que guardé ayer", "que escaneé") no es parte del nombre. */
+const OWN_HINT = /\b(?:(?:el|la|lo)\s+)?que\s+(?:guarde|escanee|cargue|anote|saque|compre|registre)(?:\s+(?:ayer|hoy|antes|el otro dia|la otra vez|recien))?\b/g;
+const ownTokens = (s: string) =>
+  normalizeText(s.replace(/\+/g, ' mas ').replace(OWN_HINT, ' '))
+    .split(' ')
+    .filter((w) => w.length >= 2 && !OWN_STOP.has(w) && !/^\d/.test(w))
+    .map((w) => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w));
+const tokEq = (a: string, b: string) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+
+/**
+ * Coincidencia por palabras SÓLO contra lo propio de la persona (sus alimentos cargados a mano o escaneados, y sus
+ * combinadas): "yogur frutilla proteina" encuentra "Yogur de frutilla con proteína" aunque falten "de" y "con" o
+ * cambie el orden. Cada palabra dicha tiene que estar en el nombre (o la marca) y lo dicho tiene que cubrir al menos el
+ * 60 % del nombre. El catálogo genérico NO pasa por acá: ahí sigue la coincidencia estricta (nunca recetas al azar).
+ * coverage 1 = se nombraron todas las palabras del producto.
+ */
+export function matchOwnByTokens<T extends { name: string; brand?: string }>(query: string, items: T[]): { item: T; coverage: number } | null {
+  const q = ownTokens(query);
+  if (!q.length) return null;
+  let best: { item: T; coverage: number; len: number } | null = null;
+  for (const it of items) {
+    const f = ownTokens(`${it.name} ${it.brand ?? ''}`);
+    if (!f.length) continue;
+    if (!q.every((w) => f.some((x) => tokEq(w, x)))) continue;
+    const named = ownTokens(it.name);
+    const coverage = named.length ? named.filter((x) => q.some((w) => tokEq(w, x))).length / named.length : 0;
+    if (coverage < 0.6 || (q.length === 1 && named.length > 1 && coverage < 1)) continue;
+    if (!best || coverage > best.coverage || (coverage === best.coverage && it.name.length < best.len)) best = { item: it, coverage, len: it.name.length };
+  }
+  return best ? { item: best.item, coverage: best.coverage } : null;
+}
+
+/** Alimentos que cargó la persona (a mano, por etiqueta o código de barras): no las copias del catálogo. */
+export const ownFoods = (foods: FoodItem[]) => foods.filter((f) => f.source !== 'catalogo');
+
 export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'catalog'>, _minScore?: number): { food: FoodItem; score: number; from: 'base' | 'catalogo' } | null {
   void _minScore;
   const nq = normalizeText(query);
   if (!nq) return null;
   const mine = bestStrict(pool.foods, query);
   if (mine && mine.conf >= 0.95) return { food: mine.item, score: Math.round(mine.conf * 100), from: 'base' };
+  // Lo propio por palabras ("yogur frutilla proteina" → su yogur escaneado), antes que cualquier genérico.
+  const own = matchOwnByTokens(query, ownFoods(pool.foods));
+  if (own) return { food: own.item, score: own.coverage === 1 ? 99 : 90, from: 'base' };
   const catalog = pool.catalog ?? catalogFoods();
   const sing = nq.split(' ').map((w) => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w)).join(' ');
   const generic = GENERIC_DEFAULTS[nq] ?? GENERIC_DEFAULTS[singular(nq)] ?? GENERIC_DEFAULTS[sing];
@@ -518,6 +557,8 @@ export function resolveWithAddons(raw: string, pool: FoodPool): ResolvedItem[] {
   const wholeConf = whole.food ? fuzzyMatchFood(cleanFoodText(chunk.foodText), pool)?.score ?? 0 : 0;
   // El nombre completo con "con" sólo si coincide entero ("Café con leche"), no "Medialuna rellena de jamón y queso".
   if (whole.food && wholeConf >= 99) return [whole];
+  // Un producto propio ("Yogur de frutilla con proteína") es UNO solo: nunca yogur + un scoop de proteína aparte.
+  if (whole.food && whole.food.source !== 'catalogo' && wholeConf >= 90) return [whole];
   // "galletitas sin sal" / "café sin azúcar": el nombre con "sin" si existe; si no, la base con la nota.
   if (hasSin && !hasCon) {
     if (whole.food && wholeConf >= 90) return [whole];
@@ -564,8 +605,12 @@ export function findSavedMeal(text: string, recipes: SavedRecipe[]): { recipe: S
     if (at < 0) continue;
     if (!best || name.length > best.len) best = { recipe: r, at, len: name.length };
   }
-  if (!best) return null;
-  return { recipe: best.recipe, rest: t.slice(best.at + best.len + 2).trim() };
+  if (best) return { recipe: best.recipe, rest: t.slice(best.at + best.len + 2).trim() };
+  // Lo propio por palabras: "batido de proteina que guarde" → su combinada "Mi batido de proteína". Sólo si se nombra
+  // TODO el título (sin "mi", "de", "con"), en cualquier orden, y es una frase corta (no se pierde lo que sigue).
+  if (normalizeText(text).split(' ').length > 8) return null;
+  const tok = matchOwnByTokens(text, recipes);
+  return tok && tok.coverage === 1 ? { recipe: tok.item, rest: '' } : null;
 }
 
 type Mod = { kind: 'add' | 'remove' | 'times'; text: string; factor?: number };

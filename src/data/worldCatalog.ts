@@ -1535,6 +1535,11 @@ add('cereales', [
   ['Almohaditas rellenas', 430, 6.5, 70, 14, 250, 200, '1 taza:30', 'cereales'],
   ['Arroz inflado', 383, 6, 87, 1, 3, 100, '1 taza:15', 'cereales'],
 ]);
+// Harina de avena (USDA "oat flour"): la "avena en polvo" del batido. Nunca es leche en polvo.
+add('cereales', [['Harina de avena', 404, 14.7, 65.7, 9.1, 19, 371, 'sc30|c10', 'avena en polvo,avena molida,harina de avena']]);
+// Productos de marca muy dictados (valores de referencia aproximados; si la persona escanea la etiqueta, manda la suya).
+push({ name: 'Leche con más proteína (tipo Ilolay +Proteína)', category: 'lacteos', unitType: 'ml', calories: 46, protein: 4.5, carbs: 4.7, fat: 1, sodiumMg: 50, potassiumMg: 160, portions: parsePortions('v250|t200', 'ml'), ref: 'Estimado', aliases: ['ilolay', 'leche ilolay', 'leche ilolay proteina', 'ilolay proteina', 'leche proteina', 'leche alta en proteina'] });
+push({ name: 'Cereal infantil Nestum (sin sabor)', category: 'cereales', unitType: 'g', calories: 385, protein: 8.5, carbs: 81, fat: 2, sodiumMg: 30, potassiumMg: 200, portions: parsePortions('sc30|c10', 'g'), ref: 'Estimado', aliases: ['nestum', 'cereal infantil'] });
 add('lacteos', [
   ['Queso gruyere', 413, 29.8, 0.4, 32.3, 714, 81, 'p30'],
   ['Queso fontina', 389, 25.6, 1.6, 31.1, 800, 64, 'p30'],

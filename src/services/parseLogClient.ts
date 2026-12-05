@@ -1,4 +1,6 @@
-import type { ParseMode, SemanticParse } from '../../api/parse-log';
+import type { ParseMode, SavedComboCtx, SemanticParse, UserFoodCtx } from '../../api/parse-log';
+import type { FoodItem, SavedRecipe } from '../types/nutrition';
+import { normalizeText } from '../utils/foodSearch';
 import { parseFullDayConversationalLog, type DayLogContext, type DayLogParse } from '../utils/fullDayParser';
 import { groundSemanticParse } from '../utils/llmGrounding';
 
@@ -32,6 +34,10 @@ export interface SemanticRequest {
   /** Grabación del micrófono (base64 sin "data:") y su tipo ("audio/webm;codecs=opus", "audio/mp4"…). */
   audioBase64?: string;
   audioMimeType?: string;
+  /** Alimentos propios / escaneados / recientes: la IA los busca primero. */
+  userFoods?: UserFoodCtx[];
+  /** Mis Combinadas con sus totales por porción. */
+  savedCombos?: SavedComboCtx[];
 }
 
 const hhmm = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -65,8 +71,57 @@ export async function requestSemanticParse(body: SemanticRequest, f: Fetch = fet
   }
 }
 
-/** Contexto que la IA necesita (combos guardados, remedios cargados y hora del celular). */
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Origen de un alimento de la base, para la IA: lo escaneado de una etiqueta pesa más que lo genérico. */
+function originOf(f: FoodItem, recent: Set<string>): UserFoodCtx['origin'] | null {
+  if (f.source === 'ocr' || f.source === 'openfoodfacts' || f.barcode) return 'escaneado';
+  if (f.source === 'manual' || f.source === 'usda') return 'propio';
+  return recent.has(normalizeText(f.name)) ? 'reciente' : null;
+}
+
+const ORIGIN_RANK: Record<UserFoodCtx['origin'], number> = { escaneado: 0, propio: 1, reciente: 2 };
+
+/**
+ * Alimentos de la persona que se le mandan a la IA: los escaneados y cargados a mano, y los genéricos que usó en los
+ * últimos 14 días. Con nombre exacto y macros, para que "el yogur de frutilla con proteína que guardé ayer" sea ESE
+ * yogur y no yogur + whey. Tope de 80 (lo más nuevo primero).
+ */
+export function userFoodsContext(foods: FoodItem[], recentFoodNames: string[] = []): UserFoodCtx[] {
+  const recent = new Set(recentFoodNames.map(normalizeText));
+  return foods
+    .map((f) => ({ f, origin: originOf(f, recent) }))
+    .filter((x): x is { f: FoodItem; origin: UserFoodCtx['origin'] } => !!x.origin && !!x.f.name.trim())
+    .sort((a, b) => ORIGIN_RANK[a.origin] - ORIGIN_RANK[b.origin] || (b.f.createdAt ?? 0) - (a.f.createdAt ?? 0))
+    .slice(0, 80)
+    .map(({ f, origin }) => {
+      const p = f.portions?.find((x) => x.gramsOrMl !== 100) ?? null;
+      return {
+        name: f.name,
+        ...(f.brand ? { brand: f.brand } : {}),
+        per: `${f.baseAmount} ${f.unitType}`,
+        kcal: r1(f.calories),
+        protein: r1(f.protein),
+        carbs: r1(f.carbs),
+        fat: r1(f.fat),
+        ...(p ? { serving: `${p.label} ${p.gramsOrMl} ${f.unitType}` } : {}),
+        origin,
+      };
+    });
+}
+
+/** Mis Combinadas con los totales de UNA porción (las tandas de batch cooking se dividen por sus porciones). */
+export function savedCombosContext(recipes: SavedRecipe[]): SavedComboCtx[] {
+  return recipes.slice(0, 40).map((r) => {
+    const n = r.servings && r.servings > 1 ? r.servings : 1;
+    return { name: r.name, kcal: Math.round(r.totalCalories / n), protein: r1(r.totalProtein / n), carbs: r1(r.totalCarbs / n), fat: r1(r.totalFat / n), grams: Math.round((r.cookedWeightG ?? r.totalGramsOrMl) / n) };
+  });
+}
+
+/** Contexto que la IA necesita (lo propio de la persona, combos guardados, remedios cargados y hora del celular). */
 const semanticContext = (ctx: DayLogContext) => ({
+  userFoods: userFoodsContext(ctx.foods, ctx.recentFoodNames),
+  savedCombos: savedCombosContext(ctx.recipes),
   savedMeals: ctx.recipes.map((x) => x.name).slice(0, 50),
   medications: (ctx.medications ?? []).filter((m) => m.active !== false).map((m) => m.name).slice(0, 30),
   ...(ctx.now ? { localTime: hhmm(ctx.now) } : {}),
