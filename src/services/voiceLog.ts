@@ -298,6 +298,10 @@ export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): Voice
       }
       if (!splitPhrase(item).length) continue;
       out.foods.push({ ...meal, text: item });
+      // v12.1: "desayunó té con galletitas" → la taza de té también cuenta en los líquidos del día (la tarjeta dice
+      // "Cuenta agua, mate, té, infusiones y caldos"). Se estima 1 taza de 200 ml y aparece para confirmar o quitar.
+      const cup = item.match(/^(te|tecito|cafe|cafecito|cafe con leche|mate cocido|infusion|caldo)\b/);
+      if (cup && drink) out.liquids.push({ text: `${capitalize(cup[1] === 'tecito' ? 'té' : cup[1].replace(/^te$/, 'té').replace(/^cafe/, 'café'))} (1 taza estimada)`, ml: 200, kind: drink[1], status: 'permitido' });
     }
   }
   return out;

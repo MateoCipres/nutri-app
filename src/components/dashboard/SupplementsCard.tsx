@@ -68,7 +68,7 @@ function SupplementRow({ supplement, log, date }: { supplement: Supplement; log?
           <Check size={26} strokeWidth={3.5} />
         </button>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-cream">{supplement.name}</p>
+          <p className="break-words font-semibold leading-snug text-cream">{supplement.name}</p>
           <p className="text-xs text-creamMuted tabular-nums">
             {taken ? `${formatSupplementAmount(log!.amountTaken, supplement.unit)} · ${log!.time} ✓` : `Dosis: ${formatSupplementAmount(supplement.defaultAmount, supplement.unit)}`}
             {supplement.addMacrosToDiary && supplement.macrosPerServing && ' · suma al diario'}
@@ -204,7 +204,7 @@ function ShoppingList() {
       <ul className="divide-y divide-line">
         {items.map((it) => (
           <li key={it.id} className="flex items-center gap-2 py-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm text-cream">
+            <span className="min-w-0 flex-1 break-words text-sm text-cream">
               {it.name}
               {it.note ? <span className="text-creamMuted"> · {it.note}</span> : null}
             </span>

@@ -54,7 +54,7 @@ export function AdherenceChart({ targetCalories }: { targetCalories: number }) {
   const sel = days.find((d) => d.date === selected) ?? null;
 
   return (
-    <section className="card space-y-3 p-4" aria-label="Adherencia calórica">
+    <section className="card relative space-y-3 overflow-hidden p-4" aria-label="Adherencia calórica">
       <div className="flex items-center gap-2">
         <BarChart3 size={20} className="shrink-0 text-golden" />
         <h2 className="min-w-0 flex-1 text-base font-bold text-cream">Adherencia calórica</h2>

@@ -117,7 +117,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
             <li key={f.id}>
               <button type="button" onClick={() => onEdit(f)} className="card block w-full p-3 text-left active:scale-[0.99]">
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="truncate font-bold text-cream">{f.name}</p>
+                  <p className="break-words font-bold leading-snug text-cream">{f.name}</p>
                   <p className="shrink-0 font-bold text-golden tabular-nums">{f.calories} kcal</p>
                 </div>
                 <p className="text-xs text-creamMuted tabular-nums">
@@ -155,7 +155,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
             <li key={r.id}>
               <button type="button" onClick={() => onEditRecipe(r)} className="card block w-full p-3 text-left active:scale-[0.99]">
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="truncate font-bold text-cream">{r.name}</p>
+                  <p className="break-words font-bold leading-snug text-cream">{r.name}</p>
                   <p className="shrink-0 font-bold text-golden tabular-nums">
                     {r.servings && r.servings > 1 ? `${Math.round(r.totalCalories / r.servings)} kcal/porción` : `${r.totalCalories} kcal`}
                   </p>
@@ -197,7 +197,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
             {results?.map((r) => (
               <li key={r.key} className="card p-3">
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="min-w-0 truncate font-bold text-cream">{r.draft.name}</p>
+                  <p className="min-w-0 break-words font-bold leading-snug text-cream">{r.draft.name}</p>
                   <p className="shrink-0 font-bold text-golden tabular-nums">{r.draft.calories} kcal</p>
                 </div>
                 <p className="text-xs text-creamMuted tabular-nums">

@@ -10,7 +10,7 @@ import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '.
 import { recipePerServing, recipeServings, serveRecipe } from '../../services/progressMath';
 import { MEAL_STAGES, type FoodItem, type Macros, type MealEntry, type MealStage, type SavedRecipe } from '../../types/nutrition';
 import { defaultTimeForStage, fmt } from '../../utils/helpers';
-import { searchFoods } from '../../utils/foodSearch';
+import { scoreFoodMatch, searchFoods } from '../../utils/foodSearch';
 import { ExpressAddPanel } from './ExpressAddPanel';
 import { VisualPortionsPanel } from './VisualPortionsPanel';
 
@@ -90,13 +90,19 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     setExactText(recipe.cookedWeightG ? String(Math.round(recipe.cookedWeightG / recipeServings(recipe))) : '');
   }, [recipe?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filteredFoods = useMemo(() => searchFoods(foods, query), [foods, query]);
+  const allMine = useMemo(() => searchFoods(foods, query), [foods, query]);
   // Catálogo mundial offline (1.500+ comidas con porciones naturales), sin repetir lo que ya está en tu base.
   const catalogResults = useMemo(() => {
     if (kind !== 'food' || normalizeText(query).length < 2) return [];
     const mine = new Set(foods.map((f) => normalizeText(f.name)));
     return searchCatalog(query, 30).filter((c) => !mine.has(normalizeText(c.name)) && !foods.some((f) => f.catalogKey === c.key)).slice(0, 20);
   }, [kind, query, foods]);
+  // Si el catálogo encontró lo que se buscó ("medialunas"), no se muestran arriba coincidencias propias que son sólo
+  // un error de tipeo ("mediana" en "Café con leche (taza mediana)").
+  const filteredFoods = useMemo(() => {
+    const strongCatalog = catalogResults.some((c) => scoreFoodMatch(c.name, query) >= 60);
+    return strongCatalog ? allMine.filter((f) => scoreFoodMatch(f.name, query) >= 40) : allMine;
+  }, [allMine, catalogResults, query]);
   const [cached, setCached] = useState<OnlineFoodResult[]>([]);
   useEffect(() => {
     setWorld(null);
@@ -256,7 +262,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
             ))}
           </div>
           {kind === 'express' && (
-            <ExpressAddPanel key={expressText ?? 'express'} foods={foods} recipes={recipes} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={expressText ?? shared?.text} initialPhoto={shared?.photo ?? null} />
+            <ExpressAddPanel key={expressText ?? 'express'} foods={foods} recipes={recipes} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={expressText ?? shared?.text} autoAnalyze={expressText != null} initialPhoto={shared?.photo ?? null} />
           )}
           {kind === 'ojo' && <VisualPortionsPanel date={date} stage={stageSel} stageLabel={stageLabel} time={time} onDone={onClose} />}
           {(kind === 'food' || kind === 'recipe') && (
@@ -283,7 +289,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                       className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-cream">{f.name}</span>
+                        <span className="block break-words font-semibold leading-snug text-cream">{f.name}</span>
                         <span className="block text-xs text-creamMuted tabular-nums">
                           {f.calories} kcal · {fmt(f.baseAmount)} {f.unitType}
                           {f.brand ? ` · ${f.brand}` : ''}
@@ -307,7 +313,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                         >
                           <span className="min-w-0">
                             <span className="block font-semibold leading-tight text-cream">{c.name}</span>
-                            <span className="block truncate text-xs text-creamMuted tabular-nums">
+                            <span className="block text-xs text-creamMuted tabular-nums">
                               {Math.round((c.calories * c.portions[0].gramsOrMl) / 100)} kcal · {c.portions[0].label} ({c.portions[0].gramsOrMl} {c.unitType})
                             </span>
                           </span>
@@ -330,8 +336,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                           className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
                         >
                           <span className="min-w-0">
-                            <span className="block truncate font-semibold text-cream">{r.draft.name}</span>
-                            <span className="block truncate text-xs text-creamMuted tabular-nums">
+                            <span className="block break-words font-semibold leading-snug text-cream">{r.draft.name}</span>
+                            <span className="block text-xs text-creamMuted tabular-nums">
                               {r.draft.calories} kcal / 100 {r.draft.unitType} · {r.sourceLabel}
                               {r.draft.brand ? ` · ${r.draft.brand}` : ''}
                             </span>
@@ -391,8 +397,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                       className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-cream">{r.name}</span>
-                        <span className="block truncate text-xs text-creamMuted tabular-nums">
+                        <span className="block break-words font-semibold leading-snug text-cream">{r.name}</span>
+                        <span className="block text-xs text-creamMuted tabular-nums">
                           {recipeServings(r) > 1 ? `${recipePerServing(r).calories} kcal/porción · rinde ${recipeServings(r)}` : `${r.totalCalories} kcal`} ·{' '}
                           {r.ingredients.map((i) => i.foodName).join(' + ')}
                         </span>
@@ -525,7 +531,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
               <ul className="mt-2 space-y-0.5 border-t border-line pt-2 text-xs text-creamMuted">
                 {scaled.ingredients.map((i, idx) => (
                   <li key={idx} className="flex justify-between gap-2 tabular-nums">
-                    <span className="truncate">
+                    <span className="min-w-0 break-words">
                       {i.foodName} · {fmt(i.totalGramsOrMl)}
                       {foods.find((f) => f.id === i.foodId)?.unitType ?? 'g'}
                     </span>

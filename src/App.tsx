@@ -25,6 +25,7 @@ import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus,
 import { UpdateBanner } from './components/layout/UpdateBanner';
 import { DayLogBar } from './components/dashboard/DayLogBar';
 import { AssistantSheet } from './components/assistant/AssistantSheet';
+import { createTapGuard } from './utils/tapGuard';
 import { EntryActionsSheet, type EntryActionsTarget } from './components/dashboard/EntryActionsSheet';
 import { WelcomeCard } from './components/dashboard/WelcomeCard';
 import { ImportFoodSheet } from './components/foods/ImportFoodSheet';
@@ -74,6 +75,7 @@ export default function App() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [welcomeTap] = useState(() => createTapGuard());
   const [entryActions, setEntryActions] = useState<EntryActionsTarget | null>(null);
   // Eliminar con "Deshacer" (4 s): se guardan los registros borrados para reponerlos con el mismo id.
   const [undo, setUndo] = useState<{ entries: MealEntry[]; message: string } | null>(null);
@@ -350,7 +352,7 @@ export default function App() {
 
           {hasAnyLog === false && <WelcomeCard
               onAddMeal={() => setAddStage(stageForHour())}
-              onAddWater={() => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: 250 }).then(() => setToast('💧 +250 ml registrados'))}
+              onAddWater={() => { if (welcomeTap('agua')) void db.waterLogs.add({ date, time: currentTimeHHmm(), ml: 250 }).then(() => setToast('💧 +250 ml registrados')); }}
               onPrescribed={async () => {
                 await setAppMode('recetada');
                 if (!activePlan) setPlanWizard({ initial: null });

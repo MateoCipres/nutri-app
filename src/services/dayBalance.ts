@@ -154,16 +154,27 @@ function partItem(plan: NutritionistPlan, p: PhrasePart, mealLabel: string, eate
 /** Todo lo del día como ítems: los platos (salvo la colación salteada) y lo cargado a mano. */
 export function dayItems(plan: NutritionistPlan, dishes: PlanDish[], extras: ClinicalExtra[]): BalanceItem[] {
   const out: BalanceItem[] = [];
+  // Lo que se comió de verdad en una comida (carga libre) reemplaza a lo que el plan proponía para esa comida, grupo por
+  // grupo: "almorzó pollo con arroz" no suma además el pescado propuesto (v12.1: evita un falso "supera el límite").
+  const replaced = new Map<string, Set<string>>();
+  const extraParts = extras.map((e) => ({ e, parts: canEatPhrase(e.text, plan)?.parts ?? [] }));
+  for (const { e, parts } of extraParts) {
+    if (e.planned) continue;
+    const set = replaced.get(e.mealId) ?? new Set<string>();
+    for (const p of parts) set.add(classifyGroup(p.text));
+    replaced.set(e.mealId, set);
+  }
   for (const d of dishes) {
     if (d.skipped) continue;
     for (const i of d.items ?? []) {
       if (i.group === 'aceite' || !i.food.trim() || isPlaceholder(i.food)) continue;
+      if (!d.eatenAt && replaced.get(d.mealId)?.has(i.group)) continue;
       const part = canEatPhrase(i.food, plan)?.parts[0];
       const status: SafetyStatus = part?.status ?? 'permitido';
       out.push({ name: i.food, text: i.food, group: i.group, qty: 1, mealLabel: d.mealLabel.replace(/\s*\(.*\)/, ''), status, eaten: !!d.eatenAt, source: 'plan', ...flags(plan, i.food, status) });
     }
   }
-  for (const e of extras) for (const p of canEatPhrase(e.text, plan)?.parts ?? []) out.push(partItem(plan, p, e.mealLabel.replace(/\s*\(.*\)/, ''), !e.planned, 'libre'));
+  for (const { e, parts } of extraParts) for (const p of parts) out.push(partItem(plan, p, e.mealLabel.replace(/\s*\(.*\)/, ''), !e.planned, 'libre'));
   return out;
 }
 

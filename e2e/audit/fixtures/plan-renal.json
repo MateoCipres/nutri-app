@@ -1,0 +1,399 @@
+{
+  "kind": "kcala-plan-clinico",
+  "v": 1,
+  "plan": {
+    "name": "Guía de alimentación — Enfermedad renal crónica",
+    "diagnosis": "Enfermedad renal crónica",
+    "noAddedSalt": true,
+    "minLiquidsMl": 2000,
+    "fluidTargetType": "min",
+    "foodGuide": [
+      {
+        "group": "Verduras y hortalizas",
+        "allowed": [
+          "zapallito",
+          "zanahoria",
+          "cebolla"
+        ],
+        "conditionalOrModeration": [
+          {
+            "food": "papa/batata",
+            "condition": "cortar en trozos chicos, remojar y hervir en abundante agua que se descarta si el potasio está alto"
+          }
+        ],
+        "avoid": []
+      },
+      {
+        "group": "Frutas",
+        "allowed": [
+          "manzana",
+          "pera"
+        ],
+        "conditionalOrModeration": [],
+        "avoid": []
+      },
+      {
+        "group": "Carnes, pescados y huevos",
+        "allowed": [
+          "pollo sin piel",
+          "pescado",
+          "carne vacuna magra",
+          "cerdo magro",
+          "huevo"
+        ],
+        "conditionalOrModeration": [],
+        "avoid": [
+          {
+            "food": "fiambres",
+            "reason": "tienen sodio y fósforo"
+          },
+          {
+            "food": "embutidos",
+            "reason": "tienen sodio y fósforo"
+          }
+        ]
+      },
+      {
+        "group": "Lácteos",
+        "allowed": [],
+        "conditionalOrModeration": [
+          {
+            "food": "Lácteos",
+            "condition": "hasta 1 porción por día"
+          }
+        ],
+        "avoid": [
+          {
+            "food": "quesos duros/fundidos",
+            "reason": "tienen fósforo y sodio"
+          }
+        ]
+      },
+      {
+        "group": "Legumbres, frutos secos y semillas",
+        "allowed": [],
+        "conditionalOrModeration": [
+          {
+            "food": "Legumbres",
+            "condition": "remojalas y descartá el agua de cocción, cuentan como proteína del día"
+          }
+        ],
+        "avoid": []
+      },
+      {
+        "group": "Cereales, pan y pastas",
+        "allowed": [
+          "arroz blanco",
+          "fideos",
+          "polenta"
+        ],
+        "conditionalOrModeration": [],
+        "avoid": []
+      },
+      {
+        "group": "Grasas y aceites",
+        "allowed": [
+          "aceite de oliva/girasol"
+        ],
+        "conditionalOrModeration": [],
+        "avoid": [
+          {
+            "food": "frituras"
+          }
+        ]
+      },
+      {
+        "group": "Bebidas",
+        "allowed": [],
+        "conditionalOrModeration": [],
+        "avoid": [
+          {
+            "food": "gaseosas cola",
+            "reason": "tienen fósforo"
+          }
+        ]
+      },
+      {
+        "group": "Sal, condimentos y envasados",
+        "allowed": [
+          "limón",
+          "vinagre",
+          "ajo",
+          "perejil",
+          "orégano",
+          "pimentón",
+          "comino",
+          "laurel",
+          "ají molido"
+        ],
+        "conditionalOrModeration": [],
+        "avoid": [
+          {
+            "food": "caldos en cubo",
+            "reason": "tienen sodio"
+          },
+          {
+            "food": "sal light",
+            "reason": "tiene potasio"
+          },
+          {
+            "food": "sustitutos de sal con potasio",
+            "reason": "tienen potasio"
+          },
+          {
+            "food": "enlatados",
+            "reason": "tienen sodio"
+          }
+        ]
+      }
+    ],
+    "allowedSeasonings": [
+      "limón",
+      "vinagre",
+      "ajo",
+      "cebolla",
+      "perejil",
+      "orégano",
+      "pimentón",
+      "comino",
+      "laurel",
+      "ají molido"
+    ],
+    "proteinPortion": "porción chica, tamaño de la palma de la mano",
+    "generalRules": [
+      "Cociná sin sal y usá los condimentos de \"Mejor elección\".",
+      "Porción chica de carne: del tamaño de la palma de la mano.",
+      "Evitá los productos envasados, enlatados y los fiambres.",
+      "Seguí tus indicaciones personales de líquidos, potasio y fósforo."
+    ],
+    "personal": {
+      "liquidsText": "Líquidos por día: 2 LITROS MINIMO",
+      "potassium": "sin-restriccion",
+      "phosphorus": "sin-restriccion",
+      "nextControl": "en 3 meses"
+    },
+    "prohibited": [
+      "fiambres",
+      "embutidos",
+      "quesos duros",
+      "quesos fundidos",
+      "frituras",
+      "gaseosas cola",
+      "caldos en cubo",
+      "sal light",
+      "sustitutos de sal con potasio",
+      "enlatados"
+    ],
+    "allowed": [
+      "zapallito",
+      "zanahoria",
+      "cebolla",
+      "manzana",
+      "pera",
+      "pollo sin piel",
+      "pescado",
+      "carne vacuna magra",
+      "cerdo magro",
+      "huevo",
+      "arroz blanco",
+      "fideos",
+      "polenta",
+      "aceite de oliva",
+      "aceite de girasol"
+    ],
+    "processingRules": [
+      {
+        "foods": [
+          "papa",
+          "batata"
+        ],
+        "smallCuts": true,
+        "soak": true,
+        "boilDiscard": true,
+        "text": "papa/batata: cortar en trozos chicos, remojar y hervir en abundante agua que se descarta si el potasio está alto"
+      },
+      {
+        "foods": [
+          "Legumbres"
+        ],
+        "soak": true,
+        "boilDiscard": true,
+        "text": "Legumbres: remojalas y descartá el agua de cocción, cuentan como proteína del día"
+      }
+    ],
+    "meals": [
+      {
+        "id": "m1",
+        "label": "Desayuno",
+        "time": "08:00",
+        "components": [
+          {
+            "group": "huevo",
+            "label": "Huevo"
+          },
+          {
+            "group": "fruta",
+            "label": "Fruta",
+            "options": [
+              "Manzana",
+              "Pera"
+            ]
+          }
+        ],
+        "cookingSteps": [
+          "Lavate las manos y separá los ingredientes de esta comida: huevo; manzana o pera.",
+          "Herví huevo en agua 10 minutos, pasalo por agua fría y pelalo.",
+          "Lavá manzana o pera, pelala si hace falta y servila.",
+          "Serví todo junto y no agregues nada que no figure en tu plan."
+        ],
+        "cookingStepsSource": "kcala"
+      },
+      {
+        "id": "m2",
+        "label": "Almuerzo",
+        "time": "13:00",
+        "components": [
+          {
+            "group": "proteina",
+            "label": "Proteína",
+            "options": [
+              "Pollo sin piel",
+              "Pescado",
+              "Carne vacuna magra",
+              "Cerdo magro"
+            ]
+          },
+          {
+            "group": "cereal",
+            "label": "Guarnición",
+            "options": [
+              "Arroz blanco",
+              "Fideos",
+              "Polenta"
+            ]
+          },
+          {
+            "group": "verdura",
+            "label": "Verdura",
+            "options": [
+              "Zapallito",
+              "Zanahoria"
+            ]
+          },
+          {
+            "group": "aceite",
+            "label": "Aceite",
+            "options": [
+              "Aceite de oliva",
+              "Aceite de girasol"
+            ]
+          }
+        ],
+        "cookingSteps": [
+          "Lavate las manos y separá los ingredientes de esta comida: pollo sin piel o pescado o carne vacuna magra o cerdo magro; arroz blanco o fideos o polenta; zapallito o zanahoria; aceite de oliva o aceite de girasol.",
+          "Separá una porción de pollo sin piel o pescado o carne vacuna magra o cerdo magro: porción chica, tamaño de la palma de la mano.",
+          "Retirá la piel y toda la grasa visible de pollo sin piel o pescado o carne vacuna magra o cerdo magro.",
+          "Herví pollo sin piel o pescado o carne vacuna magra o cerdo magro solo en agua, a fuego suave, 20 a 25 minutos, sin sal; si querés, condimentá solo con limón, vinagre, ajo, cebolla, perejil, orégano, pimentón, comino, laurel u ají molido (lo que permite tu guía).",
+          "Cortá pollo sin piel o pescado o carne vacuna magra o cerdo magro en el centro: tiene que estar bien cocido, sin partes crudas ni rosadas.",
+          "Cociná arroz blanco o fideos o polenta en agua hirviendo revolviendo sin parar unos 5 minutos, hasta que espese, sin sal; si querés, condimentá solo con limón, vinagre, ajo, cebolla, perejil, orégano, pimentón, comino, laurel u ají molido (lo que permite tu guía).",
+          "Lavá zapallito o zanahoria, cortalo en trozos y hervilo en agua hasta que esté tierno, sin sal; si querés, condimentá solo con limón, vinagre, ajo, cebolla, perejil, orégano, pimentón, comino, laurel u ají molido (lo que permite tu guía).",
+          "Al servir, agregá aceite de oliva o aceite de girasol en crudo, nunca para cocinar.",
+          "Serví todo junto y no agregues nada que no figure en tu plan."
+        ],
+        "cookingStepsSource": "kcala"
+      },
+      {
+        "id": "m3",
+        "label": "Merienda",
+        "time": "17:00",
+        "components": [
+          {
+            "group": "huevo",
+            "label": "Huevo"
+          },
+          {
+            "group": "fruta",
+            "label": "Fruta",
+            "options": [
+              "Manzana",
+              "Pera"
+            ]
+          }
+        ],
+        "cookingSteps": [
+          "Lavate las manos y separá los ingredientes de esta comida: huevo; manzana o pera.",
+          "Herví huevo en agua 10 minutos, pasalo por agua fría y pelalo.",
+          "Lavá manzana o pera, pelala si hace falta y servila.",
+          "Serví todo junto y no agregues nada que no figure en tu plan."
+        ],
+        "cookingStepsSource": "kcala"
+      },
+      {
+        "id": "m4",
+        "label": "Cena",
+        "time": "21:00",
+        "components": [
+          {
+            "group": "proteina",
+            "label": "Proteína",
+            "options": [
+              "Pollo sin piel",
+              "Pescado",
+              "Carne vacuna magra",
+              "Cerdo magro"
+            ]
+          },
+          {
+            "group": "cereal",
+            "label": "Guarnición",
+            "options": [
+              "Arroz blanco",
+              "Fideos",
+              "Polenta"
+            ]
+          },
+          {
+            "group": "verdura",
+            "label": "Verdura",
+            "options": [
+              "Zapallito",
+              "Zanahoria"
+            ]
+          },
+          {
+            "group": "aceite",
+            "label": "Aceite",
+            "options": [
+              "Aceite de oliva",
+              "Aceite de girasol"
+            ]
+          }
+        ],
+        "cookingSteps": [
+          "Lavate las manos y separá los ingredientes de esta comida: pollo sin piel o pescado o carne vacuna magra o cerdo magro; arroz blanco o fideos o polenta; zapallito o zanahoria; aceite de oliva o aceite de girasol.",
+          "Separá una porción de pollo sin piel o pescado o carne vacuna magra o cerdo magro: porción chica, tamaño de la palma de la mano.",
+          "Retirá la piel y toda la grasa visible de pollo sin piel o pescado o carne vacuna magra o cerdo magro.",
+          "Herví pollo sin piel o pescado o carne vacuna magra o cerdo magro solo en agua, a fuego suave, 20 a 25 minutos, sin sal; si querés, condimentá solo con limón, vinagre, ajo, cebolla, perejil, orégano, pimentón, comino, laurel u ají molido (lo que permite tu guía).",
+          "Cortá pollo sin piel o pescado o carne vacuna magra o cerdo magro en el centro: tiene que estar bien cocido, sin partes crudas ni rosadas.",
+          "Cociná arroz blanco o fideos o polenta en agua hirviendo revolviendo sin parar unos 5 minutos, hasta que espese, sin sal; si querés, condimentá solo con limón, vinagre, ajo, cebolla, perejil, orégano, pimentón, comino, laurel u ají molido (lo que permite tu guía).",
+          "Lavá zapallito o zanahoria, cortalo en trozos y hervilo en agua hasta que esté tierno, sin sal; si querés, condimentá solo con limón, vinagre, ajo, cebolla, perejil, orégano, pimentón, comino, laurel u ají molido (lo que permite tu guía).",
+          "Al servir, agregá aceite de oliva o aceite de girasol en crudo, nunca para cocinar.",
+          "Serví todo junto y no agregues nada que no figure en tu plan."
+        ],
+        "cookingStepsSource": "kcala"
+      }
+    ]
+  },
+  "medications": [
+    {
+      "name": "Losartán",
+      "dose": "50 mg",
+      "times": [
+        "08:00",
+        "20:00"
+      ],
+      "notify": false
+    }
+  ],
+  "tolerance": []
+}

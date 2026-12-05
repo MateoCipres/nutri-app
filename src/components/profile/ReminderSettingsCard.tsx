@@ -134,8 +134,8 @@ export function ReminderSettingsCard({ profile }: { profile: UserProfile }) {
         </div>
         <ul className="space-y-2 pl-8">
           {(Object.keys(MAIN_MEAL_LABELS) as MainMealStage[]).map((st) => (
-            <li key={st} className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-cream">{MAIN_MEAL_LABELS[st]}</span>
+            <li key={st} className="flex flex-wrap items-center gap-2">
+              <span className="min-w-[5.5rem] flex-1 break-words text-sm font-semibold text-cream">{MAIN_MEAL_LABELS[st]}</span>
               <input
                 type="time"
                 className="field h-10 min-h-0 w-[104px] px-2"

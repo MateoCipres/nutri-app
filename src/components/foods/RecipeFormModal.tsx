@@ -6,6 +6,8 @@ import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber, round1 }
 import { buildRecipeIngredient, sumRecipeIngredients } from '../../services/progressMath';
 import type { FoodItem, RecipeIngredient, SavedRecipe } from '../../types/nutrition';
 import { fmt } from '../../utils/helpers';
+import { normalizeText, searchFoods } from '../../utils/foodSearch';
+import { catalogToFood, ensureFoodId, searchCatalog } from '../../services/catalogSearch';
 
 interface RecipeFormModalProps {
   open: boolean;
@@ -28,6 +30,9 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [servingsText, setServingsText] = useState('1');
   const [cookedText, setCookedText] = useState('');
+  // v12.1: el ingrediente se busca en tu base y en el catálogo KCALA (antes era una lista con sólo tu base).
+  const [pickQuery, setPickQuery] = useState('');
+  const [pendingFood, setPendingFood] = useState<FoodItem | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -36,11 +41,34 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
     setServingsText(String(initial?.servings ?? 1));
     setCookedText(initial?.cookedWeightG ? String(initial.cookedWeightG) : '');
     setPickFoodId('');
+    setPickQuery('');
+    setPendingFood(null);
     setError(null);
     setConfirmDelete(false);
   }, [open, initial]);
 
-  const food = foods.find((f) => f.id === pickFoodId) ?? null;
+  const food = foods.find((f) => f.id === pickFoodId) ?? (pendingFood && pendingFood.id === pickFoodId ? pendingFood : null);
+  const pickResults = useMemo(() => {
+    const q = pickQuery.trim();
+    const mine = (q ? searchFoods(foods, q) : foods).slice(0, 8).map((f) => ({ key: `m-${f.id}`, name: f.name, food: f }));
+    if (normalizeText(q).length < 2) return mine;
+    const own = new Set(foods.map((f) => normalizeText(f.name)));
+    const cat = searchCatalog(q, 12)
+      .filter((c) => !own.has(normalizeText(c.name)) && !foods.some((f) => f.catalogKey === c.key))
+      .slice(0, 8)
+      .map((c) => ({ key: `c-${c.key}`, name: c.name, food: catalogToFood(c) }));
+    return [...mine, ...cat].slice(0, 12);
+  }, [pickQuery, foods]);
+  async function choose(f: FoodItem) {
+    try {
+      const id = f.id ?? (await ensureFoodId(f));
+      if (f.id == null) setPendingFood({ ...f, id });
+      setPickFoodId(id);
+      setPickQuery('');
+    } catch (err) {
+      setError(`No se pudo agregar: ${(err as Error).message}`);
+    }
+  }
 
   useEffect(() => {
     if (!food) return;
@@ -161,7 +189,7 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
                 <li key={`${ing.foodId}-${i}`} className="flex items-center gap-2 py-2 pl-3 pr-1">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
-                      <p className="truncate font-semibold text-cream">{ing.foodName}</p>
+                      <p className="break-words font-semibold leading-snug text-cream">{ing.foodName}</p>
                       <p className="shrink-0 font-bold text-golden tabular-nums">{ing.calories} kcal</p>
                     </div>
                     <p className="text-xs text-creamMuted tabular-nums">
@@ -184,19 +212,35 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
 
         <fieldset className="space-y-3 rounded-2xl border border-line p-3">
           <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Agregar ingrediente</legend>
-          <select
-            aria-label="Alimento"
-            className="field"
-            value={pickFoodId}
-            onChange={(e) => setPickFoodId(e.target.value ? Number(e.target.value) : '')}
-          >
-            <option value="">Elegí un alimento…</option>
-            {foods.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
+          {food ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-golden/60 bg-surfaceHover px-3 py-2">
+              <span className="min-w-0 break-words font-semibold text-cream">{food.name}</span>
+              <button type="button" className="min-h-[44px] shrink-0 px-2 text-sm font-semibold text-golden" onClick={() => setPickFoodId('')}>
+                Cambiar
+              </button>
+            </div>
+          ) : (
+            <>
+              <input
+                aria-label="Buscar alimento"
+                className="field"
+                placeholder="Buscar: leche entera, banana, whey…"
+                value={pickQuery}
+                onChange={(e) => setPickQuery(e.target.value)}
+              />
+              <ul className="max-h-56 space-y-1.5 overflow-y-auto" aria-label="Resultados">
+                {pickResults.map((r) => (
+                  <li key={r.key}>
+                    <button type="button" className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5 text-left text-sm text-cream" onClick={() => void choose(r.food)}>
+                      <span className="min-w-0 break-words">{r.name}</span>
+                      <Plus size={16} className="shrink-0 text-golden" />
+                    </button>
+                  </li>
+                ))}
+                {!pickResults.length && <li className="text-sm text-creamMuted">Sin resultados en tu base ni en el catálogo.</li>}
+              </ul>
+            </>
+          )}
 
           {food && (
             <>

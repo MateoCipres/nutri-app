@@ -71,6 +71,11 @@ export function bestMatch<T extends { name: string; brand?: string }>(items: T[]
 /** Qué se entiende por la palabra sola ("medialuna" = de manteca, "factura" = surtidas…). */
 const GENERIC_DEFAULTS: Record<string, string> = {
   medialuna: 'Medialuna de manteca',
+  'cafe con leche': 'Café con leche con leche entera',
+  'pollo con pure': 'Pollo al horno con puré',
+  'empanada de carne': 'Empanada de carne (al horno)',
+  'empanada de jamon y queso': 'Empanada de jamón y queso (al horno)',
+  'empanada de pollo': 'Empanada de pollo (al horno)',
   factura: 'Facturas surtidas (promedio)',
   bizcocho: 'Bizcochos de grasa',
   bizcochito: 'Bizcochos de grasa',
@@ -113,12 +118,19 @@ export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'ca
   if (mine && mine.score >= 70) return { food: mine.item, score: mine.score, from: 'base' };
   const catalog = pool.catalog ?? catalogFoods();
   const nq = normalizeText(query);
-  const generic = GENERIC_DEFAULTS[nq] ?? GENERIC_DEFAULTS[singular(nq)];
-  if (generic && (!mine || mine.score < 60)) {
+  // v12.1: plural → singular palabra por palabra ("empanadas de carne" → "empanada de carne", no "Pan de carne").
+  const sing = nq.split(' ').map((w) => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w)).join(' ');
+  const generic = GENERIC_DEFAULTS[nq] ?? GENERIC_DEFAULTS[singular(nq)] ?? GENERIC_DEFAULTS[sing];
+  // Tu base ya ganó arriba si coincidía fuerte (≥70); una coincidencia parcial ("carne" en "Carne vacuna magra") no tapa al genérico.
+  if (generic) {
     const g = catalog.find((f) => f.name === generic);
     if (g) return { food: g, score: 90, from: 'catalogo' };
   }
-  const cat = bestMatch(catalog, query, minScore);
+  let cat = bestMatch(catalog, query, minScore);
+  if (sing !== nq && (!cat || cat.score < 90)) {
+    const alt = bestMatch(catalog, sing, minScore);
+    if (alt && (!cat || alt.score > cat.score)) cat = alt;
+  }
   if (mine && (!cat || mine.score >= cat.score)) return { food: mine.item, score: mine.score, from: 'base' };
   if (cat) return { food: cat.item, score: cat.score, from: 'catalogo' };
   // Último intento: sin la última palabra ("huevos revueltos con queso" → "huevos revueltos").

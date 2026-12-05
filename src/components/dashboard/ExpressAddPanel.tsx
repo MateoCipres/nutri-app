@@ -31,6 +31,8 @@ interface ExpressAddPanelProps {
   onDone: () => void;
   /** Texto compartido desde otra app (Web Share Target): se pega listo para analizar. */
   initialText?: string;
+  /** v12.1: al venir desde el buscador ("Desarmar el plato"), analiza solo sin pedir otro toque. */
+  autoAnalyze?: boolean;
   /** Foto compartida desde otra app: se analiza apenas se abre. */
   initialPhoto?: File | null;
 }
@@ -75,7 +77,7 @@ function toRows(items: ExpressItem[]): Row[] {
 }
 
 /** Carga Express: una frase → varios alimentos. Con API Key usa Gemini; sin ella, el parser local con tu base. */
-export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto }: ExpressAddPanelProps) {
+export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto, autoAnalyze = false }: ExpressAddPanelProps) {
   const [text, setText] = useState(initialText ?? '');
   const photoInput = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -107,6 +109,13 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       setBusy(false);
     }
   }
+
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (!autoAnalyze || autoRan.current || !text.trim()) return;
+    autoRan.current = true;
+    void analyze();
+  }, [autoAnalyze]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function analyzePhoto(file: File) {
     setNotice(null);
@@ -266,7 +275,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
                       onChange={(e) => setRows((rs) => (rs ?? []).map((x) => (x.key === r.key ? { ...x, checked: e.target.checked } : x)))}
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-cream">{r.food?.name ?? r.foodText}</p>
+                      <p className="break-words font-semibold leading-snug text-cream">{r.food?.name ?? r.foodText}</p>
                       {r.ingredients && r.ingredients.length > 1 && <p className="text-xs text-creamMuted">{r.ingredients.map((x) => `${x.foodName} ${x.totalGramsOrMl} g`).join(' + ')}</p>}
                       <p className="text-xs text-creamMuted">
                         “{r.raw}” · {r.source === 'base' ? 'de tu base' : r.source === 'catalogo' ? 'catálogo KCALA' : r.source === 'combo' ? 'tu combo guardado' : r.source === 'plato' ? 'plato desarmado' : r.source === 'ia' ? 'estimado por IA' : 'no encontrado'}

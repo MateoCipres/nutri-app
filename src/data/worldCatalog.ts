@@ -123,8 +123,12 @@ function push(f: Omit<CatalogFood, 'key'>) {
   ALL.push({ ...f, key });
 }
 
-function add(category: CatalogCategory, rows: Row[], unitType: 'g' | 'ml' = 'g') {
+/** Bebidas que estaban cargadas en gramos dentro de bloques sólidos (v12.1): se muestran en ml ("1 vaso (250 ml)"). */
+const DRINK_NAME = /^(Leche(?! en polvo| condensada)|Yogur bebible|Caldo|K[eé]fir|Batido|Shake|Licuado|Jugo|Bebida|Chocolatada)/;
+
+function add(category: CatalogCategory, rows: Row[], blockUnit: 'g' | 'ml' = 'g') {
   for (const [name, calories, protein, carbs, fat, sodiumMg, potassiumMg, portions, aliases] of rows) {
+    const unitType = blockUnit === 'g' && DRINK_NAME.test(name) ? 'ml' : blockUnit;
     push({
       name,
       category,
@@ -451,6 +455,8 @@ add('casera', [
   ['Milanesa napolitana', 245, 18, 13, 13.5, 620, 300, '1 milanesa:220', 'milanesa a la napolitana'],
   ['Milanesa napolitana con papas fritas', 270, 12.5, 26, 13.5, 450, 420, '1 plato:420', 'milanesa con fritas'],
   ['Milanesa con puré', 160, 11, 14, 6.5, 330, 330, '1 plato:400'],
+  ['Pollo al horno con puré', 135, 12.5, 9, 5.5, 280, 340, '1 plato:400', 'pollo con pure'],
+  ['Pollo a la plancha con ensalada', 105, 15, 3, 3.5, 230, 330, '1 plato:350', 'pollo con ensalada'],
   ['Milanesa a caballo (con huevo frito)', 245, 18, 12, 14, 420, 270, '1 plato:230'],
   ['Milanesa de soja', 220, 13, 20, 9.5, 450, 400, 'u120', 'milanesa vegana'],
   ['Milanesa de berenjena', 180, 4.5, 20, 9.5, 350, 250, 'u100'],

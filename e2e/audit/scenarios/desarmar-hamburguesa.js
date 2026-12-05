@@ -1,0 +1,16 @@
+await page.reload(); await sleep(1200);
+await page.locator('nav').getByRole('button', { name: 'Hoy' }).click(); await sleep(500);
+await page.getByRole('button', { name: /^Agregar a Cena/ }).first().click(); await sleep(700);
+const d = page.locator('[role="dialog"]').last();
+await d.locator('input[placeholder*="Buscar"]').first().fill('hamburguesa doble con lechuga, tomate, huevo y mayonesa'); await sleep(600);
+await d.getByRole('button', { name: /Desarmar el plato|Estimar con IA/ }).click(); await sleep(1200);
+out.push('textarea: ' + await d.locator('textarea').inputValue());
+out.push('express: ' + (await d.innerText()).replace(/\s+/g, ' ').slice(0, 520));
+out.push(await audit('express hamburguesa'));
+const save = d.locator('button.btn-primary:visible').last();
+out.push('guardar: ' + (await save.innerText()).replace(/\s+/g, ' '));
+await save.dblclick(); await sleep(1000);
+const today = await page.evaluate(() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`; });
+out.push('entries: ' + (await dbq('entries', 'date', today)).map(e => `${e.stage}:${e.foodName}:${e.calories}`).join(' | '));
+out.push(await audit('hoy'));
+return out.join('\n');

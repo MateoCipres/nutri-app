@@ -38,6 +38,13 @@ export function ClinicalShareActions({ plan, compact = false }: { plan: Nutritio
   const [code, setCode] = useState<string | null>(null);
   const [qr, setQr] = useState<PlanQr | null | undefined>(undefined);
   const [big, setBig] = useState(false);
+  // El QR a pantalla completa también se cierra con Escape / Atrás del teclado.
+  useEffect(() => {
+    if (!big) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setBig(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [big]);
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 

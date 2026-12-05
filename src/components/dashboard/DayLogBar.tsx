@@ -30,6 +30,9 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
  * Barra de "Contame tu día" en Hoy (ambos modos): texto o 🎙️ en un solo mensaje → tarjeta de confirmación
  * por secciones → "✅ Guardar todo en mi día" con "↩️ Deshacer" durante 8 segundos.
  */
+/** Un pedazo no reconocido se muestra corto (alguien pegó 1000 letras sin espacios). */
+const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
+
 export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining, onToast, onOpenAssistant }: DayLogBarProps) {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<DayLogParse | null>(null);
@@ -53,7 +56,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
     if (!t) return;
     const p = parseFullDayConversationalLog(t, { foods, recipes });
     if (isEmptyParse(p)) {
-      setNotice(p.unknown.length ? `No reconocí: ${p.unknown.join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
+      setNotice(p.unknown.length ? `No reconocí: ${p.unknown.map(shortUnknown).join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
       return;
     }
     setNotice(null);
@@ -381,7 +384,7 @@ export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogPa
             </Row>
           </Section>
         )}
-        {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
+        {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.map(shortUnknown).join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
         {empty && <p className="text-sm text-creamMuted">No queda nada para guardar.</p>}
         {error && <p className="text-sm text-cream">{error}</p>}
       </div>

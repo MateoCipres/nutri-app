@@ -129,13 +129,17 @@ export function extractSteps(t: string): { steps: number; span: string } | null 
   return { steps: Math.round(n), span: m[0] };
 }
 
-const WEIGHT_RE = /\b(?:me pese|me pesé|peso|pesaba|pesando|estoy en|marque|marco la balanza)\s*(?:en\s+|unos?\s+|de\s+)?(\d{2,3}(?:\.\d{1,2})?)\s*(?:kg|kilos?|kilogramos?)?\b/;
+const WEIGHT_RE = /\b(?:me pese|me pesé|peso|pesaba|pesando|estoy en|marque|marco la balanza)\s*(?:en\s+|unos?\s+|de\s+)?(-?\d{1,4}(?:\.\d{1,2})?)\s*(?:kg|kilos?|kilogramos?)?\b/;
 
-export function extractWeight(t: string): { kg: number; span: string } | null {
+/** kg = null: dijo un peso imposible ("me pesé -5 kg", "0 kilos"): se descarta en vez de leerlo como comida. */
+export function extractWeight(t: string): { kg: number | null; span: string } | null {
   const m = t.match(WEIGHT_RE);
   if (!m) return null;
   const kg = Number(m[1]);
-  if (!(kg >= 25 && kg <= 350)) return null;
+  if (!(kg >= 25 && kg <= 350)) {
+    // Sólo si claramente habla de peso ("estoy en 3 comidas" no es un peso).
+    return /pes|balanza|kg|kilo/.test(m[0]) ? { kg: null, span: m[0] } : null;
+  }
   return { kg: Math.round(kg * 10) / 10, span: m[0] };
 }
 
@@ -402,7 +406,8 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
   }
   const weight = extractWeight(t);
   if (weight) {
-    result.weightKg = weight.kg;
+    if (weight.kg != null) result.weightKg = weight.kg;
+    else result.unknown.push(`${weight.span.trim()} (peso fuera de rango)`);
     cut(weight.span);
   }
   const wk = extractWorkouts(t);
@@ -426,12 +431,14 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
     for (const rawChunk of seg.text.split(/\s*(?:[;]|\.(?!\d))\s*/)) {
       const body = stripLead(rawChunk.replace(/^[,\s]+|[,\s]+$/g, ''));
       if (!body || body.replace(/[\s,]/g, '').length < 2) continue;
-      // Líquidos primero: cada pedazo separado por coma / "y" + cantidad.
-      const parts = body.split(/\s*,\s*|\s+y\s+(?=(?:\d|un[ao]?\b|dos\b|tres\b|cuatro\b|cinco\b|medio\b|media\b))/);
+      // Líquidos primero: cada pedazo separado por coma / "y" + cantidad / "y" + verbo ("…y tomé 3 vasos de agua").
+      const parts = body.split(/\s*,\s*|\s+y\s+(?=(?:\d|un[ao]?\b|dos\b|tres\b|cuatro\b|cinco\b|medio\b|media\b|(?:me |se )?(?:tome|tomo|tomamos|bebi|bebio|comi|comio|comimos|pique|probe)\b))/);
       const foodParts: string[] = [];
       for (const p0 of parts) {
         const p = stripLead(p0);
         if (!p) continue;
+        // "0 empanadas" / "cero vasos": cantidad nula, no se registra nada (antes sumaba 1 unidad).
+        if (/^(?:0+(?:[.,]0+)?|cero)\s/.test(p)) continue;
         const liq = parseLiquidAmount(p);
         const plain = plainLiquidLabel(liq ? liq.rest || p : p);
         if (liq && plain) {
