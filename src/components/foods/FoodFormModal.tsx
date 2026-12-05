@@ -38,6 +38,7 @@ const SOURCE_LABEL: Record<FoodItem['source'], string> = {
   ocr: 'Escaneo de etiqueta',
   openfoodfacts: 'Open Food Facts',
   usda: 'USDA',
+  catalogo: 'Catálogo KCALA',
 };
 
 const toText = (n: number) => (n ? String(n) : '');

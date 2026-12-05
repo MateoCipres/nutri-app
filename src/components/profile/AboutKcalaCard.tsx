@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { APP_VERSION, APP_VERSION_LABEL } from '../../version';
 import { Check, Copy, Github, Link2, Mail, Smartphone } from 'lucide-react';
 
 export const APP_URL = 'https://nutri-app-nine-phi.vercel.app';
@@ -66,6 +67,7 @@ export function AboutKcalaCard() {
       <div>
         <h2 className="text-base font-bold text-cream">© 2026 KCALA · Creado por Mateo Ciprés</h2>
         <p className="text-sm text-creamMuted">Desarrollador Full-Stack · Reconquista, Santa Fe, Argentina</p>
+        <p className="mt-1 text-xs font-semibold text-golden tabular-nums">Versión {APP_VERSION} · {APP_VERSION_LABEL}</p>
       </div>
 
       <div className="space-y-2">

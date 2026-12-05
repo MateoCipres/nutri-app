@@ -2,10 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, Mic, Plus, Sparkles } from 'lucide-react';
 import { db } from '../../db/database';
 import { askGeminiJson, askGeminiTextJson, compressImageToBase64 } from '../../services/ocrService';
-import { EXPRESS_PROMPT, itemsFromAi, macrosFor, parseExpressText, PLATE_PROMPT, type ExpressItem } from '../../utils/naturalLanguageParser';
-import type { FoodItem, MealEntry, MealStage } from '../../types/nutrition';
+import { EXPRESS_PROMPT, itemsFromAi, macrosFor, PLATE_PROMPT, type ExpressItem } from '../../utils/naturalLanguageParser';
+import { resolveMealText, type ResolvedItem } from '../../utils/mealResolver';
+import { ensureFoodId } from '../../services/catalogSearch';
+import type { FoodItem, MealEntry, MealStage, RecipeIngredient, SavedRecipe } from '../../types/nutrition';
 
-interface Row extends ExpressItem {
+interface Row extends Omit<ExpressItem, 'source'> {
+  source: ExpressItem['source'] | ResolvedItem['source'];
+  /** Combos guardados y platos compuestos (v12): se guardan como comida combinada. */
+  ingredients?: RecipeIngredient[];
+  recipeId?: number;
+  note?: string;
   key: string;
   checked: boolean;
   /** Macros por gramo para recalcular ítems de la IA al cambiar los gramos. */
@@ -14,6 +21,8 @@ interface Row extends ExpressItem {
 
 interface ExpressAddPanelProps {
   foods: FoodItem[];
+  /** v12: combos guardados ("mi batido con doble scoop"). */
+  recipes?: SavedRecipe[];
   date: string;
   stage: MealStage;
   stageLabel: string;
@@ -28,6 +37,31 @@ interface ExpressAddPanelProps {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
+/** Ítems del resolvedor offline (tu base + catálogo mundial + combos + platos compuestos) → filas editables. */
+function fromResolved(items: ResolvedItem[]): Row[] {
+  return items.map((it, i) => ({
+    raw: it.raw,
+    foodText: it.name,
+    quantity: 1,
+    unit: null,
+    food: it.food,
+    grams: it.grams,
+    portionLabel: it.note ? `${it.portionLabel} · ${it.note}` : it.portionLabel,
+    calories: it.calories,
+    protein: it.protein,
+    carbs: it.carbs,
+    fat: it.fat,
+    ...(it.fiber != null ? { fiber: it.fiber } : {}),
+    source: it.source,
+    ...(it.ingredients ? { ingredients: it.ingredients } : {}),
+    ...(it.recipeId != null ? { recipeId: it.recipeId } : {}),
+    ...(it.note ? { note: it.note } : {}),
+    key: `${i}-${it.raw}`,
+    checked: it.source !== 'sin-coincidencia' && it.grams > 0,
+    perGram: !it.food && it.grams > 0 ? { calories: it.calories / it.grams, protein: it.protein / it.grams, carbs: it.carbs / it.grams, fat: it.fat / it.grams } : null,
+  }));
+}
+
 function toRows(items: ExpressItem[]): Row[] {
   return items.map((it, i) => ({
     ...it,
@@ -41,7 +75,7 @@ function toRows(items: ExpressItem[]): Row[] {
 }
 
 /** Carga Express: una frase → varios alimentos. Con API Key usa Gemini; sin ella, el parser local con tu base. */
-export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto }: ExpressAddPanelProps) {
+export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto }: ExpressAddPanelProps) {
   const [text, setText] = useState(initialText ?? '');
   const photoInput = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -66,8 +100,8 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
           setNotice(`Gemini no respondió (${(err as Error).message}). Usé el lector offline con tu base.`);
         }
       }
-      const items = parseExpressText(t, foods);
-      setRows(toRows(items));
+      const items = resolveMealText(t, { foods, recipes });
+      setRows(fromResolved(items));
       if (!items.length) setNotice('No encontré alimentos en el texto.');
     } finally {
       setBusy(false);
@@ -122,17 +156,40 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
     );
   }
 
-  const chosen = (rows ?? []).filter((r) => r.checked && r.grams > 0 && (r.food || r.source === 'ia'));
+  const chosen = (rows ?? []).filter((r) => r.checked && r.grams > 0 && (r.food || r.source === 'ia' || r.ingredients));
   const total = chosen.reduce((a, r) => a + r.calories, 0);
 
   async function save() {
     if (!chosen.length) return;
     setSaving(true);
-    const entries: MealEntry[] = chosen.map((r) => ({
+    // Los alimentos del catálogo mundial se copian a tu base la primera vez que los usás.
+    const ids = new Map<string, number>();
+    for (const r of chosen) if (r.food && r.food.id == null && !r.ingredients) ids.set(r.key, await ensureFoodId(r.food));
+    const entries: MealEntry[] = chosen.map((r) => {
+      if (r.ingredients) {
+        const k = r.grams && r.ingredients.reduce((a, x) => a + x.totalGramsOrMl, 0) ? r.grams / r.ingredients.reduce((a, x) => a + x.totalGramsOrMl, 0) : 1;
+        return {
+          date,
+          stage,
+          time,
+          foodId: 0,
+          ...(r.recipeId != null ? { recipeId: r.recipeId } : {}),
+          foodName: r.note ? `${r.foodText} (${r.note})` : r.foodText,
+          portionLabel: r.portionLabel,
+          quantityMultiplier: 1,
+          totalGramsOrMl: r.grams,
+          ingredients: r.ingredients.map((x) => ({ ...x, totalGramsOrMl: Math.round(x.totalGramsOrMl * k), calories: Math.round(x.calories * k), protein: r1(x.protein * k), carbs: r1(x.carbs * k), fat: r1(x.fat * k) })),
+          calories: r.calories,
+          protein: r.protein,
+          carbs: r.carbs,
+          fat: r.fat,
+        };
+      }
+      return {
       date,
       stage,
       time,
-      foodId: r.food?.id ?? 0,
+      foodId: r.food?.id ?? ids.get(r.key) ?? 0,
       foodName: r.food?.name ?? r.foodText.charAt(0).toUpperCase() + r.foodText.slice(1),
       portionLabel: `${r.portionLabel}${r.portionLabel.includes(' g') ? '' : ` (${r.grams} ${r.food?.unitType ?? 'g'})`}`,
       quantityMultiplier: 1,
@@ -142,7 +199,8 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
       carbs: r.carbs,
       fat: r.fat,
       ...(r.fiber != null ? { fiber: r.fiber } : {}),
-    }));
+      };
+    });
     try {
       await db.entries.bulkAdd(entries);
       onDone();
@@ -187,7 +245,7 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
         }}
       />
       <p className="flex items-center gap-1.5 text-xs text-creamMuted">
-        <Mic size={14} /> {apiKey ? 'Se interpreta con Gemini; si falla, con tu base offline.' : 'Se interpreta offline con los alimentos de tu base.'}
+        <Mic size={14} /> {apiKey ? 'Se interpreta con Gemini; si falla, offline con tu base y el catálogo.' : 'Se interpreta offline con tu base, tus combos y el catálogo KCALA.'}
       </p>
       {notice && <p className="text-sm text-[#D97706]">{notice}</p>}
 
@@ -195,7 +253,7 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
         <>
           <ul className="space-y-2">
             {rows.map((r) => {
-              const usable = !!r.food || r.source === 'ia';
+              const usable = !!r.food || r.source === 'ia' || !!r.ingredients;
               return (
                 <li key={r.key} className={`rounded-xl border p-2.5 ${r.checked ? 'border-golden/60 bg-surfaceHover' : 'border-line'}`}>
                   <div className="flex items-start gap-2">
@@ -209,8 +267,9 @@ export function ExpressAddPanel({ foods, date, stage, stageLabel, time, apiKey, 
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-cream">{r.food?.name ?? r.foodText}</p>
+                      {r.ingredients && r.ingredients.length > 1 && <p className="text-xs text-creamMuted">{r.ingredients.map((x) => `${x.foodName} ${x.totalGramsOrMl} g`).join(' + ')}</p>}
                       <p className="text-xs text-creamMuted">
-                        “{r.raw}” · {r.source === 'base' ? 'de tu base' : r.source === 'ia' ? 'estimado por IA' : 'no está en tu base'}
+                        “{r.raw}” · {r.source === 'base' ? 'de tu base' : r.source === 'catalogo' ? 'catálogo KCALA' : r.source === 'combo' ? 'tu combo guardado' : r.source === 'plato' ? 'plato desarmado' : r.source === 'ia' ? 'estimado por IA' : 'no encontrado'}
                       </p>
                       {usable && (
                         <p className="text-xs text-creamMuted tabular-nums">

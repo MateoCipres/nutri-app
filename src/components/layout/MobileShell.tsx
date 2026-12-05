@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { BookOpen, Camera, ChartLine, ChefHat, Dumbbell, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
+import { BookOpen, Camera, ChartLine, ChefHat, Dumbbell, MessageCircle, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
 
 export type TabId = 'diario' | 'alimentos' | 'escanear' | 'entrenos' | 'progreso' | 'perfil' | 'recetas';
 
@@ -25,17 +25,24 @@ interface MobileShellProps {
   onTabChange: (tab: TabId) => void;
   children: ReactNode;
   clinical?: boolean;
+  /** v12: acceso rápido al Asistente desde la cabecera. */
+  onAssistant?: () => void;
 }
 
-export function MobileShell({ tab, onTabChange, children, clinical = false }: MobileShellProps) {
+export function MobileShell({ tab, onTabChange, children, clinical = false, onAssistant }: MobileShellProps) {
   const tabs = clinical ? CLINICAL_TABS : TABS;
   return (
     <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-hidden">
-      <header className="px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <p className="flex items-baseline gap-2 leading-none">
+      <header className="flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <p className="flex min-w-0 flex-1 items-baseline gap-2 leading-none">
           <span className="text-base font-black tracking-[0.18em] text-golden">KCALA</span>
           <span className="min-w-0 truncate text-[11px] font-medium text-creamMuted">Kilocalorías, Control, Alimentación y Logros Atléticos</span>
         </p>
+        {onAssistant && (
+          <button type="button" onClick={onAssistant} aria-label="Preguntarle al Asistente" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-golden/60 text-golden">
+            <MessageCircle size={20} />
+          </button>
+        )}
       </header>
       <main className="px-4 pt-3">{children}</main>
 

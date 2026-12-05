@@ -23,8 +23,15 @@ export interface FoodItem {
   /** v7: fibra dietética por baseAmount (opcional; alimentos viejos no la tienen). */
   fiber?: number;
   portions: CustomPortion[];
-  source: 'manual' | 'ocr' | 'openfoodfacts' | 'usda';
+  source: 'manual' | 'ocr' | 'openfoodfacts' | 'usda' | 'catalogo';
   createdAt: number;
+  /** v12: sodio y potasio en mg por baseAmount (opcionales; los alimentos viejos no los tienen). */
+  sodiumMg?: number;
+  potassiumMg?: number;
+  /** v12: ítem del catálogo mundial del que se copió (evita duplicarlo). */
+  catalogKey?: string;
+  /** v12: código de barras (EAN/UPC) si vino de un escaneo. */
+  barcode?: string;
 }
 
 export interface MealEntry {
@@ -48,6 +55,11 @@ export interface MealEntry {
   ingredients?: RecipeIngredient[];
   /** Si el registro lo creó un suplemento con macros (ej. proteína en polvo), el log que lo originó. */
   supplementLogId?: number;
+  /** v12: sodio y potasio del registro en mg (si el alimento los informa). */
+  sodiumMg?: number;
+  potassiumMg?: number;
+  /** v12: creado desde el registro conversacional del día (texto o voz). */
+  viaVoice?: boolean;
 }
 
 export interface RecipeIngredient {
@@ -83,6 +95,8 @@ export interface WaterLog {
   date: string;
   time: string;
   ml: number;
+  /** v12: qué se tomó ("Mate", "Agua", "Té"…), si se registró por texto o voz. */
+  label?: string;
 }
 
 export type SupplementCategory = 'creatina' | 'proteina' | 'vitaminas' | 'otro';
@@ -400,6 +414,20 @@ export interface WellbeingLog {
   date: string;
   feeling: WellbeingFeeling;
   note?: string;
+  createdAt: number;
+  /** v12: etiquetas de ánimo/energía detectadas ("mucha energía", "estresado"…). */
+  moods?: string[];
+}
+
+/** v12: caché offline de resultados de Open Food Facts / USDA (búsquedas y códigos de barras). */
+export interface OnlineFoodCache {
+  id?: number;
+  /** "off-<código>" / "usda-<fdcId>". */
+  key: string;
+  query: string;
+  barcode?: string;
+  sourceLabel: 'Open Food Facts' | 'USDA';
+  draft: Omit<FoodItem, 'createdAt' | 'id'>;
   createdAt: number;
 }
 

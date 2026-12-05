@@ -4,7 +4,7 @@
  * La API Key de Gemini NUNCA viaja en el archivo (el respaldo se puede compartir por WhatsApp o Drive).
  */
 
-export const BACKUP_TABLES = ['foods', 'entries', 'profile', 'recipes', 'waterLogs', 'supplements', 'supplementLogs', 'weightLogs', 'workoutLogs', 'checkIns', 'shoppingItems', 'nutritionistPlans', 'planDays', 'medications', 'medicationLogs', 'wellbeingLogs', 'dayFlags', 'workoutRoutines', 'exerciseLogs', 'dailySteps', 'dailySleep'] as const;
+export const BACKUP_TABLES = ['foods', 'entries', 'profile', 'recipes', 'waterLogs', 'supplements', 'supplementLogs', 'weightLogs', 'workoutLogs', 'checkIns', 'shoppingItems', 'nutritionistPlans', 'planDays', 'medications', 'medicationLogs', 'wellbeingLogs', 'dayFlags', 'workoutRoutines', 'exerciseLogs', 'dailySteps', 'dailySleep', 'onlineFoodCache'] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 export const REQUIRED_TABLES: BackupTable[] = ['foods', 'entries', 'profile'];
 
@@ -79,6 +79,7 @@ const ROW_CHECKS: Partial<Record<BackupTable, (r: Row) => boolean>> = {
   exerciseLogs: (r) => isDate(r.date) && isStr(r.exerciseKey) && isNum(r.weightKg) && isNum(r.reps),
   dailySteps: (r) => isDate(r.date) && isNum(r.steps),
   dailySleep: (r) => isDate(r.date) && isNum(r.hours),
+  onlineFoodCache: (r) => isStr(r.key) && isObj(r.draft),
 };
 
 const LABELS: Record<BackupTable, string> = {
@@ -103,6 +104,7 @@ const LABELS: Record<BackupTable, string> = {
   exerciseLogs: 'marcas de ejercicios',
   dailySteps: 'registros de pasos',
   dailySleep: 'registros de sueño',
+  onlineFoodCache: 'caché de la base mundial',
 };
 
 /**

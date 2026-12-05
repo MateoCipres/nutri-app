@@ -24,6 +24,7 @@ import {
   type ExerciseLog,
   type DailySteps,
   type DailySleep,
+  type OnlineFoodCache,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -48,6 +49,7 @@ export class NutritionDB extends Dexie {
   exerciseLogs!: Table<ExerciseLog, number>;
   dailySteps!: Table<DailySteps, number>;
   dailySleep!: Table<DailySleep, number>;
+  onlineFoodCache!: Table<OnlineFoodCache, number>;
 
   constructor() {
     super('nutri-app');
@@ -110,6 +112,9 @@ export class NutritionDB extends Dexie {
       dailySteps: '++id, &date',
       dailySleep: '++id, &date',
     });
+    // v12: caché offline de la búsqueda mundial (Open Food Facts / USDA). Sólo una tabla nueva;
+    // sodio, potasio, etiqueta de líquidos y ánimo son campos opcionales sin índice.
+    this.version(12).stores({ onlineFoodCache: '++id, &key, query, barcode, createdAt' });
   }
 }
 
