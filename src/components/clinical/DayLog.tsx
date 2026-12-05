@@ -316,6 +316,7 @@ interface EditableLog {
   mood: ParsedMood | null;
   unnamedMeds: string[];
   engine: 'ia' | 'local';
+  fallbackReason?: string;
 }
 
 const toEditable = (log: VoiceLog): EditableLog => {
@@ -328,6 +329,7 @@ const toEditable = (log: VoiceLog): EditableLog => {
     mood: log.mood ?? null,
     unnamedMeds: log.unnamedMeds ?? [],
     engine: log.engine ?? 'local',
+    fallbackReason: log.fallbackReason,
   };
 };
 
@@ -366,7 +368,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
     setThinking(true);
     const r = await requestSemanticParse({ text: src, mode: 'prescribed', savedMeals: [], medications: (meds ?? []).filter((m) => m.active).map((m) => m.name), localTime: vctx.now });
     setThinking(false);
-    const parsed: VoiceLog = r.ok ? voiceLogFromSemantic(r.parse, vctx) : { ...parseDailyVoiceOrTextLog(src, vctx), engine: 'local' };
+    const parsed: VoiceLog = r.ok ? voiceLogFromSemantic(r.parse, vctx) : { ...parseDailyVoiceOrTextLog(src, vctx), engine: 'local', fallbackReason: r.detail ?? r.reason };
     setLog(toEditable(parsed));
     setConfirmRed(false);
   };
@@ -533,7 +535,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
         {log && (
           <div className="space-y-3" data-testid="voice-cards">
             <div className="flex justify-end">
-              <EnginePill engine={log.engine} />
+              <EnginePill engine={log.engine} reason={log.fallbackReason} />
             </div>
             {log.foods.length > 0 && (
               <section aria-label="Comidas" className="space-y-2">

@@ -156,7 +156,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
           setPreview(null);
           setText('');
           setUndo(u);
-          onToast('✅ Guardado en tu día');
+          onToast(u.recipeIds?.length ? '✅ Guardado en tu día y en Mis Combinadas' : '✅ Guardado en tu día');
         }}
       />
       {undo && (
@@ -357,7 +357,7 @@ export function DayLogPreviewSheet({
     >
       <div className="space-y-5 text-base">
         <div className="flex justify-end">
-          <EnginePill engine={p.engine ?? 'local'} />
+          <EnginePill engine={p.engine ?? 'local'} reason={p.fallbackReason} />
         </div>
         {p.meals.length > 0 && (
           <Section title={`🍽️ Comidas · ${totalKcal.toLocaleString('es-AR')} kcal`}>
@@ -383,7 +383,9 @@ export function DayLogPreviewSheet({
                   <Row
                     key={`${ii}-${it.raw}`}
                     below={
-                      it.parts && it.ingredients ? (
+                      (it.parts && it.ingredients) || it.saveAsComboName ? (
+                        <>
+                          {it.parts && it.ingredients && (
                         <ul className="mt-1 space-y-1 border-t border-line pt-1.5" aria-label={`Ingredientes de ${it.name}`} data-testid="ingredient-breakdown">
                           {it.ingredients.map((ing, gi) => (
                             <li key={`${gi}-${ing.foodName}`} className="flex flex-wrap items-center gap-2">
@@ -399,6 +401,19 @@ export function DayLogPreviewSheet({
                             </li>
                           ))}
                         </ul>
+                          )}
+                          {it.saveAsComboName && (
+                            <label className="mt-1.5 flex min-h-[48px] items-center gap-3 border-t border-line pt-1.5 text-sm text-cream">
+                              <input
+                                type="checkbox"
+                                className="h-6 w-6 shrink-0 accent-golden"
+                                checked={it.saveAsCombo !== false}
+                                onChange={(e) => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.map((x, j) => (j === ii ? { ...x, saveAsCombo: e.target.checked } : x)) })) }))}
+                              />
+                              <span className="min-w-0 break-words">💾 Guardar también en Mis Combinadas como «{it.saveAsComboName}»</span>
+                            </label>
+                          )}
+                        </>
                       ) : undefined
                     }
                   >

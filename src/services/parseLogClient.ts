@@ -14,7 +14,8 @@ import { groundSemanticParse } from '../utils/llmGrounding';
 type Fetch = typeof fetch;
 
 export type FallbackReason = 'offline' | 'network' | 'http' | 'fallback' | 'invalid';
-export type SemanticResult = { ok: true; parse: SemanticParse } | { ok: false; reason: FallbackReason };
+/** detail: el motivo exacto que dio el servidor ("missing_key", "gemini_http_429", "timeout", "schema_error"…) o "http_502". */
+export type SemanticResult = { ok: true; parse: SemanticParse } | { ok: false; reason: FallbackReason; detail?: string };
 
 const isSemantic = (p: unknown): p is SemanticParse => {
   const o = p as SemanticParse | null;
@@ -44,15 +45,16 @@ export async function requestSemanticParse(body: SemanticRequest, f: Fetch = fet
       body: JSON.stringify({ ...body, localTime: body.localTime ?? hhmm() }),
       signal: c.signal,
     });
-    if (!res.ok) return { ok: false, reason: 'http' };
+    if (!res.ok) return { ok: false, reason: 'http', detail: `http_${res.status}` };
     let j: unknown;
     try {
       j = await res.json();
     } catch {
       return { ok: false, reason: 'invalid' };
     }
-    if ((j as { fallback?: boolean } | null)?.fallback) return { ok: false, reason: 'fallback' };
-    return isSemantic(j) ? { ok: true, parse: j } : { ok: false, reason: 'invalid' };
+    const fb = j as { fallback?: boolean; fallbackReason?: unknown } | null;
+    if (fb?.fallback) return { ok: false, reason: 'fallback', detail: typeof fb.fallbackReason === 'string' ? fb.fallbackReason.slice(0, 40) : undefined };
+    return isSemantic(j) ? { ok: true, parse: j } : { ok: false, reason: 'invalid', detail: 'schema_error' };
   } catch {
     return { ok: false, reason: 'network' };
   } finally {
@@ -72,6 +74,6 @@ export async function understandDayLog(text: string, ctx: DayLogContext, mode: P
     },
     f,
   );
-  if (!r.ok) return { ...parseFullDayConversationalLog(text, ctx), engine: 'local' };
+  if (!r.ok) return { ...parseFullDayConversationalLog(text, ctx), engine: 'local', fallbackReason: r.detail ?? r.reason };
   return groundSemanticParse(r.parse, ctx, text);
 }
