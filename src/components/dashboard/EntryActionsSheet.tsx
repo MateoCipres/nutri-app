@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { rangeError } from '../../services/domainLimits';
 import { CalendarPlus, Copy, CopyPlus, Save, Trash2 } from 'lucide-react';
 import { scaleEntryToAmount } from '../../utils/entryEdit';
 import { parseLocaleNumber } from '../../services/nutritionMath';
@@ -37,7 +38,8 @@ export function EntryActionsSheet({ target, onClose, onDone, onDelete }: EntryAc
   const unit = target?.unit ?? 'g';
   useEffect(() => setAmountText(entry ? String(entry.totalGramsOrMl) : ''), [entry]);
   const newAmount = parseLocaleNumber(amountText);
-  const preview = editable && newAmount > 0 ? scaleEntryToAmount(entry!, newAmount, unit) : null;
+  const amountError = editable && amountText.trim() ? (newAmount > 0 ? rangeError(newAmount, 'entryGrams') : 'La cantidad tiene que ser mayor a 0.') : null;
+  const preview = editable && newAmount > 0 && !amountError ? scaleEntryToAmount(entry!, newAmount, unit) : null;
   const today = toDateKey();
   const stage = target?.entries[0]?.stage ?? 'desayuno';
   const next = target ? shiftDateKey(target.date, 1) : today;
@@ -84,6 +86,11 @@ export function EntryActionsSheet({ target, onClose, onDone, onDelete }: EntryAc
                   </button>
                 </span>
               </label>
+              {amountError && (
+                <p role="alert" className="text-sm font-semibold text-caution-ink">
+                  {amountError}
+                </p>
+              )}
               {preview && (
                 <p className="text-xs text-creamMuted tabular-nums">
                   {preview.calories} kcal · P {preview.protein} · C {preview.carbs} · G {preview.fat}

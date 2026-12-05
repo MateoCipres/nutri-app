@@ -16,10 +16,10 @@
   --c-surface-2: 237 231 214; /* #EDE7D6 */
   --c-line: rgba(31, 29, 24, 0.08);
   --c-gold: 234 179 8; /* #EAB308 solar */
-  --c-accent: 180 83 9; /* #B45309: ámbar para texto chico (5:1 sobre marfil) */
+  --c-accent: 168 76 8; /* #A84C08: ámbar para texto chico (AA 4.5:1 incluso sobre las píldoras #EDE7D6) */
   --c-ink: 31 27 18; /* #1F1B12 espresso sobre amarillo */
   --c-text: 31 29 24; /* #1F1D18 */
-  --c-muted: 110 104 89; /* #6E6859 */
+  --c-muted: 100 94 80; /* #645E50: gris cálido con AA sobre marfil, arena y píldoras */
   --c-backdrop: 31 29 24;
   --glow: rgba(234, 179, 8, 0.22);
   --c-chart: 217 119 6; /* #D97706: barras y líneas (3:1 sobre marfil) */
@@ -34,7 +34,7 @@
   --c-accent: 138 90 18; /* #8A5A12: miel oscura para texto (5.5:1) */
   --c-ink: 31 27 18; /* #1F1B12 sobre miel (5.9:1) */
   --c-text: 51 41 20; /* #332914 umbra */
-  --c-muted: 122 106 75; /* #7A6A4B caramelo */
+  --c-muted: 106 92 64; /* #6A5C40 caramelo con AA sobre manteca, vainilla y píldoras */
   --c-backdrop: 51 41 20;
   --glow: rgba(200, 138, 30, 0.2);
   --c-chart: 176 117 20; /* #B07514: miel con 3:1 sobre manteca */
@@ -143,7 +143,7 @@ input[type='time']::-webkit-calendar-picker-indicator {
     @apply rounded-3xl border-0 bg-surface;
   }
   .chip {
-    @apply inline-flex min-h-[40px] items-center rounded-full border border-transparent px-3 text-sm font-semibold;
+    @apply inline-flex min-h-[44px] items-center rounded-full border border-transparent px-3 text-sm font-semibold;
   }
   .chip-off {
     @apply bg-surface text-cream;

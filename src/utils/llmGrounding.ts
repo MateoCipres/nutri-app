@@ -2,7 +2,7 @@ import type { EnergyLevel, FoodCategory, MoodLevel, SemanticComponent, SemanticM
 import type { FoodItem, MealStage, RecipeIngredient, WellbeingFeeling } from '../types/nutrition';
 import { WORLD_CATALOG } from '../data/worldCatalog';
 import { catalogFoods } from './catalogFoods';
-import { extractWorkouts, isPlainOnly, matchLoadedMed, normalizeDayText, plainLiquidLabel, type DayLogContext, type DayLogParse, type ParsedMeal, type ParsedMood, type ParsedWorkout } from './fullDayParser';
+import { extractWorkouts, isPlainOnly, sanitizeDayLog, matchLoadedMed, normalizeDayText, plainLiquidLabel, type DayLogContext, type DayLogParse, type ParsedMeal, type ParsedMood, type ParsedWorkout } from './fullDayParser';
 import { applySavedMealVariants, findSavedMeal, fuzzyMatchFood, ingredientFrom, itemFor, nutrientsFor, semanticSimilarity, totalsOf, unknownItem, type FoodPool, type ResolvedItem } from './mealResolver';
 import { parseChunk, resolveGrams } from './naturalLanguageParser';
 import { normalizeText } from './foodSearch';
@@ -221,7 +221,11 @@ function groundActivity(type: string, minutes: number | null, notes: string | nu
 }
 
 /** Lo que entendió la IA → la misma tarjeta de revisión que el resto de la app, con números de la base local. */
-export function groundSemanticParse(sp: SemanticParse, ctx: DayLogContext, _text = ''): DayLogParse {
+export function groundSemanticParse(sp: SemanticParse, ctx: DayLogContext, text = ''): DayLogParse {
+  return sanitizeDayLog(groundSemanticRaw(sp, ctx, text));
+}
+
+function groundSemanticRaw(sp: SemanticParse, ctx: DayLogContext, _text = ''): DayLogParse {
   void _text;
   const pool: FoodPool = { foods: ctx.foods, recipes: ctx.recipes, catalog: ctx.catalog };
   const out: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [], medications: [], engine: 'ia' };

@@ -1,4 +1,5 @@
 import { WeightTrendChart } from './WeightTrendChart';
+import { LIMITS, rangeError } from '../../services/domainLimits';
 import { CheckInCard } from './CheckInCard';
 import { AdherenceChart } from './AdherenceChart';
 import { WeeklyActivityCard } from './WeeklyActivityCard';
@@ -381,7 +382,7 @@ function WeekView({
           ) : (
             <p className="text-sm text-creamMuted">Sin registros.</p>
           )}
-          <button type="button" onClick={() => onOpenDay(selected.date)} className="mt-1 min-h-[40px] text-sm font-bold text-accent">
+          <button type="button" onClick={() => onOpenDay(selected.date)} className="mt-1 min-h-[44px] text-sm font-bold text-accent">
             Ver detalle del día →
           </button>
         </div>
@@ -492,7 +493,7 @@ function WeightCard({ profile, today, logs }: { profile: UserProfile; today: str
 
   async function save() {
     const kg = parseLocaleNumber(text || String(todayLog?.weightKg ?? profile.weightKg));
-    if (!(kg > 20 && kg < 400)) return setMsg('Ingresá un peso válido en kg.');
+    if (rangeError(kg, 'weightKg')) return setMsg(`Ingresá un peso válido en kg (entre ${LIMITS.weightKg.min} y ${LIMITS.weightKg.max}).`);
     if (todayLog?.id != null) await db.weightLogs.update(todayLog.id, { weightKg: round1(kg) });
     else await db.weightLogs.add({ date: today, weightKg: round1(kg) });
     setText('');

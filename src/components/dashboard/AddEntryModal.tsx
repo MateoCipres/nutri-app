@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { rangeError } from '../../services/domainLimits';
 import { ArrowLeft, Barcode, Globe, Loader2, Plus, Search, Sparkles } from 'lucide-react';
 import { catalogToFood, ensureFoodId, saveDraftAsFood, searchCachedOnline, searchCatalog, searchWorld } from '../../services/catalogSearch';
 import type { OnlineFoodResult } from '../../services/foodApiService';
@@ -150,7 +151,9 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     totalGramsOrMl = scaled.totalGramsOrMl;
   }
   const selected = !!food || !!recipe;
-  const valid = selected && totalGramsOrMl > 0 && /^\d{2}:\d{2}$/.test(time);
+  // Topes de cordura: una porción de más de 5 kg o más de 10.000 kcal es casi seguro un error de tipeo.
+  const amountError = selected && totalGramsOrMl > 0 ? rangeError(totalGramsOrMl, 'entryGrams') ?? (macros ? rangeError(macros.calories, 'entryKcal') : null) : null;
+  const valid = selected && totalGramsOrMl > 0 && !amountError && /^\d{2}:\d{2}$/.test(time);
 
   async function handleConfirm() {
     if (!valid || !macros) return;
@@ -231,10 +234,17 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
       onClose={onClose}
       footer={
         selected ? (
+          <>
+          {amountError && (
+            <p role="alert" className="text-sm font-semibold text-caution-ink">
+              {amountError} Revisá la cantidad.
+            </p>
+          )}
           <button type="button" className="btn-primary w-full" disabled={!valid || saving} onClick={handleConfirm}>
             <Plus size={20} strokeWidth={3} />
             {saving ? 'Guardando…' : `Agregar ${macros?.calories ?? 0} kcal a ${stageLabel}`}
           </button>
+          </>
         ) : undefined
       }
     >

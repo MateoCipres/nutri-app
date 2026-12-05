@@ -115,6 +115,20 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Red de seguridad: si algún camino intenta guardar un valor imposible, la base lo frena (domainLimits) y acá se
+  // muestra el motivo en vez de fallar en silencio.
+  useEffect(() => {
+    const onReject = (e: PromiseRejectionEvent) => {
+      const r = e.reason as { name?: string; message?: string; inner?: { name?: string; message?: string } } | undefined;
+      const d = r?.name === 'DomainError' ? r : r?.inner?.name === 'DomainError' ? r.inner : null;
+      if (!d) return;
+      e.preventDefault();
+      setToast(`⚠️ No se guardó: ${d.message}`);
+    };
+    window.addEventListener('unhandledrejection', onReject);
+    return () => window.removeEventListener('unhandledrejection', onReject);
+  }, []);
+
   // Accesos directos del ícono de la app (manifest "shortcuts").
   useEffect(() => {
     if (!ready || startupActionHandled) return;

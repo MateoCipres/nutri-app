@@ -1,4 +1,5 @@
 import type { FluidKind, Medication, MedicationLog, NutritionistPlan, PlanDish, PlanMeal } from '../types/nutrition';
+import { cleanText, inRange, LIMITS } from './domainLimits';
 import { normalizeText } from '../utils/foodSearch';
 import { amountQty, canEatPhrase, splitPhrase, type PhraseResult, type SafetyStatus } from './clinicalTools';
 import { checkPhraseForDay, dailyLimits, rubroOfGroup, type BalanceItem, type RubroId } from './dayBalance';
@@ -222,6 +223,30 @@ export interface VoiceLog {
   unnamedMeds?: string[];
   engine?: 'ia' | 'local';
   fallbackReason?: string;
+  /**
+   * Comidas con más cosas de las que entran en un plato real (más de 4): la tarjeta pide confirmar antes de guardar.
+   * Un paciente renal no come 25 cosas en un almuerzo; casi siempre es un dictado mal cortado o una lista pegada.
+   */
+  crowdedMeals?: string[];
+}
+
+/** Topes de cordura sobre lo dictado o entendido por la IA (Dieta Recetada). */
+export function sanitizeVoiceLog(v: VoiceLog): VoiceLog {
+  const notes = [...v.notes];
+  const liquids = v.liquids.filter((l) => {
+    if (inRange(l.ml, 'fluidMl')) return true;
+    notes.push(`${cleanText(l.text, 40)}: ${Number.isFinite(l.ml) ? Math.round(l.ml).toLocaleString('es-AR') : '?'} ml de una vez no es posible. Revisá la cantidad.`);
+    return false;
+  });
+  let foods = v.foods.map((f) => ({ ...f, text: cleanText(f.text, 120) })).filter((f) => f.text);
+  if (foods.length > LIMITS.mealItemsMax) {
+    notes.push(`Quedaron afuera ${foods.length - LIMITS.mealItemsMax} cosas: son demasiadas para un día. Cargalas de a una comida.`);
+    foods = foods.slice(0, LIMITS.mealItemsMax);
+  }
+  const perMeal = new Map<string, number>();
+  for (const f of foods) perMeal.set(f.mealLabel, (perMeal.get(f.mealLabel) ?? 0) + 1);
+  const crowdedMeals = [...perMeal].filter(([, n]) => n > LIMITS.clinicalMealItemsConfirm).map(([label]) => label);
+  return { ...v, foods, liquids, notes: notes.map((n) => cleanText(n, 200)), crowdedMeals };
 }
 
 export interface VoiceContext {
@@ -350,6 +375,10 @@ function medTime(m: Medication, ctx: VoiceContext, said?: string): string {
 const STATE_RE = /^(?:me |le |se |la |lo |nos )?(?:siento|siente|senti|sintio|sentia|duele|duelen|dolio|dolieron|estoy|esta|estuve|estuvo|ando|anda|tengo|tiene|tuve|tuvo|quede|quedo)\b|^(?:muy |re |medio |un poco )?(?:cansad[oa]s?|maread[oa]s?|agotad[oa]s?|decaid[oa]s?|debil|hinchad[oa]s?|con nauseas?|con fiebre|mal|bien|regular|mejor|peor)$/;
 
 export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): VoiceLog {
+  return sanitizeVoiceLog(parseDailyVoiceRaw(text, ctx));
+}
+
+function parseDailyVoiceRaw(text: string, ctx: VoiceContext): VoiceLog {
   // Dictado sin comas: "desayunó té con galletitas tomó la pastilla" → cláusulas separadas antes de cada verbo.
   const t = ` ${breakClauses(plain(text))} `;
   // Marcadores de comida en orden de aparición (sin pisarse: "media mañana" gana sobre "mañana").
@@ -452,6 +481,10 @@ const SLOT_KIND: Record<string, MealKind | null> = { desayuno: 'desayuno', almue
  * balance del día y los topes de líquidos. Nada se recomienda ni se agrega.
  */
 export function voiceLogFromSemantic(sp: SemanticParse, ctx: VoiceContext): VoiceLog {
+  return sanitizeVoiceLog(voiceLogFromSemanticRaw(sp, ctx));
+}
+
+function voiceLogFromSemanticRaw(sp: SemanticParse, ctx: VoiceContext): VoiceLog {
   const out: VoiceLog = { foods: [], liquids: [], meds: [], notes: [], mood: null, unnamedMeds: [], engine: 'ia' };
   const fallback = nearestPendingMeal(ctx);
   const hasSnack = ctx.meals.some((m) => m.id === 'colacion' || /colaci/i.test(m.label));

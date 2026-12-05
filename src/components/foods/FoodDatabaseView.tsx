@@ -232,7 +232,7 @@ function ImportSharedField({ onImport }: { onImport: (draft: FoodDraft) => void 
   };
   return (
     <details className="card p-3">
-      <summary className="min-h-[36px] cursor-pointer py-1.5 text-sm font-semibold text-cream">Importar producto compartido</summary>
+      <summary className="flex min-h-[44px] cursor-pointer items-center py-1.5 text-sm font-semibold text-cream">Importar producto compartido</summary>
       <p className="mt-1 text-xs text-creamMuted">Pegá el enlace que te mandaron por WhatsApp (sirve si el enlace se abrió en el navegador y no en la app).</p>
       <div className="mt-2 flex gap-2">
         <input className="field min-w-0 flex-1" aria-label="Enlace o código del producto" placeholder="https://…/?importFood=…" value={code} onChange={(e) => setCode(e.target.value)} />

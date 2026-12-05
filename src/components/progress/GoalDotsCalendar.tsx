@@ -204,7 +204,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
         <div className="h-full rounded-full bg-golden" style={{ width: `${journey.progressPct}%` }} />
       </div>
 
-      <div className="mt-4 grid grid-cols-[repeat(15,minmax(0,1fr))] justify-items-center gap-y-2" role="list" aria-label="Días del objetivo">
+      <div className="mt-4 grid grid-cols-[repeat(15,minmax(0,1fr))] justify-items-center gap-y-0.5" role="list" aria-label="Días del objetivo">
         {result.dots.map((dot) => {
           const ms = markerByDate.get(dot.date);
           return (
@@ -222,7 +222,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
                 }
               }}
               aria-label={`Día ${dot.dayNumber}, ${shortDate(dot.date)}: ${STATUS_LABEL[dot.status]}${ms ? `. Hito ${ms.n}: ${ms.title}` : ''}`}
-              className="flex h-5 w-full items-center justify-center"
+              className="flex h-8 w-full items-center justify-center"
             >
               {ms ? (
                 <span

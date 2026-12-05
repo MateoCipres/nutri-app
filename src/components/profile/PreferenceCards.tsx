@@ -65,7 +65,7 @@ export function CalorieCyclingCard({ profile, targetCalories }: { profile: UserP
                   role="radio"
                   aria-checked={c.mode === m}
                   onClick={() => save({ mode: m, value: m === 'pct' ? 15 : 200 })}
-                  className={`min-h-[40px] rounded-lg px-3 text-sm font-bold ${c.mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
+                  className={`min-h-[44px] rounded-lg px-3 text-sm font-bold ${c.mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                 >
                   {label}
                 </button>

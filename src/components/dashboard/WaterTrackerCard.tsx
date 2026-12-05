@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LIMITS, rangeError } from '../../services/domainLimits';
 import { Check, ChevronDown, Droplet, Pencil, Trash2, X } from 'lucide-react';
 import { db } from '../../db/database';
 import { parseLocaleNumber } from '../../services/nutritionMath';
@@ -40,7 +41,7 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
 
   async function applyTotal() {
     const liters = parseLocaleNumber(totalText);
-    if (!Number.isFinite(liters) || liters < 0 || liters > 15) return setError('Ingresá los litros del día, por ejemplo 2.5');
+    if (!Number.isFinite(liters) || liters < 0 || liters * 1000 > LIMITS.dayFluidMl.max) return setError(`Ingresá los litros del día, entre 0 y ${LIMITS.dayFluidMl.max / 1000} L (por ejemplo 2,5)`);
     const plan = planWaterAdjustment(logs, liters * 1000);
     await db.transaction('rw', db.waterLogs, async () => {
       if (plan.add) await db.waterLogs.add({ date, time: currentTimeHHmm(), ml: plan.add });
@@ -54,6 +55,8 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
   async function saveEdit(id: number) {
     const ml = Math.round(parseLocaleNumber(editText));
     if (!(ml > 0)) return setError('La cantidad tiene que ser mayor a 0 ml.');
+    const tooMuch = rangeError(ml, 'fluidMl');
+    if (tooMuch) return setError(tooMuch);
     await db.waterLogs.update(id, { ml });
     setEditId(null);
     setError(null);

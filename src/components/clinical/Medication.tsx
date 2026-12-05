@@ -40,7 +40,7 @@ export function MedicationPills() {
           <span className="min-w-0 flex-1 truncate text-cream">
             {i.medication.name} · {i.time}
           </span>
-          <button type="button" className="btn-primary min-h-[40px] shrink-0 rounded-full px-3 text-sm" onClick={() => mark(i, 'tomado', data.today)}>
+          <button type="button" className="btn-primary min-h-[44px] shrink-0 rounded-full px-3 text-sm" onClick={() => mark(i, 'tomado', data.today)}>
             <Check size={16} strokeWidth={3} /> Tomado
           </button>
         </div>

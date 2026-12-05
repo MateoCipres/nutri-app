@@ -321,7 +321,7 @@ function PlanEditor({ value: p, onChange }: { value: NutritionistPlan; onChange:
           {p.prohibited.map((t) => (
             <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-avoid pl-3 pr-1 text-sm text-cream">
               {t}
-              <button type="button" aria-label={`Quitar ${t}`} className="flex h-8 w-8 items-center justify-center rounded-full text-creamMuted" onClick={() => set({ prohibited: p.prohibited.filter((x) => x !== t) })}>
+              <button type="button" aria-label={`Quitar ${t}`} className="flex h-11 w-11 items-center justify-center rounded-full text-creamMuted" onClick={() => set({ prohibited: p.prohibited.filter((x) => x !== t) })}>
                 <X size={14} />
               </button>
             </span>
@@ -484,7 +484,7 @@ function AllowedList({
         {value.map((t) => (
           <span key={t} className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-golden/15 pl-3 pr-1 text-sm text-cream">
             {t}
-            <button type="button" aria-label={`Quitar ${t}`} className="flex h-8 w-8 items-center justify-center rounded-full text-creamMuted" onClick={() => onChange(value.filter((x) => x !== t))}>
+            <button type="button" aria-label={`Quitar ${t}`} className="flex h-11 w-11 items-center justify-center rounded-full text-creamMuted" onClick={() => onChange(value.filter((x) => x !== t))}>
               <X size={14} />
             </button>
           </span>
@@ -650,7 +650,7 @@ function GuideReview({ plan, onChange }: { plan: NutritionistPlan; onChange: (pa
   const chip = (label: string, onRemove: () => void, tone: string) => (
     <span key={label} className={`inline-flex min-h-[36px] max-w-full items-center gap-1 rounded-full border pl-3 pr-1 text-sm text-cream ${tone}`}>
       <span className="min-w-0 break-words">{label}</span>
-      <button type="button" aria-label={`Quitar ${label}`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-creamMuted" onClick={onRemove}>
+      <button type="button" aria-label={`Quitar ${label}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-creamMuted" onClick={onRemove}>
         <X size={14} />
       </button>
     </span>

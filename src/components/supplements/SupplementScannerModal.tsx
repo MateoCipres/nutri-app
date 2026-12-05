@@ -230,7 +230,7 @@ export function SupplementScannerModal({ open, initial, startWithScan, apiKey, s
                   type="button"
                   aria-pressed={form.category === c.id}
                   onClick={() => set('category', c.id)}
-                  className={`chip min-h-[40px] justify-center px-1 text-xs ${form.category === c.id ? 'chip-on' : 'chip-off'}`}
+                  className={`chip min-h-[44px] justify-center px-1 text-xs ${form.category === c.id ? 'chip-on' : 'chip-off'}`}
                 >
                   {c.label}
                 </button>
