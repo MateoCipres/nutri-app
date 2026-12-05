@@ -233,9 +233,12 @@ export default function App() {
     [habitRaw, date],
   );
 
-  // Tamaño de lectura: escala la tipografía base (16 → 18 px); todo el diseño está en rem.
+  // Tamaño de letra: escala la tipografía base (16 → 18 → 20 px) con --font-scale; todo el diseño está en rem.
   useEffect(() => {
-    document.documentElement.style.fontSize = profile?.textSize === 'grande' ? '112.5%' : '';
+    const scale = profile?.textSize === 'extra' ? 1.25 : profile?.textSize === 'grande' ? 1.125 : 1;
+    const root = document.documentElement;
+    root.style.setProperty('--font-scale', String(scale));
+    root.style.fontSize = scale === 1 ? '' : 'calc(100% * var(--font-scale))';
   }, [profile?.textSize]);
 
   const closeAdd = useCallback(() => {

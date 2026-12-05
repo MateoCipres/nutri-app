@@ -3,6 +3,7 @@ import { ChefHat, ChevronDown } from 'lucide-react';
 import { cookingRestrictions, dishCookingSteps } from '../../services/planGenerator';
 import { processingAlert } from '../../services/processing';
 import type { NutritionistPlan, PlanDish } from '../../types/nutrition';
+import { canSpeak, speak } from '../../utils/speech';
 
 const amount = (i: { grams?: number; ml?: number; group?: string }, portion?: string) =>
   i.ml ? `${i.ml} ml` : i.grams ? `${i.grams} g` : portion && (i.group === 'proteina' || i.group === 'legumbre') ? portion : 'según tu plan';
@@ -98,6 +99,11 @@ export function CookingGuide({ plan, dish, storageKey }: { plan: NutritionistPla
         {open && (
           <div id={id} className="border-t border-line px-2 pb-2 pt-1">
             <p className="px-1 pt-1 text-xs font-semibold uppercase tracking-wide text-creamMuted">Preparación paso a paso</p>
+            {canSpeak() && (
+              <button type="button" className="btn-secondary mx-1 mt-1 min-h-[52px] w-[calc(100%-0.5rem)]" onClick={() => speak(steps.map((st, k) => `Paso ${k + 1}. ${st}`).join(' '))}>
+                🔊 Escuchar los pasos
+              </button>
+            )}
             <ol className="mt-1 space-y-1">
               {steps.map((st, k) => (
                 <li key={k}>

@@ -93,3 +93,67 @@ input[type='time']::-webkit-calendar-picker-indicator {
     @apply border-golden bg-golden text-charcoal;
   }
 }
+
+/*
+ * v11.6 — Hoy en Dieta Recetada, pensado para adultos mayores: texto de 18 px, títulos de 22 px y botones de al menos
+ * 52 px (todo en rem, así escala con "Tamaño de letra"). Los grises claros sobre el fondo oscuro superan 7:1 (AAA).
+ */
+.clinical-today {
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+.clinical-today .text-sm,
+.clinical-today .text-base {
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+.clinical-today .text-xs {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+.clinical-today h2 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+.clinical-today .text-lg {
+  font-size: 1.25rem;
+}
+.clinical-today .btn-primary,
+.clinical-today .btn-secondary {
+  min-height: 3.25rem;
+}
+
+/* Barra fija "Hablar / Escribir": arriba de la navegación (h-16) y del borde seguro; el espaciador deja libre el final. */
+.voice-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(4rem + env(safe-area-inset-bottom));
+  z-index: 30;
+  padding: 0.5rem 0;
+  background: rgba(28, 28, 28, 0.96);
+  border-top: 1px solid #333333;
+}
+.voice-bar-spacer {
+  height: calc(var(--voice-bar-h, 5rem) + 0.5rem);
+}
+
+/* "↩️ Me equivoqué, deshacer": 8 s, arriba de la barra de voz (y por encima de las hojas). */
+.undo-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 1.5rem);
+  max-width: 26.5rem;
+  bottom: calc(4rem + var(--voice-bar-h, 5rem) + 0.5rem + env(safe-area-inset-bottom));
+  z-index: 60;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  border: 2px solid #f5b700;
+  background: #262626;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}

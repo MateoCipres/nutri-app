@@ -12,7 +12,7 @@ const LONG = {
 const render = (expanded: boolean, plan = LONG) => renderToStaticMarkup(createElement(RestrictionsBannerView, { model: restrictionsBanner(plan)!, expanded, onToggle: () => undefined }));
 
 describe('Cartel de restricciones en Hoy', () => {
-  it('lista larga: arranca colapsado a 2 líneas con "Ver lista completa (X reglas)"', () => {
+  it('lista larga: arranca colapsado a 2 líneas con "Ver todas las reglas del médico (X)"', () => {
     const model = restrictionsBanner(LONG)!;
     expect(model.text.length).toBeGreaterThan(BANNER_COLLAPSE_CHARS);
     expect(model.collapsible).toBe(true);
@@ -34,7 +34,7 @@ describe('Cartel de restricciones en Hoy', () => {
     expect(html).toContain('line-clamp-2');
     expect(html).toContain('🧂 Sin sal agregada');
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain('Ver lista completa (11 reglas)');
+    expect(html).toContain('Ver todas las reglas del médico (11)');
     expect(html).toContain('data-expanded="false"');
     expect(html).not.toContain('<li>');
   });

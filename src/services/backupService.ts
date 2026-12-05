@@ -4,7 +4,7 @@
  * La API Key de Gemini NUNCA viaja en el archivo (el respaldo se puede compartir por WhatsApp o Drive).
  */
 
-export const BACKUP_TABLES = ['foods', 'entries', 'profile', 'recipes', 'waterLogs', 'supplements', 'supplementLogs', 'weightLogs', 'workoutLogs', 'checkIns', 'shoppingItems', 'nutritionistPlans', 'planDays', 'medications', 'medicationLogs', 'wellbeingLogs', 'dayFlags', 'workoutRoutines', 'exerciseLogs', 'dailySteps', 'dailySleep', 'toleranceLogs', 'planFavorites'] as const;
+export const BACKUP_TABLES = ['foods', 'entries', 'profile', 'recipes', 'waterLogs', 'supplements', 'supplementLogs', 'weightLogs', 'workoutLogs', 'checkIns', 'shoppingItems', 'nutritionistPlans', 'planDays', 'medications', 'medicationLogs', 'wellbeingLogs', 'dayFlags', 'workoutRoutines', 'exerciseLogs', 'dailySteps', 'dailySleep', 'toleranceLogs', 'planFavorites', 'clinicalExtras'] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 export const REQUIRED_TABLES: BackupTable[] = ['foods', 'entries', 'profile'];
 
@@ -76,6 +76,7 @@ const ROW_CHECKS: Partial<Record<BackupTable, (r: Row) => boolean>> = {
   wellbeingLogs: (r) => isDate(r.date) && isStr(r.feeling),
   toleranceLogs: (r) => isDate(r.date) && isStr(r.mealId) && isStr(r.symptom),
   planFavorites: (r) => isNum(r.planId) && isStr(r.name) && Array.isArray(r.picks),
+  clinicalExtras: (r) => isDate(r.date) && isStr(r.mealId) && isStr(r.text),
   dayFlags: (r) => isDate(r.date),
   workoutRoutines: (r) => isStr(r.name) && Array.isArray(r.days),
   exerciseLogs: (r) => isDate(r.date) && isStr(r.exerciseKey) && isNum(r.weightKg) && isNum(r.reps),
@@ -102,6 +103,7 @@ const LABELS: Record<BackupTable, string> = {
   wellbeingLogs: 'registros de bienestar',
   toleranceLogs: 'registros de tolerancia',
   planFavorites: 'combinaciones favoritas del plan',
+  clinicalExtras: 'alimentos cargados a mano (Dieta Recetada)',
   dayFlags: 'marcas por día',
   workoutRoutines: 'rutinas de gimnasio',
   exerciseLogs: 'marcas de ejercicios',

@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { effectiveMeals, generateDay, mergeDay, swapDish, withCookingSteps } from '../services/planGenerator';
 import { applySubstitution, type SubstituteOption } from '../services/clinicalTools';
-import type { BuilderPick, NutritionistPlan, PlanDay, PlanDish, PlanFavorite, ToleranceLog, UserProfile } from '../types/nutrition';
+import type { BuilderPick, ClinicalExtra, DayBalanceStatus, NutritionistPlan, PlanDay, PlanDish, PlanFavorite, ToleranceLog, UserProfile } from '../types/nutrition';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 export const isClinical = (p: Pick<UserProfile, 'appMode'> | null | undefined) => p?.appMode === 'recetada';
@@ -136,6 +136,32 @@ export const addPlanFavorite = (planId: number, name: string, picks: BuilderPick
 
 /** Borra sólo esa combinación favorita (la persona la quitó). */
 export const removePlanFavorite = (id: number) => db.planFavorites.delete(id);
+
+/** Lo cargado a mano en el día (Dieta Recetada), en el orden en que se cargó. */
+export function useDayExtras(date: string): ClinicalExtra[] | undefined {
+  return useLiveQuery(() => db.clinicalExtras.where('date').equals(date).sortBy('createdAt'), [date]);
+}
+
+/** Registra un alimento o comida libre (tabla nueva: no toca ningún otro dato). */
+export const addClinicalExtra = (extra: Omit<ClinicalExtra, 'id' | 'createdAt'>) => db.clinicalExtras.add({ ...extra, text: extra.text.trim(), createdAt: Date.now() });
+
+/** Borra sólo ese registro (la persona lo quitó). */
+export const removeClinicalExtra = (id: number) => db.clinicalExtras.delete(id);
+
+/** "Ya lo comí": un alimento planificado pasa a registrado. */
+export const setExtraEaten = (id: number, eaten: boolean) => db.clinicalExtras.update(id, { planned: !eaten });
+
+/**
+ * Guarda el balance del día (con lo comido) en ese día del plan, para el historial y el resumen para el médico.
+ * Sólo escribe si cambió.
+ */
+export const saveDayBalance = (date: string, status: DayBalanceStatus, issues: string[]) =>
+  db.transaction('rw', db.planDays, async () => {
+    const day = await db.planDays.where('date').equals(date).first();
+    if (!day?.id) return;
+    if (day.balance && day.balance.status === status && day.balance.issues.join('|') === issues.join('|')) return;
+    await db.planDays.update(day.id, { balance: { status, issues, updatedAt: Date.now() } });
+  });
 
 /** Suma o saca la colación de media mañana del plan (sólo cambia ese dato del plan). */
 export const setPlanSnack = (planId: number, snack: boolean) => db.nutritionistPlans.update(planId, { snack });

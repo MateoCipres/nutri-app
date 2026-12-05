@@ -10,7 +10,11 @@ import { fluidGoal } from '../../services/foodGuide';
 import { SafetyCheckCard, SodiumBanner, ToleranceControl } from './ClinicalTools';
 import { FEELING_LABELS } from '../../services/medications';
 import { ClinicalDisclaimer } from './ClinicalDisclaimer';
-import { MedicationPills, MedicationTodayCard } from './Medication';
+import { MedicationTodayCard, medLock, useMarkWithUndo, useTodayMedication } from './Medication';
+import { BalancePanel, ClinicalAddSheet, EXTRA_MEAL, ExtrasList, VoiceBar, useTodayItems } from './DayLog';
+import { UndoProvider, useUndo } from './Undo';
+import type { ClinicalExtra } from '../../types/nutrition';
+import { toMin } from '../../services/medications';
 import { CookingGuide, DishIngredients } from './CookingGuide';
 import type { FluidKind, NutritionistPlan, PlanDish, WellbeingFeeling } from '../../types/nutrition';
 import { currentTimeHHmm, toDateKey } from '../../utils/helpers';
@@ -29,47 +33,125 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan }:
   const raw = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
   const longDate = raw.charAt(0).toUpperCase() + raw.slice(1);
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-extrabold text-cream">Hoy</h1>
-        <p className="text-sm text-creamMuted">{longDate}</p>
+    <UndoProvider>
+      <div className="clinical-today space-y-4">
+        <div>
+          <h1 className="text-2xl font-extrabold text-cream">Hoy</h1>
+          <p className="text-sm text-creamMuted">{longDate}</p>
+        </div>
+        <NowCard plan={plan} date={today} />
+        <MedicationTodayCard onManage={onManageMeds} />
+        {plan ? (
+          <>
+            <LimitsCard plan={plan} date={today} />
+            <TodaySafetyCheck plan={plan} date={today} />
+            <SodiumBanner plan={plan} />
+            <PlanTodayCard plan={plan} date={today} />
+            <BalancePanel plan={plan} date={today} />
+            {onReceivePlan && (
+              <button type="button" className="btn-secondary min-h-[52px] w-full" onClick={onReceivePlan}>
+                <Inbox size={18} /> ¿El médico cambió la dieta? Recibir plan nuevo
+              </button>
+            )}
+          </>
+        ) : (
+          <section className="card space-y-3 p-4">
+            <h2 className="flex items-center gap-2 text-base font-bold text-cream">
+              <ClipboardList size={20} className="text-golden" /> Tu plan del día
+            </h2>
+            <p className="text-sm text-creamMuted">Cargá la indicación de tu médico o nutricionista y KCALA arma cada día un menú con esos gramos exactos.</p>
+            <button type="button" className="btn-primary w-full" onClick={onLoadPlan}>
+              Cargar mi plan 📋
+            </button>
+            {onReceivePlan && (
+              <button type="button" className="btn-secondary min-h-[56px] w-full" onClick={onReceivePlan}>
+                <Inbox size={20} /> Recibir plan de un familiar
+              </button>
+            )}
+          </section>
+        )}
+        <WellbeingCard date={today} />
+        <ClinicalDisclaimer />
+        {plan && <VoiceBar plan={plan} date={today} />}
       </div>
-      {plan && <SodiumBanner plan={plan} />}
-      <MedicationPills />
-      <MedicationTodayCard onManage={onManageMeds} />
-      {plan ? (
-        <>
-          <PlanTodayCard plan={plan} date={today} />
-          <LimitsCard plan={plan} date={today} />
-          <SafetyCheckCard plan={plan} />
-          {onReceivePlan && (
-            <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={onReceivePlan}>
-              <Inbox size={18} /> ¿El médico cambió la dieta? Recibir plan nuevo
-            </button>
-          )}
-        </>
-      ) : (
-        <section className="card space-y-3 p-4">
-          <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-            <ClipboardList size={20} className="text-golden" /> Tu plan del día
-          </h2>
-          <p className="text-sm text-creamMuted">Cargá la indicación de tu médico o nutricionista y KCALA arma cada día un menú con esos gramos exactos.</p>
-          <button type="button" className="btn-primary w-full" onClick={onLoadPlan}>
-            Cargar mi plan 📋
-          </button>
-          {onReceivePlan && (
-            <button type="button" className="btn-secondary min-h-[56px] w-full" onClick={onReceivePlan}>
-              <Inbox size={20} /> Recibir plan de un familiar
-            </button>
-          )}
-        </section>
-      )}
-      <WellbeingCard date={today} />
-      <ClinicalDisclaimer />
-    </div>
+    </UndoProvider>
   );
 }
 
+/** El semáforo de Hoy cruza la pregunta con lo ya registrado hoy (cupo diario). */
+function TodaySafetyCheck({ plan, date }: { plan: NutritionistPlan; date: string }) {
+  const { items } = useTodayItems(plan, date);
+  return <SafetyCheckCard plan={plan} today={items} />;
+}
+
+/** "Lo que toca ahora": el remedio atrasado o la próxima comida, con la acción en un toque. */
+function NowCard({ plan, date }: { plan: NutritionistPlan | null; date: string }) {
+  const med = useTodayMedication();
+  const markUndo = useMarkWithUndo();
+  const offer = useUndo();
+  const day = useLiveQuery(async () => (await db.planDays.where('date').equals(date).first()) ?? null, [date]);
+  const [busy, setBusy] = useState(false);
+  if (!med || day === undefined) return null;
+  const lateMed = med.items.find((i) => i.status === 'pendiente' && i.late && !medLock(i, med.items, med.nowMin));
+  const dishes = plan && day && day.planId === plan.id ? day.dishes.filter((d) => !d.eatenAt && !d.skipped && d.items.length > 0) : [];
+  const nowMin = med.nowMin;
+  // La comida que toca: la más reciente sin comer cuya hora ya llegó (o falta menos de 1 h); si no, la próxima.
+  const due = dishes.filter((d) => d.time && toMin(d.time) <= nowMin + 60);
+  const dish = due[due.length - 1] ?? dishes[0];
+  const nextMed = med.items.find((i) => i.status === 'pendiente' && !i.late);
+  if (!lateMed && !dish && !nextMed && !med.items.length && !plan) return null;
+  return (
+    <section className="card border-2 border-golden/70 p-4" aria-label="Lo que toca ahora">
+      <h2 className="text-lg font-extrabold text-golden">Lo que toca ahora</h2>
+      {lateMed ? (
+        <>
+          <p className="mt-1 break-words text-xl font-bold text-cream">
+            💊 {lateMed.medication.name} · {lateMed.time}
+          </p>
+          <p className="text-sm text-creamMuted">{lateMed.medication.dose}</p>
+          <button type="button" className="btn-primary mt-3 min-h-[56px] w-full text-lg" onClick={() => void markUndo(lateMed, 'tomado', med.today)}>
+            ✅ Ya lo tomé
+          </button>
+        </>
+      ) : dish ? (
+        <>
+          <p className="mt-1 break-words text-xl font-bold text-cream">
+            🍽️ {dish.mealLabel.replace(/\s*\(.*\)/, '')}
+            {dish.time ? ` · ${dish.time}` : ''}
+          </p>
+          <p className="break-words text-base text-cream">{dish.name}</p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              className="btn-primary col-span-2 min-h-[56px] text-lg"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await setDishEaten(date, dish.mealId, currentTimeHHmm());
+                  offer(`Marcaste ${dish.mealLabel.replace(/\s*\(.*\)/, '')} como comido.`, () => setDishEaten(date, dish.mealId, null));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Marcar como comido ✅
+            </button>
+            <button type="button" className="btn-secondary col-span-2 min-h-[52px]" onClick={() => document.querySelector(`[data-meal="${dish.mealId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+              Ver el plato y cómo prepararlo
+            </button>
+          </div>
+        </>
+      ) : nextMed ? (
+        <p className="mt-1 break-words text-lg font-bold text-cream">
+          ✅ Todo al día. Próximo remedio: {nextMed.medication.name} a las {nextMed.time}.
+        </p>
+      ) : (
+        <p className="mt-1 text-lg font-bold text-cream">✅ Todo al día por ahora.</p>
+      )}
+    </section>
+  );
+}
 
 function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   // null = no hay menú todavía (se genera); undefined = cargando.
@@ -77,6 +159,9 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
   const [busy, setBusy] = useState<string | null>(null);
   const [chooser, setChooser] = useState<string | null>(null);
   const [builder, setBuilder] = useState<{ mealId?: string } | null>(null);
+  const [adding, setAdding] = useState<{ mealId?: string } | null>(null);
+  const { extras } = useTodayItems(plan, date);
+  const offer = useUndo();
   const meals = effectiveMeals(plan);
   const mealIds = meals.map((m) => m.id).join('|');
   useEffect(() => {
@@ -115,6 +200,9 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
       <button type="button" className="btn-primary mt-3 min-h-[48px] w-full" onClick={() => setBuilder({ mealId: day.dishes.find((d) => !d.eatenAt && !d.skipped)?.mealId })}>
         <Plus size={18} /> Armar comida / Elegir alimentos
       </button>
+      <button type="button" className="btn-secondary mt-2 min-h-[52px] w-full" onClick={() => setAdding({})}>
+        <Plus size={18} /> Agregar alimento / comida libre
+      </button>
       <ul className="mt-3 space-y-3">
         {day.dishes.map((d) => (
           <DishCard
@@ -123,13 +211,27 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
             date={date}
             dish={d}
             busy={busy === d.mealId}
-            onEat={() => run(d.mealId, () => setDishEaten(date, d.mealId, d.eatenAt ? null : currentTimeHHmm()))}
+            extras={extras.filter((e) => e.mealId === d.mealId)}
+            onAddFree={() => setAdding({ mealId: d.mealId })}
+            onEat={() =>
+              run(d.mealId, async () => {
+                const prev = d.eatenAt ?? null;
+                await setDishEaten(date, d.mealId, prev ? null : currentTimeHHmm());
+                if (!prev) offer(`Marcaste ${d.mealLabel.replace(/\s*\(.*\)/, '')} como comido.`, () => setDishEaten(date, d.mealId, null));
+              })
+            }
             onSwap={() => setChooser(d.mealId)}
             onBuild={() => setBuilder({ mealId: d.mealId })}
             onSkip={d.optional ? () => run(d.mealId, () => setDishSkipped(date, d.mealId, !d.skipped)) : undefined}
             onRemoveSnack={d.optional && d.mealId === 'colacion' && plan.id != null ? () => run(d.mealId, () => setPlanSnack(plan.id!, false)) : undefined}
           />
         ))}
+        {extras.some((e) => e.mealId === EXTRA_MEAL.id) && (
+          <li className="rounded-2xl border border-line p-3" data-meal="extra">
+            <p className="text-xs font-bold uppercase tracking-wide text-golden">Extra (fuera de las comidas)</p>
+            <ExtrasList extras={extras.filter((e) => e.mealId === EXTRA_MEAL.id)} />
+          </li>
+        )}
       </ul>
       {canAddSnack && (
         <button type="button" className="mt-3 min-h-[44px] text-sm font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => void setPlanSnack(plan.id!, true)}>
@@ -143,6 +245,7 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
       )}
       {chooserMeal && chooserDish && <DishChooserSheet plan={plan} date={date} meal={chooserMeal} current={chooserDish} onClose={() => setChooser(null)} />}
       {builder && <MealBuilderSheet plan={plan} date={date} initialMealId={builder.mealId} onClose={() => setBuilder(null)} />}
+      {adding && <ClinicalAddSheet plan={plan} date={date} initialMealId={adding.mealId} onClose={() => setAdding(null)} />}
     </section>
   );
 }
@@ -158,9 +261,12 @@ interface DishCardProps {
   /** Sólo la colación (opcional): "Hoy no hice colación". */
   onSkip?: () => void;
   onRemoveSnack?: () => void;
+  /** Lo agregado a mano en esta comida y cómo sumar más. */
+  extras?: ClinicalExtra[];
+  onAddFree?: () => void;
 }
 
-export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSkip, onRemoveSnack }: DishCardProps) {
+export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSkip, onRemoveSnack, extras = [], onAddFree }: DishCardProps) {
   const done = !!dish.eatenAt;
   const skipped = !!dish.skipped;
   const shortLabel = dish.mealLabel.replace(/\s*\(.*\)/, '');
@@ -206,7 +312,7 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
                   <RefreshCw size={16} className={busy ? 'animate-spin' : ''} /> Cambiar plato 🔄
                 </button>
                 <button type="button" disabled={busy} className="btn-secondary min-h-[48px] px-2" onClick={onBuild} aria-label={`Armar comida de ${shortLabel}`}>
-                  <UtensilsCrossed size={16} /> Armar comida
+                  <UtensilsCrossed size={16} /> Armar con permitidos 🧑‍🍳
                 </button>
                 {onSkip && (
                   <button type="button" disabled={busy} className="btn-secondary col-span-2 min-h-[44px]" onClick={onSkip}>
@@ -216,6 +322,12 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
               </>
             )}
           </div>
+          <ExtrasList extras={extras} />
+          {onAddFree && (
+            <button type="button" className="btn-secondary mt-2 min-h-[52px] w-full" onClick={onAddFree} aria-label={`Agregar comida libre en ${shortLabel}`}>
+              <Plus size={16} /> Agregar comida libre
+            </button>
+          )}
           {onRemoveSnack && !done && (
             <button type="button" disabled={busy} className="mt-1 min-h-[44px] text-xs font-semibold text-creamMuted underline decoration-dotted underline-offset-4" onClick={onRemoveSnack}>
               No uso colación: sacarla de mi plan
@@ -293,6 +405,13 @@ const FLUID_KINDS: { id: FluidKind; label: string }[] = [
   { id: 'caldo', label: 'Caldo' },
 ];
 
+/** Botones rápidos de líquidos (un toque): vaso 200 ml, mate 100 ml, medio litro 500 ml. */
+const QUICK_FLUIDS: { label: string; ml: number; kind: FluidKind; name: string }[] = [
+  { label: '💧 +1 Vaso', ml: 200, kind: 'agua', name: 'un vaso de agua' },
+  { label: '🧉 +1 Mate', ml: 100, kind: 'mate', name: 'un mate' },
+  { label: '🫗 +½ Litro', ml: 500, kind: 'agua', name: 'medio litro de agua' },
+];
+
 /**
  * Líquidos del día con el tope del profesional (reemplaza la meta de hidratación estándar): suma agua, mate, té,
  * infusiones y caldos anotados acá más los líquidos (ml) de las comidas del plan ya marcadas como comidas.
@@ -300,33 +419,41 @@ const FLUID_KINDS: { id: FluidKind; label: string }[] = [
 function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   const water = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
   const day = useLiveQuery(() => db.planDays.where('date').equals(date).first(), [date]);
+  const offer = useUndo();
   const [kind, setKind] = useState<FluidKind>('agua');
+  const [other, setOther] = useState(false);
   const goal = fluidGoal(plan);
-  if (!goal) return null;
-  const target = goal.ml;
-  const isMin = goal.type === 'min';
+  const target = goal?.ml ?? 0;
+  const isMin = goal?.type === 'min';
   const logs = water ?? [];
   const fromMeals = day && day.planId === plan.id ? eatenDishLiquidsMl(day.dishes) : 0;
   const ml = logs.reduce((a, w) => a + w.ml, 0) + fromMeals;
-  const level = isMin ? 'ok' : fluidLevel(ml, target);
+  const level = !goal || isMin ? 'ok' : fluidLevel(ml, target);
   const reached = isMin && ml >= target;
   const last = logs.reduce<(typeof logs)[number] | null>((a, w) => (!a || (w.id ?? 0) > (a.id ?? 0) ? w : a), null);
-  const add = (n: number) => db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind });
+  const add = async (n: number, k: FluidKind, name: string) => {
+    const id = await db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind: k });
+    offer(`Sumaste ${name} (${n} ml).`, () => db.waterLogs.delete(id));
+  };
   const bar = reached ? 'bg-emerald-400' : level === 'tope' ? 'bg-red-500' : level === 'cerca' ? 'bg-[#D97706]' : 'bg-golden';
   return (
-    <section className="card space-y-3 p-4" aria-label="Líquidos del día" data-fluid-type={goal.type}>
+    <section className="card space-y-3 p-4" aria-label="Líquidos del día" data-fluid-type={goal?.type ?? 'none'}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <h2 className="flex items-center gap-1.5 text-base font-bold text-cream">
           <Droplet size={18} className="text-golden" /> Líquidos del día
         </h2>
         <span className={`text-sm tabular-nums ${level === 'ok' ? 'text-creamMuted' : 'font-bold text-amber-300'}`}>
-          {ml} / {target} ml {isMin ? 'mínimo' : 'máx.'}
+          {goal ? `${ml} / ${target} ml ${isMin ? 'mínimo' : 'máx.'}` : `${ml} ml hoy`}
         </span>
       </div>
-      <div className="h-3 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={target} aria-label={isMin ? 'Meta mínima de líquidos' : 'Tope de líquidos'}>
-        <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.min(100, (ml / target) * 100)}%` }} />
-      </div>
-      {isMin ? (
+      {goal && (
+        <div className="h-3 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={ml} aria-valuemin={0} aria-valuemax={target} aria-label={isMin ? 'Meta mínima de líquidos' : 'Tope de líquidos'}>
+          <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.min(100, (ml / target) * 100)}%` }} />
+        </div>
+      )}
+      {!goal ? (
+        <p className="text-xs text-creamMuted">Tu plan no tiene un tope de líquidos escrito. Anotalos igual para que el médico los vea.</p>
+      ) : isMin ? (
         reached ? (
           <p role="status" className="rounded-xl border border-emerald-400 bg-emerald-500/15 px-3 py-2 text-sm font-bold text-cream">
             ✅ Llegaste a tu mínimo de líquidos del día ({target} ml), como indicó tu médico.
@@ -347,24 +474,48 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
       ) : (
         <p className="text-xs text-creamMuted">Te quedan {target - ml} ml. Cuenta agua, mate, té, infusiones y caldos{fromMeals ? ` (incluye ${fromMeals} ml de comidas del plan)` : ''}.</p>
       )}
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Qué tomaste">
-        {FLUID_KINDS.map((f) => (
-          <button key={f.id} type="button" role="radio" aria-checked={kind === f.id} className={`chip min-h-[44px] ${kind === f.id ? 'chip-on' : 'chip-off'}`} onClick={() => setKind(f.id)}>
+      <div className="grid grid-cols-3 gap-2">
+        {QUICK_FLUIDS.map((f) => (
+          <button key={f.label} type="button" className="btn-secondary min-h-[56px] flex-col gap-0 px-1 text-base leading-tight" onClick={() => void add(f.ml, f.kind, f.name)}>
             {f.label}
           </button>
         ))}
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        {[100, 200, 250].map((n) => (
-          <button key={n} type="button" className="btn-secondary min-h-[48px] px-1 text-sm" onClick={() => add(n)}>
-            +{n} ml
+      <div className="flex flex-wrap items-center gap-x-4">
+        {last?.id != null && (
+          <button
+            type="button"
+            className="inline-flex min-h-[52px] items-center gap-1 text-base font-semibold text-cream"
+            onClick={async () => {
+              const { id, ...rest } = last;
+              await db.waterLogs.delete(id!);
+              offer(`Quitaste ${last.ml} ml.`, () => db.waterLogs.add({ ...rest, id }));
+            }}
+          >
+            ↩️ Deshacer último ({last.ml} ml)
           </button>
-        ))}
-      </div>
-      {last?.id != null && (
-        <button type="button" className="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-creamMuted" onClick={() => db.waterLogs.delete(last.id!)}>
-          <Undo2 size={14} /> Quitar lo último ({last.ml} ml)
+        )}
+        <button type="button" aria-expanded={other} className="min-h-[52px] text-base font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => setOther((o) => !o)}>
+          Otra bebida o cantidad
         </button>
+      </div>
+      {other && (
+        <>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Qué tomaste">
+            {FLUID_KINDS.map((f) => (
+              <button key={f.id} type="button" role="radio" aria-checked={kind === f.id} className={`chip min-h-[48px] ${kind === f.id ? 'chip-on' : 'chip-off'}`} onClick={() => setKind(f.id)}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {[100, 200, 250].map((n) => (
+              <button key={n} type="button" className="btn-secondary min-h-[52px] px-1 text-sm" onClick={() => void add(n, kind, FLUID_KINDS.find((f) => f.id === kind)!.label.toLowerCase())}>
+                +{n} ml
+              </button>
+            ))}
+          </div>
+        </>
       )}
     </section>
   );

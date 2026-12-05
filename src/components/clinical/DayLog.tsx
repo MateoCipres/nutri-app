@@ -1,0 +1,591 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Plus, X } from 'lucide-react';
+import { db } from '../../db/database';
+import { addClinicalExtra, removeClinicalExtra, saveDayBalance, setExtraEaten, useDayExtras } from '../../hooks/useClinical';
+import { eatenDishLiquidsMl, type PhraseResult, type SafetyStatus } from '../../services/clinicalTools';
+import { balanceIssues, checkPhraseForDay, dayBalance, dayItems, type BalanceItem, type BalanceScope, type RubroLevel } from '../../services/dayBalance';
+import { COMMON_FOODS } from '../../services/fuzzyFood';
+import { setMedicationStatus } from '../../services/medications';
+import { effectiveMeals } from '../../services/planGenerator';
+import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, type VoiceLog } from '../../services/voiceLog';
+import type { ClinicalExtra, DayBalanceStatus, NutritionistPlan, PlanMeal } from '../../types/nutrition';
+import { searchFoods } from '../../utils/foodSearch';
+import { currentTimeHHmm } from '../../utils/helpers';
+import { canListen, canSpeak, speak, useSpeechRecognition } from '../../utils/speech';
+import { BottomSheet } from '../layout/MobileShell';
+import { PhraseResultView, SAFETY_STYLE } from './ClinicalTools';
+import { useUndo } from './Undo';
+
+/**
+ * Carga del día en Dieta Recetada: balance acumulativo, alimentos fuera del plan (con su semáforo), y registro o
+ * pregunta por voz o texto. Nada se bloquea: se avisa y la persona decide.
+ */
+
+export const EXTRA_MEAL = { id: 'extra', label: 'Extra' };
+
+/** Todo lo de hoy (platos del plan + cargado a mano) y los líquidos anotados. */
+export function useTodayItems(plan: NutritionistPlan, date: string) {
+  const day = useLiveQuery(async () => (await db.planDays.where('date').equals(date).first()) ?? null, [date]);
+  const extras = useDayExtras(date);
+  const water = useLiveQuery(() => db.waterLogs.where('date').equals(date).toArray(), [date]);
+  return useMemo(() => {
+    const dishes = day && day.planId === plan.id ? day.dishes : [];
+    const ex = extras ?? [];
+    const fluidsMl = (water ?? []).reduce((a, w) => a + w.ml, 0) + eatenDishLiquidsMl(dishes);
+    return { ready: day !== undefined && extras !== undefined, dishes, extras: ex, items: dayItems(plan, dishes, ex), fluidsMl };
+  }, [day, extras, water, plan]);
+}
+
+const LEVEL_EMOJI: Record<RubroLevel, string> = { ok: '🟢', full: '🟠', over: '🔴', 'off-guide': '🟡' };
+const DAY_STYLE: Record<DayBalanceStatus, { emoji: string; box: string }> = {
+  dentro: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15' },
+  limite: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15' },
+  'fuera-guia': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15' },
+  exceso: { emoji: '🔴', box: 'border-red-400 bg-red-500/15' },
+};
+
+// ---------------------------------------------------------------------------
+// Balance clínico del día
+// ---------------------------------------------------------------------------
+
+/** Panel "Balance clínico del día": todo el día (simulación con lo planificado) o sólo lo ya comido. */
+export function BalancePanel({ plan, date }: { plan: NutritionistPlan; date: string }) {
+  const { ready, items, fluidsMl } = useTodayItems(plan, date);
+  const [scope, setScope] = useState<BalanceScope>('dia');
+  const eatenBalance = useMemo(() => dayBalance(plan, items, { scope: 'comido', fluidsMl }), [plan, items, fluidsMl]);
+  const shown = useMemo(() => (scope === 'comido' ? eatenBalance : dayBalance(plan, items, { scope: 'dia', fluidsMl })), [scope, eatenBalance, plan, items, fluidsMl]);
+  const issuesKey = balanceIssues(eatenBalance).join('|');
+  // Guarda el estado del día con lo comido (para el historial y el resumen para el médico).
+  useEffect(() => {
+    if (!ready || !items.some((i) => i.eaten)) return;
+    void saveDayBalance(date, eatenBalance.status, issuesKey ? issuesKey.split('|') : []);
+  }, [ready, date, eatenBalance.status, issuesKey, items]);
+  if (!ready) return null;
+  const st = DAY_STYLE[shown.status];
+  return (
+    <section className="card space-y-3 p-4" aria-label="Balance clínico del día" data-balance={shown.status}>
+      <h2 className="text-base font-bold text-cream">Balance clínico del día ⚖️</h2>
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="Qué sumar">
+        {(
+          [
+            ['dia', 'Todo el día (plan)'],
+            ['comido', 'Lo que ya comí'],
+          ] as const
+        ).map(([v, label]) => (
+          <button key={v} type="button" role="radio" aria-checked={scope === v} className={`min-h-[52px] rounded-lg px-1 text-sm font-bold leading-tight ${scope === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`} onClick={() => setScope(v)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p role="status" className={`break-words rounded-xl border-2 px-3 py-2 text-base font-bold leading-snug text-cream ${st.box}`}>
+        {shown.status === 'exceso' ? '' : `${st.emoji} `}
+        {shown.title}
+      </p>
+      {shown.rubros.length > 0 && (
+        <ul className="space-y-2" aria-label="Por rubro">
+          {shown.rubros.map((r) => (
+            <li key={r.id} data-rubro={r.id} data-level={r.level} className="break-words rounded-lg bg-black/20 px-3 py-2 text-sm text-cream">
+              <span className="font-bold">
+                {LEVEL_EMOJI[r.level]} {r.label}
+              </span>{' '}
+              {r.message}
+              {r.causes.length > 0 && (r.level === 'over' || r.level === 'off-guide' || r.level === 'full') && <span className="mt-0.5 block text-creamMuted">{r.causes.join(' · ')}</span>}
+              {r.basis && <span className="mt-0.5 block text-xs text-creamMuted">Según {r.basis}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-creamMuted">
+        {scope === 'dia' ? 'Suma lo planificado de hoy y lo que agregaste, para ver antes si te pasás.' : 'Suma sólo lo marcado como comido.'} Los topes salen sólo de lo que escribió tu médico.
+      </p>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Agregar alimento / comida libre
+// ---------------------------------------------------------------------------
+
+const VERDICT_TEXT: Partial<Record<SafetyStatus, string>> = {
+  'no-figura': '🟡 No figura en la hoja del médico. Se registrará en tu historial del día.',
+  moderacion: '🟠 Con cuidado: leé el aviso antes de agregarlo.',
+  prohibido: '🔴 Tu médico indicó evitarlo. Si igual lo comiste, registralo para que lo vea en el resumen.',
+};
+
+function mealOptions(plan: NutritionistPlan): Pick<PlanMeal, 'id' | 'label'>[] {
+  return [...effectiveMeals(plan).map((m) => ({ id: m.id, label: m.label.replace(/\s*\(.*\)/, '') })), EXTRA_MEAL];
+}
+
+const understood = (r: PhraseResult | null) => r?.parts.map((p) => p.understood).filter(Boolean)[0];
+
+/** Hoja "+ Agregar alimento / comida libre": base de alimentos o texto libre, con el semáforo y el balance que queda. */
+export function ClinicalAddSheet({ plan, date, initialMealId, onClose }: { plan: NutritionistPlan; date: string; initialMealId?: string; onClose: () => void }) {
+  const { items, dishes, fluidsMl } = useTodayItems(plan, date);
+  const meals = mealOptions(plan);
+  const offer = useUndo();
+  const [text, setText] = useState('');
+  const [mealId, setMealId] = useState(initialMealId ?? nearestPendingMeal({ meals: effectiveMeals(plan), now: currentTimeHHmm(), dishes }).mealId);
+  const [eaten, setEaten] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const foods = useLiveQuery(() => db.foods.toArray(), []);
+  const suggestions = useMemo(() => {
+    const q = text.trim();
+    if (q.length < 2) return [];
+    const base = searchFoods((foods ?? []).map((f) => ({ name: f.name, brand: f.brand })), q).map((f) => f.name);
+    const common = searchFoods(COMMON_FOODS.map((name) => ({ name: name.charAt(0).toUpperCase() + name.slice(1) })), q).map((f) => f.name);
+    return [...new Set([...common, ...base])].filter((s) => s.toLowerCase() !== q.toLowerCase()).slice(0, 6);
+  }, [text, foods]);
+  const result = useMemo(() => (text.trim() ? checkPhraseForDay(text, plan, items) : null), [text, plan, items]);
+  const meal = meals.find((m) => m.id === mealId) ?? meals[0];
+  const projected = useMemo(() => {
+    if (!result) return null;
+    const extra: ClinicalExtra = { date, mealId: meal.id, mealLabel: meal.label, text, status: result.status, createdAt: 0, ...(eaten ? {} : { planned: true }) };
+    return dayBalance(plan, [...items, ...dayItems(plan, [], [extra])], { scope: 'dia', fluidsMl });
+  }, [result, items, plan, date, meal, text, eaten, fluidsMl]);
+
+  const add = async () => {
+    if (!result || busy) return;
+    setBusy(true);
+    try {
+      const id = await addClinicalExtra({ date, mealId: meal.id, mealLabel: meal.label, text: text.trim(), status: result.status, ...(eaten ? {} : { planned: true }) });
+      offer(`Agregaste "${text.trim()}" a ${meal.label}.`, () => removeClinicalExtra(id));
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const st = result?.status;
+  const label = st === 'prohibido' ? 'Sí, registrar igual' : st === 'no-figura' || st === 'moderacion' ? 'Agregar igual' : 'Agregar a mi día';
+  return (
+    <BottomSheet open title="Agregar alimento o comida libre" onClose={onClose}>
+      <div className="space-y-3 p-4">
+        <label className="block">
+          <span className="field-label">¿Qué comiste o vas a comer?</span>
+          <input className="field text-lg" type="search" enterKeyHint="done" autoFocus placeholder='Ej: "tutucas", "2 yogures", "ensure"' value={text} onChange={(e) => setText(e.target.value)} />
+        </label>
+        {suggestions.length > 0 && (
+          <div className="flex flex-wrap gap-2" aria-label="Sugerencias de la base de alimentos">
+            {suggestions.map((s) => (
+              <button key={s} type="button" className="chip chip-off min-h-[48px] max-w-full whitespace-normal break-words text-left" onClick={() => setText(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        <div>
+          <p className="field-label">¿En qué comida?</p>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Comida">
+            {meals.map((m) => (
+              <button key={m.id} type="button" role="radio" aria-checked={m.id === meal.id} className={`chip min-h-[48px] ${m.id === meal.id ? 'chip-on' : 'chip-off'}`} onClick={() => setMealId(m.id)}>
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="¿Ya lo comiste?">
+          {(
+            [
+              [true, 'Ya lo comí'],
+              [false, 'Lo planifico'],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={l} type="button" role="radio" aria-checked={eaten === v} className={`min-h-[52px] rounded-lg text-sm font-bold ${eaten === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`} onClick={() => setEaten(v)}>
+              {l}
+            </button>
+          ))}
+        </div>
+        {result && (
+          <>
+            {understood(result) && <p className="text-sm font-semibold text-cream">{understood(result)}</p>}
+            <PhraseResultView result={result} />
+            {st && VERDICT_TEXT[st] && <p className="break-words text-base font-bold text-cream">{VERDICT_TEXT[st]}</p>}
+            {projected && (
+              <p data-testid="projected-balance" className={`break-words rounded-xl border px-3 py-2 text-sm text-cream ${DAY_STYLE[projected.status].box}`}>
+                <span className="font-bold">Con esto, tu día queda: </span>
+                {projected.status === 'exceso' ? '' : `${DAY_STYLE[projected.status].emoji} `}
+                {projected.title}
+              </p>
+            )}
+            <button type="button" disabled={busy} className={`min-h-[56px] w-full text-lg ${st === 'prohibido' ? 'btn-secondary border-red-400' : 'btn-primary'}`} onClick={() => void add()}>
+              <Plus size={20} /> {label}
+            </button>
+          </>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
+
+/** Lo agregado a mano en una comida: semáforo, "Ya lo comí" si estaba planificado y ✕ para sacarlo. */
+export function ExtrasList({ extras }: { extras: ClinicalExtra[] }) {
+  const offer = useUndo();
+  if (!extras.length) return null;
+  return (
+    <ul className="mt-2 space-y-1" aria-label="Agregado por vos">
+      {extras.map((e) => (
+        <li key={e.id} data-extra-status={e.status} className="flex items-center gap-2 rounded-lg bg-black/20 py-1 pl-2 text-sm text-cream">
+          <span className="min-w-0 flex-1 break-words">
+            {SAFETY_STYLE[e.status].emoji} {e.text}
+            <span className="text-creamMuted"> · {e.planned ? 'planificado' : 'comido'}</span>
+          </span>
+          {e.planned && (
+            <button
+              type="button"
+              className="min-h-[48px] shrink-0 px-2 text-sm font-bold text-golden"
+              onClick={async () => {
+                await setExtraEaten(e.id!, true);
+                offer(`Marcaste "${e.text}" como comido.`, () => setExtraEaten(e.id!, false));
+              }}
+            >
+              Ya lo comí
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`Quitar ${e.text}`}
+            className="flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center text-creamMuted"
+            onClick={async () => {
+              const { id, ...rest } = e;
+              await removeClinicalExtra(id!);
+              offer(`Quitaste "${e.text}".`, () => db.clinicalExtras.add({ ...rest, id }));
+            }}
+          >
+            <X size={20} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Barra fija: hablar o escribir (registro o pregunta)
+// ---------------------------------------------------------------------------
+
+/** Barra fija de Hoy, arriba de la navegación: "🎙️ Hablar" (70 %) y "⌨️ Escribir" (30 %). */
+export function VoiceBar({ plan, date }: { plan: NutritionistPlan; date: string }) {
+  const [mode, setMode] = useState<'voz' | 'texto' | null>(null);
+  const mic = canListen();
+  const bar = useRef<HTMLDivElement>(null);
+  // El espacio libre al final de Hoy (y la altura del cartel "deshacer") sigue el alto real de la barra, que crece con
+  // "Tamaño de letra".
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const apply = () => root.style.setProperty('--voice-bar-h', `${el.offsetHeight}px`);
+    apply();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.removeProperty('--voice-bar-h');
+    };
+  }, []);
+  return (
+    <>
+      <div className="voice-bar-spacer" aria-hidden="true" />
+      <div ref={bar} className="voice-bar" role="region" aria-label="Contar lo que comió o preguntar">
+        <div className="mx-auto flex max-w-md gap-2 px-3">
+          {mic && (
+            <button type="button" className="btn-primary min-h-[56px] min-w-0 flex-[7] whitespace-normal px-2 text-base font-bold leading-tight" onClick={() => setMode('voz')}>
+              🎙️ Hablar (comí o pregunto)
+            </button>
+          )}
+          <button type="button" className={`${mic ? 'btn-secondary flex-[3]' : 'btn-primary flex-1'} min-h-[56px] min-w-0 whitespace-normal px-2 text-base font-bold leading-tight`} onClick={() => setMode('texto')}>
+            {mic ? '⌨️ Escribir' : '⌨️ Escribir lo que comí o pregunto'}
+          </button>
+        </div>
+      </div>
+      {mode && <VoiceLogSheet plan={plan} date={date} voice={mode === 'voz'} onClose={() => setMode(null)} />}
+    </>
+  );
+}
+
+interface EditableLog {
+  foods: (VoiceLog['foods'][number] & { key: number })[];
+  liquids: (VoiceLog['liquids'][number] & { key: number })[];
+  meds: (VoiceLog['meds'][number] & { key: number })[];
+  notes: string[];
+}
+
+const toEditable = (log: VoiceLog): EditableLog => {
+  let k = 0;
+  return { foods: log.foods.map((f) => ({ ...f, key: k++ })), liquids: log.liquids.map((l) => ({ ...l, key: k++ })), meds: log.meds.map((m) => ({ ...m, key: k++ })), notes: log.notes };
+};
+
+/** Hoja de voz/texto: escucha, entiende y muestra tarjetas para confirmar; si es una pregunta, responde sin guardar. */
+export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: NutritionistPlan; date: string; voice: boolean; onClose: () => void }) {
+  const rec = useSpeechRecognition();
+  const { items, dishes } = useTodayItems(plan, date);
+  const meds = useLiveQuery(() => db.medications.toArray(), []);
+  const medLogs = useLiveQuery(() => db.medicationLogs.where('date').equals(date).toArray(), [date]);
+  const offer = useUndo();
+  const [log, setLog] = useState<EditableLog | null>(null);
+  const [asLog, setAsLog] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmRed, setConfirmRed] = useState(false);
+  const meals = effectiveMeals(plan);
+  const mealOpts = mealOptions(plan);
+
+  useEffect(() => {
+    if (voice) rec.start();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const text = rec.text;
+  const question = !asLog && !!text.trim() && isQuestion(text);
+  const answer = useMemo(() => (question && !rec.listening ? answerQuestion(text, plan, items) : null), [question, rec.listening, text, plan, items]);
+
+  const understand = (src = text, forceLog = false) => {
+    if (!src.trim()) return;
+    if (!forceLog && isQuestion(src)) {
+      setLog(null);
+      return;
+    }
+    const parsed = parseDailyVoiceOrTextLog(src, { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes });
+    setLog(toEditable(parsed));
+    setConfirmRed(false);
+  };
+
+  // Al terminar de hablar, se entiende solo.
+  useEffect(() => {
+    if (voice && !rec.listening && rec.finalText.trim() && !log) understand(rec.finalText);
+  }, [rec.listening]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const foodVerdicts = useMemo(() => {
+    const acc: BalanceItem[] = [...items];
+    return (log?.foods ?? []).map((f) => {
+      const r = checkPhraseForDay(f.text, plan, acc);
+      if (r) acc.push(...dayItems(plan, [], [{ date, mealId: f.mealId, mealLabel: f.mealLabel, text: f.text, status: r.status, createdAt: 0 }]));
+      return r;
+    });
+  }, [log, items, plan, date]);
+  const hasRed = foodVerdicts.some((r) => r?.status === 'prohibido') || !!log?.liquids.some((l) => l.status === 'prohibido');
+  const empty = !log || (!log.foods.length && !log.liquids.length && !log.meds.length);
+
+  const saveAll = async () => {
+    if (!log || busy || empty) return;
+    if (hasRed && !confirmRed) {
+      setConfirmRed(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const extraIds: number[] = [];
+      const waterIds: number[] = [];
+      const medPrev: { id: number; time: string; status: 'tomado' | 'omitido' | null; takenAt?: string }[] = [];
+      const time = currentTimeHHmm();
+      for (const [k, f] of log.foods.entries()) extraIds.push(await addClinicalExtra({ date, mealId: f.mealId, mealLabel: f.mealLabel, text: f.text, status: foodVerdicts[k]?.status ?? 'no-figura' }));
+      for (const l of log.liquids) waterIds.push(await db.waterLogs.add({ date, time, ml: l.ml, kind: l.kind }));
+      for (const m of log.meds) {
+        const prev = (medLogs ?? []).find((x) => x.medicationId === m.medicationId && x.time === m.time);
+        medPrev.push({ id: m.medicationId, time: m.time, status: prev?.status ?? null, ...(prev?.takenAt ? { takenAt: prev.takenAt } : {}) });
+        await setMedicationStatus(m.medicationId, date, m.time, 'tomado', time);
+      }
+      const n = log.foods.length + log.liquids.length + log.meds.length;
+      offer(`Guardaste ${n} ${n === 1 ? 'cosa' : 'cosas'} en tu día.`, async () => {
+        await db.clinicalExtras.bulkDelete(extraIds);
+        await db.waterLogs.bulkDelete(waterIds);
+        for (const m of medPrev) await setMedicationStatus(m.id, date, m.time, m.status, m.takenAt);
+      });
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const registerQuestion = () => {
+    const src = questionFood(text);
+    setAsLog(true);
+    rec.setText(src);
+    understand(src, true);
+  };
+
+  return (
+    <BottomSheet open title={voice ? 'Contame qué comiste o preguntá' : 'Escribí qué comiste o preguntá'} onClose={onClose}>
+      <div className="space-y-3 p-4">
+        {voice && (
+          <div className="space-y-2">
+            {rec.listening ? (
+              <p role="status" className="text-lg font-bold text-red-300">
+                🔴 Escuchando... hablá tranquila
+              </p>
+            ) : (
+              <p className="text-sm text-creamMuted">Podés decir: "Hoy desayunó té con galletitas, merendó una manzana y tomó el Losartán" o "¿Puede comer dos duraznos?".</p>
+            )}
+            {rec.error && (
+              <p role="alert" className="text-sm font-semibold text-amber-200">
+                {rec.error}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={!rec.listening} className="btn-primary min-h-[56px] px-2 text-base leading-tight" onClick={rec.stop}>
+                ⏹️ Listo, ya terminé
+              </button>
+              <button
+                type="button"
+                disabled={rec.listening}
+                className="btn-secondary min-h-[56px] px-2 text-base leading-tight"
+                onClick={() => {
+                  setLog(null);
+                  rec.start(true);
+                }}
+              >
+                🎙️ Seguir hablando
+              </button>
+            </div>
+          </div>
+        )}
+        <label className="block">
+          <span className="field-label">{voice ? 'Lo que entendí (lo podés corregir)' : 'Escribilo como lo dirías'}</span>
+          <textarea
+            className="field min-h-[96px] py-2 text-xl leading-snug"
+            autoFocus={!voice}
+            value={text}
+            placeholder='Ej: "almorcé pollo con arroz y tomé 2 vasos de agua"'
+            onChange={(e) => {
+              rec.setText(e.target.value);
+              setLog(null);
+              setAsLog(false);
+            }}
+          />
+        </label>
+        {!rec.listening && text.trim() && !question && !log && (
+          <button type="button" className="btn-primary min-h-[56px] w-full text-lg" onClick={() => understand(text, asLog)}>
+            Entender lo que dije
+          </button>
+        )}
+
+        {answer && (
+          <div className="space-y-2" data-testid="voice-answer">
+            <PhraseResultView result={answer.result} />
+            {answer.answers.map((a) => (
+              <div key={a.label} className="rounded-xl border border-line px-3 py-2 text-base text-cream">
+                <p className="font-bold">
+                  {SAFETY_STYLE[a.status].emoji} {a.label}
+                </p>
+                <p>
+                  <span className="font-semibold">Cantidad que indica el médico: </span>
+                  {a.portion}
+                </p>
+                {a.today && (
+                  <p>
+                    <span className="font-semibold">Hoy: </span>
+                    {a.today}
+                  </p>
+                )}
+              </div>
+            ))}
+            {canSpeak() && (
+              <button type="button" className="btn-secondary min-h-[52px] w-full" onClick={() => speak(answer.speech)}>
+                🔊 Escuchar respuesta
+              </button>
+            )}
+            <p className="text-sm text-creamMuted">Es una pregunta: no se guardó nada.</p>
+            <button type="button" className="btn-secondary min-h-[52px] w-full" onClick={registerQuestion}>
+              Ya lo comió, registrarlo ahora
+            </button>
+          </div>
+        )}
+
+        {log && (
+          <div className="space-y-3" data-testid="voice-cards">
+            {log.foods.length > 0 && (
+              <section aria-label="Comidas" className="space-y-2">
+                <h3 className="text-lg font-bold text-cream">🍽️ Comidas</h3>
+                {log.foods.map((f, k) => {
+                  const r = foodVerdicts[k];
+                  const s = r?.status ?? 'no-figura';
+                  const warn = r?.parts.flatMap((p) => p.extra.filter((x) => x.startsWith('⚠️'))) ?? [];
+                  return (
+                    <div key={f.key} data-food-status={s} className={`rounded-xl border-2 px-3 py-2 ${SAFETY_STYLE[s].box}`}>
+                      <div className="flex items-start gap-2">
+                        <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
+                          {SAFETY_STYLE[s].emoji} {f.text.charAt(0).toUpperCase() + f.text.slice(1)}
+                        </p>
+                        <button type="button" aria-label={`Quitar ${f.text}`} className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, foods: log.foods.filter((x) => x.key !== f.key) })}>
+                          <X size={22} />
+                        </button>
+                      </div>
+                      {understood(r) && <p className="text-sm text-cream">{understood(r)}</p>}
+                      {warn.map((w) => (
+                        <p key={w} className="break-words text-sm font-semibold text-cream">
+                          {w}
+                        </p>
+                      ))}
+                      {s === 'no-figura' && <p className="text-sm font-semibold text-cream">{VERDICT_TEXT['no-figura']}</p>}
+                      <label className="mt-1 block">
+                        <span className="sr-only">Comida de {f.text}</span>
+                        <select
+                          className="field min-h-[52px] text-base"
+                          value={f.mealId}
+                          onChange={(e) => {
+                            const m = mealOpts.find((x) => x.id === e.target.value)!;
+                            setLog({ ...log, foods: log.foods.map((x) => (x.key === f.key ? { ...x, mealId: m.id, mealLabel: m.label } : x)) });
+                          }}
+                        >
+                          {mealOpts.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+            {log.liquids.length > 0 && (
+              <section aria-label="Líquidos" className="space-y-2">
+                <h3 className="text-lg font-bold text-cream">💧 Líquidos</h3>
+                {log.liquids.map((l) => (
+                  <div key={l.key} data-liquid-status={l.status} className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 ${SAFETY_STYLE[l.status].box}`}>
+                    <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
+                      {SAFETY_STYLE[l.status].emoji} {l.text} · {l.ml} ml
+                    </p>
+                    <button type="button" aria-label={`Quitar ${l.text}`} className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, liquids: log.liquids.filter((x) => x.key !== l.key) })}>
+                      <X size={22} />
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {log.meds.length > 0 && (
+              <section aria-label="Medicamentos" className="space-y-2">
+                <h3 className="text-lg font-bold text-cream">💊 Medicamentos</h3>
+                {log.meds.map((m) => (
+                  <div key={m.key} className="flex items-center gap-2 rounded-xl border-2 border-emerald-400 bg-emerald-500/15 px-3 py-2">
+                    <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
+                      ✅ {m.name} · toma de las {m.time}
+                    </p>
+                    <button type="button" aria-label={`Quitar ${m.name}`} className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, meds: log.meds.filter((x) => x.key !== m.key) })}>
+                      <X size={22} />
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {log.notes.map((n) => (
+              <p key={n} className="text-sm font-semibold text-amber-200">
+                {n}
+              </p>
+            ))}
+            {empty ? (
+              <p className="text-base text-cream">No entendí ninguna comida, bebida ni remedio. Probá decirlo de otra forma, por ejemplo: "almorcé pollo con arroz".</p>
+            ) : (
+              <>
+                {confirmRed && <p className="text-base font-bold text-red-300">🔴 Hay algo que tu médico indicó evitar. ¿Lo registramos igual?</p>}
+                <button type="button" disabled={busy} className="btn-primary min-h-[56px] w-full text-lg" onClick={() => void saveAll()}>
+                  {confirmRed ? 'Sí, registrar igual' : '✅ Guardar todo en mi día'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
