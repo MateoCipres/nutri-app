@@ -37,7 +37,7 @@ async function expectOneFingerScroll(context: BrowserContext, page: Page, where:
 const tab = (page: Page, name: string) => page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('button', { name, exact: true });
 
 /** Enlace de plan clínico como el que manda un familiar por WhatsApp (formato "j": JSON sin comprimir). */
-function familyLink(extra: Record<string, unknown> = {}): string {
+function familyLink(extra: Record<string, unknown> = {}, medications?: Record<string, unknown>[]): string {
   const comp = (group: string, label: string, grams?: number, ml?: number) => ({ group, label, ...(grams ? { grams } : {}), ...(ml ? { ml } : {}) });
   const payload = {
     kind: 'kcala-plan-clinico',
@@ -57,7 +57,7 @@ function familyLink(extra: Record<string, unknown> = {}): string {
       ],
       ...extra,
     },
-    medications: [
+    medications: medications ?? [
       { name: 'Enalapril', dose: '10 mg', times: ['08:00', '20:00'], notify: false },
       { name: 'Furosemida', dose: '40 mg', times: ['09:00'], notify: false },
     ],
@@ -207,10 +207,10 @@ test('Dieta Recetada: ingredientes, aviso de restricciones y "Cómo cocinarlo pa
   await boxes.first().check();
   await expect(toggle).toContainText(/1\/\d+/);
 
-  for (const size of ['Normal', 'Grande']) {
+  for (const size of ['Normal', 'Grande', 'Extra Grande']) {
     await tab(page, 'Perfil').click();
-    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
-    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(size === 'Grande' ? '18px' : '16px');
+    await page.getByRole('radiogroup', { name: 'Tamaño de letra' }).getByRole('radio', { name: size, exact: true }).click();
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(size === 'Extra Grande' ? '20px' : size === 'Grande' ? '18px' : '16px');
     for (const name of ['Hoy', 'Recetas']) {
       await tab(page, name).click();
       await page.waitForTimeout(300);
@@ -231,6 +231,8 @@ const TOOLS_PLAN = {
 
 test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer esto?, líquidos y resumen para el médico; sin desbordes a 360 px', async ({ context, page }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // Hora fija de la noche: el resumen tiene tomas ya vencidas (de madrugada no habría ninguna).
+  await page.clock.setSystemTime(new Date('2026-12-05T22:00:00'));
   await openApp(page, familyLink(TOOLS_PLAN));
   await acceptImport(page);
 
@@ -251,6 +253,7 @@ test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer est
 
   // Líquidos: +250 ml de mate suma al medidor; el tope avisa.
   const fluids = page.getByRole('region', { name: 'Líquidos del día' });
+  await fluids.getByRole('button', { name: 'Otra bebida o cantidad' }).click();
   await fluids.getByRole('radio', { name: 'Mate' }).click();
   await fluids.getByRole('button', { name: '+250 ml' }).click();
   await expect(fluids).toContainText('250 / 1200 ml máx.');
@@ -275,9 +278,9 @@ test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer est
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await expect(page.getByText('😣 Acidez — ardor leve')).toBeVisible();
 
-  for (const size of ['Normal', 'Grande']) {
+  for (const size of ['Normal', 'Grande', 'Extra Grande']) {
     await tab(page, 'Perfil').click();
-    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de letra' }).getByRole('radio', { name: size, exact: true }).click();
     await tab(page, 'Hoy').click();
     await page.waitForTimeout(300);
     expect(await overflowOffenders(page), `Hoy con herramientas · ${size}`).toEqual([]);
@@ -341,9 +344,9 @@ test('Dieta renal: etiqueta de procesamiento especial, protocolo paso a paso, �
   await expect(safety.getByRole('status')).toContainText('🟠 Permitido SOLO con procesamiento especial');
   await expect(safety.getByRole('status')).toContainText('Permitido únicamente pelado, cortado chico, hervido en abundante agua y descartando el agua de cocción');
 
-  for (const size of ['Normal', 'Grande']) {
+  for (const size of ['Normal', 'Grande', 'Extra Grande']) {
     await tab(page, 'Perfil').click();
-    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de letra' }).getByRole('radio', { name: size, exact: true }).click();
     for (const name of ['Hoy', 'Recetas']) {
       await tab(page, name).click();
       await page.waitForTimeout(300);
@@ -413,9 +416,9 @@ test('Guía renal por grupos: líquidos como meta MÍNIMA, semáforo de 4 nivele
   await box.fill('palta');
   await expect(status).toContainText('🟡 No figura en la guía');
 
-  for (const size of ['Normal', 'Grande']) {
+  for (const size of ['Normal', 'Grande', 'Extra Grande']) {
     await tab(page, 'Perfil').click();
-    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de letra' }).getByRole('radio', { name: size, exact: true }).click();
     await tab(page, 'Hoy').click();
     expect(await overflowOffenders(page), `Hoy con guía · ${size}`).toEqual([]);
     await tab(page, 'Recetas').click();
@@ -527,7 +530,7 @@ test('plan en 1 toque: QR + código en el celular que comparte; "Pegar código r
   await expect(sheet).toBeHidden();
   await acceptImport(phone, 2);
   // El plan nuevo trae la lista larga: el cartel de Hoy arranca colapsado.
-  await expect(phone.getByRole('button', { name: /Ver lista completa \(\d+ reglas\)/ })).toBeVisible();
+  await expect(phone.getByRole('button', { name: /Ver todas las reglas del médico \(\d+\)/ })).toBeVisible();
   await other.close();
 
   // Sin permiso de portapapeles: aparece el cuadro para pegar a mano.
@@ -554,14 +557,15 @@ test('Hoy: cartel de restricciones colapsado a 2 líneas, se despliega y se vuel
   );
   await acceptImport(page, 2);
   const banner = page.getByRole('note', { name: 'Restricción de sal' });
-  const toggle = banner.getByRole('button', { name: 'Ver lista completa (10 reglas)' });
+  const toggle = banner.getByRole('button', { name: 'Ver todas las reglas del médico (10)' });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const text = banner.locator('p');
   const lineHeight = await text.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
   expect((await text.boundingBox())!.height).toBeLessThanOrEqual(lineHeight * 2 + 1);
   const collapsedHeight = (await banner.boundingBox())!.height;
-  // Colapsado: 2 renglones + el botón, nada más (antes, con 10 alimentos, ocupaba 5 renglones).
-  expect(collapsedHeight).toBeLessThan(110);
+  // Colapsado: 2 renglones + el botón, nada más (antes, con 10 alimentos, ocupaba 5 renglones). Desde v11.6 Hoy usa
+  // letra de 18 px: 2 renglones de 27 px + el botón.
+  expect(collapsedHeight).toBeLessThan(140);
 
   await toggle.click();
   await expect(banner.getByRole('button', { name: 'Ver menos' })).toHaveAttribute('aria-expanded', 'true');
@@ -570,7 +574,7 @@ test('Hoy: cartel de restricciones colapsado a 2 líneas, se despliega y se vuel
   expect((await banner.boundingBox())!.height).toBeGreaterThan(collapsedHeight);
   expect(await overflowOffenders(page)).toEqual([]);
   await banner.getByRole('button', { name: 'Ver menos' }).click();
-  await expect(banner.getByRole('button', { name: 'Ver lista completa (10 reglas)' })).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Ver todas las reglas del médico (10)' })).toBeVisible();
 });
 
 test('escanear receta o cajas de medicamentos: Gemini copia, revisión editable y "Guardar medicamentos"', async ({ page }) => {
@@ -730,13 +734,164 @@ test('Hoy: colación opcional, "Cambiar plato 🔄" con filtros, armador sólo c
   await lunchIdeas.getByRole('group', { name: /Filtrar ideas/ }).getByRole('button', { name: 'Pescado' }).click();
   await expect(lunchIdeas.locator('li').filter({ hasText: /^Pescado|Pescado / }).first()).toBeVisible();
 
-  for (const size of ['Normal', 'Grande']) {
+  for (const size of ['Normal', 'Grande', 'Extra Grande']) {
     await tab(page, 'Perfil').click();
-    await page.getByRole('radiogroup', { name: 'Tamaño de lectura' }).getByRole('radio', { name: size, exact: true }).click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de letra' }).getByRole('radio', { name: size, exact: true }).click();
     for (const name of ['Hoy', 'Recetas']) {
       await tab(page, name).click();
       await page.waitForTimeout(300);
       expect(await overflowOffenders(page), `${name} · texto ${size}`).toEqual([]);
     }
+  }
+});
+
+/** La barra fija de Hoy nunca tapa el final del contenido (con la página bajada hasta el fondo). */
+async function barCoversNothing(page: Page) {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(200);
+  return page.evaluate(() => {
+    const bar = document.querySelector('.voice-bar')!.getBoundingClientRect();
+    const kids = [...document.querySelector('.clinical-today')!.children].filter((e) => !e.classList.contains('voice-bar') && !e.classList.contains('voice-bar-spacer'));
+    const last = kids[kids.length - 1].getBoundingClientRect();
+    return { lastBottom: Math.round(last.bottom), barTop: Math.round(bar.top) };
+  });
+}
+
+test('Hoy accesible: lo que toca ahora, medicación compacta, líquidos en 1 toque, carga libre, balance, escribir/preguntar y "Me equivoqué, deshacer"; 3 tamaños de letra a 360 px', async ({ context, page }) => {
+  await page.clock.setSystemTime(new Date('2026-12-05T18:00:00'));
+  await openApp(
+    page,
+    familyLink({}, [
+      { name: 'Enalapril', dose: '10 mg', times: ['08:00'], notify: false },
+      { name: 'Furosemida', dose: '40 mg', times: ['09:00'], notify: false },
+    ]),
+  );
+  await acceptImport(page, 2);
+  const undo = page.getByTestId('undo-banner');
+  const undoBtn = undo.getByRole('button', { name: '↩️ Me equivoqué, deshacer' });
+
+  // Orden de Hoy: lo que toca ahora → medicación → líquidos → semáforo → reglas → plan → balance.
+  await expect
+    .poll(() =>
+      page.evaluate(() => [...document.querySelectorAll('.clinical-today > section, .clinical-today > [role="note"]')].map((e) => e.getAttribute('aria-label')).slice(0, 7)),
+    )
+    .toEqual(['Lo que toca ahora', 'Medicación de Hoy', 'Líquidos del día', '¿Puede comer esto?', 'Restricción de sal', 'Plan del día', 'Balance clínico del día']);
+
+  // 1) Lo que toca ahora: el remedio atrasado; "Ya lo tomé" y deshacer.
+  const now = page.getByRole('region', { name: 'Lo que toca ahora' });
+  await expect(now).toContainText('Enalapril · 08:00');
+  await now.getByRole('button', { name: '✅ Ya lo tomé' }).click();
+  await expect(undo).toContainText('Enalapril (08:00): marcado como tomado');
+  await expect(now).toContainText('Furosemida · 09:00');
+  await undoBtn.click();
+  await expect(undo).toBeHidden();
+  await expect(now).toContainText('Enalapril · 08:00');
+
+  // 2) Medicación compacta: pendientes grandes; con todo marcado queda una línea.
+  const meds = page.getByRole('region', { name: 'Medicación de Hoy' });
+  await expect(meds.locator('li[data-med-pending]')).toHaveCount(2);
+  await meds.locator('li[data-med-pending]').filter({ hasText: 'Enalapril' }).getByRole('button', { name: '✅ Ya lo tomé' }).click();
+  await meds.locator('li[data-med-pending]').filter({ hasText: 'Furosemida' }).getByRole('button', { name: '✅ Ya lo tomé' }).click();
+  await expect(meds).toHaveAttribute('data-med-collapsed', 'true');
+  await expect(meds).toContainText('💊 Medicación de hoy: 2/2 tomadas');
+  await meds.getByRole('button', { name: /Medicación de hoy: 2\/2 tomadas/ }).click();
+  await expect(meds.getByRole('button', { name: /Deshacer/ })).toHaveCount(2);
+  // Deshacer el último remedio con el cartel.
+  await undoBtn.click();
+  await expect(meds).toHaveAttribute('data-med-collapsed', 'false');
+  await meds.locator('li[data-med-pending]').getByRole('button', { name: '✅ Ya lo tomé' }).click();
+  await expect(meds).toHaveAttribute('data-med-collapsed', 'true');
+
+  // 3) Líquidos en un toque y deshacer.
+  const fluids = page.getByRole('region', { name: 'Líquidos del día' });
+  await fluids.getByRole('button', { name: '💧 +1 Vaso' }).click();
+  await expect(fluids).toContainText('200 / 1200 ml máx.');
+  await undoBtn.click();
+  await expect(fluids).toContainText('0 / 1200 ml máx.');
+  await fluids.getByRole('button', { name: '🧉 +1 Mate' }).click();
+  await fluids.getByRole('button', { name: '🫗 +½ Litro' }).click();
+  await expect(fluids).toContainText('600 / 1200 ml máx.');
+  await fluids.getByRole('button', { name: /Deshacer último \(500 ml\)/ }).click();
+  await expect(fluids).toContainText('100 / 1200 ml máx.');
+
+  // 4) La comida que toca ahora: comido y deshacer.
+  const planCard = page.getByRole('region', { name: 'Plan del día' });
+  await expect(now).toContainText('Merienda · 17:00');
+  await now.getByRole('button', { name: 'Marcar como comido ✅' }).click();
+  await expect(planCard).toContainText('1/5 comidas');
+  await undoBtn.click();
+  await expect(planCard).toContainText('0/5 comidas');
+  await now.getByRole('button', { name: 'Marcar como comido ✅' }).click();
+  await expect(planCard).toContainText('1/5 comidas');
+
+  // 5) Carga libre: "Tutucas" 🟡 (no figura) en Merienda; "vanana" se entiende como banana 🔴 y pide confirmación.
+  await planCard.getByRole('button', { name: 'Agregar alimento / comida libre' }).click();
+  let sheet = page.getByRole('dialog', { name: 'Agregar alimento o comida libre' });
+  await sheet.getByRole('searchbox').fill('Tutucas');
+  await expect(sheet).toContainText('🟡 No figura en la hoja del médico. Se registrará en tu historial del día.');
+  await sheet.getByRole('radiogroup', { name: 'Comida' }).getByRole('radio', { name: 'Merienda' }).click();
+  expect(await overflowOffenders(page), 'Agregar comida libre').toEqual([]);
+  await sheet.getByRole('button', { name: 'Agregar igual' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(planCard.locator('li[data-meal="m4"]')).toContainText('Tutucas');
+  await planCard.locator('li[data-meal="m3"]').getByRole('button', { name: 'Agregar comida libre en Almuerzo' }).click();
+  sheet = page.getByRole('dialog', { name: 'Agregar alimento o comida libre' });
+  await sheet.getByRole('searchbox').fill('vanana');
+  await expect(sheet).toContainText("Entendí: Banana (escribiste 'vanana')");
+  await expect(sheet.locator('[data-status="prohibido"]')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Sí, registrar igual' }).click();
+  await expect(planCard.locator('li[data-meal="m3"]').locator('[data-extra-status="prohibido"]')).toContainText('vanana');
+
+  // 6) Balance del día: con la banana, 🔴 y el aviso exacto.
+  const balance = page.getByRole('region', { name: 'Balance clínico del día' });
+  await expect(balance).toHaveAttribute('data-balance', 'exceso');
+  await expect(balance).toContainText('⚠️ Atención: la suma de las comidas de hoy supera el límite diario de');
+  await balance.getByRole('radio', { name: 'Lo que ya comí' }).click();
+  await expect(balance.getByRole('radio', { name: 'Lo que ya comí' })).toHaveAttribute('aria-checked', 'true');
+
+  // 7) Escribir: una pregunta responde cantidad + cupo de hoy y NO guarda nada.
+  const bar = page.getByRole('region', { name: 'Contar lo que comió o preguntar' });
+  await bar.getByRole('button', { name: /Escribir/ }).click();
+  let voice = page.getByRole('dialog', { name: 'Escribí qué comiste o preguntá' });
+  await voice.getByRole('textbox').fill('¿Cuánto pollo puede comer?');
+  const answer = voice.getByTestId('voice-answer');
+  await expect(answer).toContainText('Cantidad que indica el médico');
+  await expect(answer).toContainText('no se guardó nada');
+  expect(await overflowOffenders(page), 'Respuesta a la pregunta').toEqual([]);
+  await voice.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(voice).toBeHidden();
+  await expect(fluids).toContainText('100 / 1200 ml máx.');
+
+  // 8) Escribir el día en 3ra persona: comidas a su comida, 800 ml y el remedio; guardar y deshacer todo junto.
+  await bar.getByRole('button', { name: /Escribir/ }).click();
+  voice = page.getByRole('dialog', { name: 'Escribí qué comiste o preguntá' });
+  await voice.getByRole('textbox').fill('Hoy desayunó té con galletitas sin sal, merendó una manzana, tomó medio litro de agua y tres mates');
+  await voice.getByRole('button', { name: 'Entender lo que dije' }).click();
+  const cards = voice.getByTestId('voice-cards');
+  await expect(cards.getByRole('region', { name: 'Comidas' }).locator('select')).toHaveCount(2);
+  await expect(cards.getByRole('region', { name: 'Comidas' }).locator('select').nth(0)).toHaveValue('m1');
+  await expect(cards.getByRole('region', { name: 'Comidas' }).locator('select').nth(1)).toHaveValue('m4');
+  await expect(cards.getByRole('region', { name: 'Líquidos' })).toContainText('500 ml');
+  await expect(cards.getByRole('region', { name: 'Líquidos' })).toContainText('300 ml');
+  expect(await overflowOffenders(page), 'Tarjetas de confirmación').toEqual([]);
+  await cards.getByRole('button', { name: '✅ Guardar todo en mi día' }).click();
+  await expect(voice).toBeHidden();
+  await expect(fluids).toContainText('900 / 1200 ml máx.');
+  await expect(planCard.locator('li[data-meal="m4"]')).toContainText('una manzana');
+  await expect(undo).toContainText('Guardaste 4 cosas en tu día.');
+  await undoBtn.click();
+  await expect(fluids).toContainText('100 / 1200 ml máx.');
+  await expect(planCard.locator('li[data-meal="m4"]')).not.toContainText('una manzana');
+
+  // 9) Tres tamaños de letra: sin desbordes, scroll con 1 dedo y la barra fija sin tapar nada.
+  for (const size of ['Normal', 'Grande', 'Extra Grande']) {
+    await tab(page, 'Perfil').click();
+    await page.getByRole('radiogroup', { name: 'Tamaño de letra' }).getByRole('radio', { name: size, exact: true }).click();
+    await tab(page, 'Hoy').click();
+    await page.waitForTimeout(300);
+    expect(await overflowOffenders(page), `Hoy · texto ${size}`).toEqual([]);
+    const { lastBottom, barTop } = await barCoversNothing(page);
+    expect(lastBottom, `Hoy · texto ${size}: la barra fija tapa el final`).toBeLessThanOrEqual(barTop);
+    await expectOneFingerScroll(context, page, `Hoy · texto ${size}`);
   }
 });

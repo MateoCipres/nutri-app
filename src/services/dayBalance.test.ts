@@ -156,3 +156,22 @@ describe('Preguntas: cantidad indicada + cupo de hoy, sin guardar nada', () => {
     expect(await db.waterLogs.count()).toBe(0);
   });
 });
+
+describe('Medicación: traba de doble toque y voz sólo si el navegador la trae', () => {
+  it('otra toma del mismo remedio marcada hace menos de 10 minutos traba la siguiente', async () => {
+    const { medLock } = await import('../components/clinical/Medication');
+    const med = { id: 7, name: 'Losartán', dose: '50 mg', times: ['08:00', '20:00'], active: true, notify: false, createdAt: 1 } as Medication;
+    const taken = { medication: med, time: '08:00', status: 'tomado' as const, takenAt: '08:05', late: false };
+    const next = { medication: med, time: '20:00', status: 'pendiente' as const, late: false };
+    expect(medLock(next, [taken, next], 8 * 60 + 10)).toBe('08:05');
+    expect(medLock(next, [taken, next], 8 * 60 + 16)).toBeNull();
+  });
+  it('sin SpeechRecognition no aparece el micrófono: queda "Escribir"', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { createElement } = await import('react');
+    const { VoiceBar } = await import('../components/clinical/DayLog');
+    const html = renderToStaticMarkup(createElement(VoiceBar, { plan, date: '2026-12-05' }));
+    expect(html).toContain('Escribir lo que comí o pregunto');
+    expect(html).not.toContain('Hablar');
+  });
+});

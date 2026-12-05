@@ -168,7 +168,7 @@ export interface UserProfile {
   /** v7: ciclado calórico (más calorías los días con entreno registrado). */
   calorieCycling?: CalorieCycling;
   /** v7: tamaño de lectura. */
-  textSize?: 'normal' | 'grande';
+  textSize?: 'normal' | 'grande' | 'extra';
   /** v9: modo de la app. Sin valor = estándar (entrenamiento). */
   appMode?: AppMode;
   /** v10: días habituales fuera de casa (0 = domingo … 6 = sábado). */

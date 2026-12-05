@@ -1,3 +1,6 @@
+import { checkPhraseForDay, type BalanceItem } from '../../services/dayBalance';
+import { answerQuestion, isQuestion, questionFood } from '../../services/voiceLog';
+import { canListen, canSpeak, speak, useSpeechRecognition } from '../../utils/speech';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ClipboardCopy, FileText, Printer, Search, Send, ShoppingCart } from 'lucide-react';
@@ -161,7 +164,7 @@ function ShoppingListSheet({ open, plan, onClose }: { open: boolean; plan: Nutri
 // 3. ¿Puede comer esto?
 // ---------------------------------------------------------------------------
 
-const SAFETY_STYLE = {
+export const SAFETY_STYLE = {
   permitido: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15', title: 'text-emerald-300' },
   procesamiento: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
   moderacion: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
@@ -171,27 +174,69 @@ const SAFETY_STYLE = {
 
 export const SAFETY_EXAMPLES = ['dos tomates a la mañana', 'arroz con pollo', 'fideos con queso rallado'];
 
-export function SafetyCheckCard({ plan }: { plan: NutritionistPlan }) {
+export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today?: BalanceItem[] }) {
   const [q, setQ] = useState('');
-  const result = useMemo(() => canEatPhrase(q, plan), [q, plan]);
+  const rec = useSpeechRecognition();
+  const query = rec.listening || rec.text ? rec.text : q;
+  const result = useMemo(() => (today ? checkPhraseForDay(isQuestion(query) ? questionFood(query) || query : query, plan, today) : canEatPhrase(query, plan)), [query, plan, today]);
+  const answer = useMemo(() => (today && query.trim() && !rec.listening ? answerQuestion(query, plan, today) : null), [query, plan, today, rec.listening]);
+  const understoodLine = result?.parts.map((p) => p.understood).filter(Boolean)[0];
+  const setQuery = (v: string) => {
+    rec.setText('');
+    setQ(v);
+  };
   return (
     <section className="card space-y-3 p-4" aria-label="¿Puede comer esto?">
       <h2 className="text-base font-bold text-cream">¿Puede comer esto? 🚦</h2>
       <label className="relative block">
         <span className="sr-only">Alimento, comida o frase</span>
         <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
-        <input className="field pl-10" type="search" enterKeyHint="search" placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"' value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="field pl-10" type="search" enterKeyHint="search" placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"' value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
-      {!q.trim() && (
+      {canListen() && (
+        <button type="button" className={`${rec.listening ? 'btn-secondary border-red-400' : 'btn-secondary'} min-h-[52px] w-full text-base`} onClick={() => (rec.listening ? rec.stop() : (setQ(''), rec.start()))}>
+          {rec.listening ? '⏹️ Listo, ya pregunté' : '🎙️ Preguntar hablando'}
+        </button>
+      )}
+      {rec.listening && (
+        <p role="status" className="text-lg font-bold text-red-300">
+          🔴 Escuchando... hablá tranquila
+        </p>
+      )}
+      {!query.trim() && (
         <div className="flex flex-wrap gap-2" aria-label="Ejemplos">
           {SAFETY_EXAMPLES.map((ex) => (
-            <button key={ex} type="button" onClick={() => setQ(ex)} className="min-h-[44px] rounded-full border border-white/15 bg-white/5 px-3 text-sm font-semibold text-cream">
+            <button key={ex} type="button" onClick={() => setQuery(ex)} className="min-h-[44px] rounded-full border border-white/15 bg-white/5 px-3 text-sm font-semibold text-cream">
               {ex}
             </button>
           ))}
         </div>
       )}
+      {understoodLine && <p className="text-sm font-semibold text-cream">{understoodLine}</p>}
       {result ? <PhraseResultView result={result} /> : <p className="text-xs text-creamMuted">Se compara con tu plan en este celular, sin internet. Ante cualquier duda, consultá al médico.</p>}
+      {answer && (
+        <div className="space-y-2" data-testid="safety-answer">
+          {answer.answers.map((a) => (
+            <div key={a.label} className="rounded-xl border border-line px-3 py-2 text-sm text-cream">
+              <p>
+                <span className="font-bold">Cantidad que indica el médico{answer.answers.length > 1 ? ` (${a.label})` : ''}: </span>
+                {a.portion}
+              </p>
+              {a.today && (
+                <p>
+                  <span className="font-bold">Hoy: </span>
+                  {a.today}
+                </p>
+              )}
+            </div>
+          ))}
+          {canSpeak() && (
+            <button type="button" className="btn-secondary min-h-[52px] w-full" onClick={() => speak(answer.speech)}>
+              🔊 Escuchar respuesta
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -251,7 +296,7 @@ export function PhraseResultView({ result }: { result: PhraseResult }) {
 // 4. Sal / sodio (indicador fijo)
 // ---------------------------------------------------------------------------
 
-/** Cartel de restricciones de Hoy: colapsado a 2 líneas si es largo, con "Ver lista completa (X reglas)". */
+/** Cartel de restricciones de Hoy: colapsado a 2 líneas si es largo, con "Ver todas las reglas del médico (X)". */
 export function SodiumBanner({ plan }: { plan: NutritionistPlan }) {
   const [expanded, setExpanded] = useState(false);
   const model = restrictionsBanner(plan);
@@ -276,7 +321,7 @@ export function RestrictionsBannerView({ model, expanded, onToggle }: { model: R
       )}
       {model.collapsible && (
         <button type="button" aria-expanded={open} aria-controls="restrictions-list" onClick={onToggle} className="-mb-1 min-h-[44px] text-sm font-bold text-golden underline decoration-dotted underline-offset-4">
-          {open ? 'Ver menos' : `Ver lista completa (${model.rules.length} reglas)`}
+          {open ? 'Ver menos' : `Ver todas las reglas del médico (${model.rules.length})`}
         </button>
       )}
     </div>
@@ -375,15 +420,16 @@ function DoctorSummarySheet({ plan, onClose }: { plan: NutritionistPlan | null; 
   const [status, setStatus] = useState<string | null>(null);
   const data = useLiveQuery(async () => {
     const from = shiftDateKey(today, -29);
-    const [planDays, meds, medLogs, weights, wellbeing, tolerance] = await Promise.all([
+    const [planDays, meds, medLogs, weights, wellbeing, tolerance, extras] = await Promise.all([
       db.planDays.where('date').between(from, today, true, true).toArray(),
       db.medications.toArray(),
       db.medicationLogs.where('date').between(from, today, true, true).toArray(),
       db.weightLogs.orderBy('date').toArray(),
       db.wellbeingLogs.where('date').between(from, today, true, true).toArray(),
       db.toleranceLogs.where('date').between(from, today, true, true).toArray(),
+      db.clinicalExtras.where('date').between(from, today, true, true).toArray(),
     ]);
-    return { planDays, meds, medLogs, weights, wellbeing, tolerance };
+    return { planDays, meds, medLogs, weights, wellbeing, tolerance, extras };
   }, [today]);
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();

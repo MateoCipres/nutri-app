@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Bell, BellOff, Camera, Check, Pill, Plus, Save, Trash2, Undo2, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { MedicationScanSheet } from './MedicationScan';
+import { useUndo } from './Undo';
 import { db } from '../../db/database';
 import { daySchedule, saveMedication, setMedicationStatus, toMin, type ScheduleItem } from '../../services/medications';
 import type { Medication } from '../../types/nutrition';
@@ -23,7 +24,7 @@ export function useTodayMedication() {
   return { today, nowMin, items: daySchedule(meds, logs, today, nowMin, today) };
 }
 
-const mark = (i: ScheduleItem, status: 'tomado' | 'omitido' | null, date: string) =>
+export const mark = (i: ScheduleItem, status: 'tomado' | 'omitido' | null, date: string) =>
   setMedicationStatus(i.medication.id!, date, i.time, status, status === 'tomado' ? currentTimeHHmm() : undefined);
 
 /** Píldoras arriba de Hoy: tomas ya vencidas que siguen pendientes. Desaparecen al marcarlas. */
@@ -48,66 +49,117 @@ export function MedicationPills() {
   );
 }
 
-/** "Medicación de Hoy 💊": tomas ordenadas por horario con botones grandes. */
+export const MED_LOCK_MIN = 10;
+
+/**
+ * Traba de doble toque: si otra toma del mismo remedio se marcó como tomada hace menos de 10 minutos, no se deja marcar
+ * esta (evita anotar la de la noche por tocar dos veces). Devuelve la hora en que se marcó, o null.
+ */
+export function medLock(item: ScheduleItem, items: ScheduleItem[], nowMin: number): string | null {
+  const recent = items.find((o) => o !== item && o.medication.id === item.medication.id && o.status === 'tomado' && o.takenAt && nowMin - toMin(o.takenAt) >= 0 && nowMin - toMin(o.takenAt) < MED_LOCK_MIN);
+  return recent?.takenAt ?? null;
+}
+
+/** Marca y ofrece "Me equivoqué, deshacer" (vuelve exactamente al estado anterior). */
+export function useMarkWithUndo() {
+  const offer = useUndo();
+  return async (i: ScheduleItem, status: 'tomado' | 'omitido', date: string) => {
+    const prev = { status: i.status === 'pendiente' ? null : i.status, takenAt: i.takenAt };
+    await mark(i, status, date);
+    offer(`${i.medication.name} (${i.time}): ${status === 'tomado' ? 'marcado como tomado' : 'omitido'}.`, () => setMedicationStatus(i.medication.id!, date, i.time, prev.status, prev.takenAt));
+  };
+}
+
+/**
+ * "Medicación de Hoy 💊": lo pendiente, grande, con "✅ Ya lo tomé"; lo ya marcado queda en una línea
+ * ("💊 Medicación de hoy: 2/2 tomadas — Ver").
+ */
 export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
   const data = useTodayMedication();
+  const markUndo = useMarkWithUndo();
+  const [open, setOpen] = useState(false);
   if (!data) return null;
   const { items, today, nowMin } = data;
-  const done = items.filter((i) => i.status !== 'pendiente').length;
-  return (
-    <section className="card p-4" aria-label="Medicación de Hoy">
-      <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-base font-bold text-cream">Medicación de Hoy 💊</h2>
-        {items.length > 0 && (
-          <span className="text-sm text-creamMuted tabular-nums">
-            {done}/{items.length}
-          </span>
-        )}
-      </div>
-      {items.length === 0 ? (
+  const pending = items.filter((i) => i.status === 'pendiente');
+  const marked = items.filter((i) => i.status !== 'pendiente');
+  const taken = items.filter((i) => i.status === 'tomado').length;
+  if (items.length === 0)
+    return (
+      <section className="card p-4" aria-label="Medicación de Hoy">
+        <h2 className="text-base font-bold text-cream">Medicación de Hoy 💊</h2>
         <div className="mt-2 space-y-2">
           <p className="text-sm text-creamMuted">No cargaste medicación. Si tu médico te indicó alguna, sumala para recibir los recordatorios.</p>
           <button type="button" className="btn-secondary w-full" onClick={onManage}>
             <Plus size={18} /> Agregar medicamento
           </button>
         </div>
-      ) : (
-        <ul className="mt-2 space-y-2">
-          {items.map((i) => {
-            const soon = i.status === 'pendiente' && !i.late && toMin(i.time) - nowMin <= 60;
-            return (
-              <li
-                key={`${i.medication.id}-${i.time}`}
-                className={`rounded-2xl border p-3 ${i.status === 'tomado' ? 'border-golden/40 bg-golden/5' : i.late ? 'border-golden/70' : 'border-line'}`}
-              >
-                <div className="flex items-start gap-3">
-                  <span className="w-14 shrink-0 text-lg font-extrabold text-cream tabular-nums">{i.time}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-cream">{i.medication.name}</p>
-                    <p className="text-sm text-creamMuted">{i.medication.dose}</p>
-                    {i.medication.instructions && <p className="text-xs text-creamMuted">{i.medication.instructions}</p>}
-                    <p className={`mt-1 text-xs font-bold ${i.status === 'tomado' ? 'text-golden' : i.status === 'omitido' ? 'text-creamMuted' : i.late ? 'text-golden' : 'text-creamMuted'}`}>
-                      {i.status === 'tomado' ? `Tomado ✅ ${i.takenAt ?? ''}` : i.status === 'omitido' ? 'Omitido' : i.late ? 'Pendiente · ya es la hora' : soon ? 'Pendiente · en menos de 1 h' : 'Pendiente'}
+      </section>
+    );
+  return (
+    <section className="card p-4" aria-label="Medicación de Hoy" data-med-collapsed={pending.length === 0 ? 'true' : 'false'}>
+      {pending.length > 0 && (
+        <>
+          <div className="flex items-center gap-2">
+            <h2 className="flex-1 text-base font-bold text-cream">Medicación de Hoy 💊</h2>
+            <span className="text-sm text-creamMuted tabular-nums">
+              {marked.length}/{items.length}
+            </span>
+          </div>
+          <ul className="mt-2 space-y-2">
+            {pending.map((i) => {
+              const soon = !i.late && toMin(i.time) - nowMin <= 60;
+              const lock = medLock(i, items, nowMin);
+              return (
+                <li key={`${i.medication.id}-${i.time}`} data-med-pending className={`rounded-2xl border p-3 ${i.late ? 'border-golden/70' : 'border-line'}`}>
+                  <div className="flex items-start gap-3">
+                    <span className="w-16 shrink-0 text-xl font-extrabold text-cream tabular-nums">{i.time}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-lg font-bold text-cream">{i.medication.name}</p>
+                      <p className="text-sm text-creamMuted">{i.medication.dose}</p>
+                      {i.medication.instructions && <p className="text-sm text-creamMuted">{i.medication.instructions}</p>}
+                      <p className={`mt-1 text-sm font-bold ${i.late ? 'text-golden' : 'text-creamMuted'}`}>{i.late ? 'Pendiente · ya es la hora' : soon ? 'Pendiente · en menos de 1 h' : 'Pendiente'}</p>
+                    </div>
+                  </div>
+                  {lock ? (
+                    <p role="status" className="mt-2 rounded-xl border border-line px-3 py-2 text-sm font-semibold text-cream">
+                      🔒 Ya marcaste {i.medication.name} a las {lock}. Para no anotarlo dos veces, esta toma se puede marcar en unos minutos.
                     </p>
-                  </div>
-                </div>
-                {i.status === 'pendiente' ? (
-                  <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
-                    <button type="button" className="btn-primary min-h-[52px] text-base" onClick={() => mark(i, 'tomado', today)}>
-                      <Check size={20} strokeWidth={3} /> Tomado
-                    </button>
-                    <button type="button" className="btn-secondary min-h-[52px] px-4" onClick={() => mark(i, 'omitido', today)}>
-                      Omitir
-                    </button>
-                  </div>
-                ) : (
-                  <button type="button" className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 text-sm font-semibold text-creamMuted" onClick={() => mark(i, null, today)}>
-                    <Undo2 size={16} /> Deshacer
-                  </button>
-                )}
-              </li>
-            );
-          })}
+                  ) : (
+                    <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
+                      <button type="button" className="btn-primary min-h-[56px] text-lg" onClick={() => void markUndo(i, 'tomado', today)}>
+                        ✅ Ya lo tomé
+                      </button>
+                      <button type="button" className="btn-secondary min-h-[56px] px-4" onClick={() => void markUndo(i, 'omitido', today)}>
+                        Omitir
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {marked.length > 0 && (
+        <button type="button" aria-expanded={open} className={`flex min-h-[52px] w-full items-center gap-2 text-left text-base font-bold text-cream ${pending.length ? 'mt-2' : ''}`} onClick={() => setOpen((o) => !o)}>
+          <span className="min-w-0 flex-1 break-words">
+            💊 Medicación de hoy: {taken}/{items.length} {taken === 1 ? 'tomada' : 'tomadas'}
+          </span>
+          <span className="shrink-0 text-golden underline decoration-dotted underline-offset-4">{open ? 'Ocultar' : 'Ver'}</span>
+        </button>
+      )}
+      {open && marked.length > 0 && (
+        <ul className="mt-1 space-y-2">
+          {marked.map((i) => (
+            <li key={`${i.medication.id}-${i.time}`} className="flex flex-wrap items-center gap-2 rounded-2xl border border-golden/40 bg-golden/5 p-3">
+              <span className="min-w-0 flex-1 break-words text-sm text-cream">
+                <span className="font-bold tabular-nums">{i.time}</span> {i.medication.name} · {i.status === 'tomado' ? `Tomado ✅ ${i.takenAt ?? ''}` : 'Omitido'}
+              </span>
+              <button type="button" className="inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-creamMuted" onClick={() => mark(i, null, today)}>
+                <Undo2 size={16} /> Deshacer
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </section>
