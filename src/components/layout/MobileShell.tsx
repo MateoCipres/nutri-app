@@ -34,6 +34,9 @@ export function MobileShell({ tab, onTabChange, children, clinical = false, onAs
   const tabs = clinical ? CLINICAL_TABS : TABS;
   return (
     <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-clip">
+      {/* iPhone (barra de estado translúcida): franja fija del alto de la zona segura para que al bajar nada
+          (+1 Vaso, Mate, ½ Litro…) pase por debajo de la hora y la batería. En Android/compu mide 0. */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)] bg-charcoal" />
       <header className="flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <p className="flex min-w-0 flex-1 items-baseline gap-2 leading-none">
           <span className="text-base font-black tracking-[0.18em] text-golden">KCALA</span>
@@ -142,7 +145,7 @@ export function BottomSheet({ open, title, onClose, children, footer }: BottomSh
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-md flex-col rounded-t-3xl border border-b-0 border-line bg-surface"
+        className="flex max-h-[min(92dvh,calc(100dvh-env(safe-area-inset-top)-0.5rem))] w-full max-w-md flex-col rounded-t-3xl border border-b-0 border-line bg-surface"
       >
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
           {/* Sin truncar: con letra Extra Grande el título se parte en 2 líneas en vez de cortarse con "…". */}

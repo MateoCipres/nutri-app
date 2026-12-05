@@ -1,6 +1,9 @@
 import { checkPhraseForDay, type BalanceItem } from '../../services/dayBalance';
 import { answerQuestion, isQuestion, questionFood } from '../../services/voiceLog';
 import { canListen, canSpeak, speak, useSpeechRecognition } from '../../utils/speech';
+import { audioRecordingSupported, canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
+import { requestSemanticParse } from '../../services/parseLogClient';
+import { fallbackLabel } from '../layout/EnginePill';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ClipboardCopy, FileText, Printer, Search, Send, ShoppingCart } from 'lucide-react';
@@ -22,7 +25,7 @@ import {
   type ShoppingCategory,
   type ShoppingItem,
 } from '../../services/clinicalTools';
-import type { PhraseResult } from '../../services/clinicalTools';
+import { OVER_PORTION_TITLE, type PhrasePart, type PhraseResult } from '../../services/clinicalTools';
 import type { NutritionistPlan, PlanDish, ToleranceSymptom } from '../../types/nutrition';
 import { shiftDateKey, toDateKey } from '../../utils/helpers';
 
@@ -170,20 +173,53 @@ export const SAFETY_STYLE = {
   moderacion: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15', title: 'text-orange-300' },
   prohibido: { emoji: '🔴', box: 'border-red-400 bg-red-500/15', title: 'text-red-300' },
   'no-figura': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
+  /** Permitido, pero la cantidad pasa la porción por comida. */
+  excede: { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15', title: 'text-amber-200' },
 } as const;
+
+/** Estilo de una parte: 🟡 si lo único que falla es la cantidad. */
+const partStyle = (p: PhrasePart) => SAFETY_STYLE[p.overPortion && p.status === 'moderacion' ? 'excede' : p.status];
 
 export const SAFETY_EXAMPLES = ['dos tomates a la mañana', 'arroz con pollo', 'fideos con queso rallado'];
 
 export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today?: BalanceItem[] }) {
   const [q, setQ] = useState('');
   const rec = useSpeechRecognition();
+  // 🎙️ con internet: graba con el mismo grabador de toda la app y Gemini transcribe; sin internet, el dictado del celular.
+  const [hearing, setHearing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const onAudio = async (a: RecordedAudio) => {
+    setHearing(true);
+    const r = await requestSemanticParse({ text: '', mode: 'prescribed', savedMeals: [], medications: [], ...a }, fetch, 25000).finally(() => setHearing(false));
+    const t = r.ok ? (r.parse.transcript ?? '').trim() : '';
+    if (t) {
+      rec.setText('');
+      setQ(t);
+      return;
+    }
+    if (!r.ok && r.reason !== 'offline' && r.reason !== 'network') pauseAudioRecording();
+    const why = !r.ok ? fallbackLabel(r.detail ?? r.reason) : null;
+    setNotice(r.ok ? 'No te escuché bien. Probá de nuevo.' : `No pude procesar el audio${why ? ` (${why})` : ''}. ${canListen() ? 'Tocá de nuevo para dictarlo con el celular.' : 'Escribilo arriba.'}`);
+  };
+  const recorder = useAudioRecorder(onAudio);
+  const listening = recorder.recording || rec.listening;
   const query = rec.listening || rec.text ? rec.text : q;
   const result = useMemo(() => (today ? checkPhraseForDay(isQuestion(query) ? questionFood(query) || query : query, plan, today) : canEatPhrase(query, plan)), [query, plan, today]);
-  const answer = useMemo(() => (today && query.trim() && !rec.listening ? answerQuestion(query, plan, today) : null), [query, plan, today, rec.listening]);
+  const answer = useMemo(() => (today && query.trim() && !listening ? answerQuestion(query, plan, today) : null), [query, plan, today, listening]);
   const understoodLine = result?.parts.map((p) => p.understood).filter(Boolean)[0];
   const setQuery = (v: string) => {
     rec.setText('');
     setQ(v);
+  };
+  const micTap = () => {
+    if (recorder.recording) return recorder.stop();
+    if (rec.listening) return rec.stop();
+    if (hearing) return;
+    setNotice(null);
+    recorder.setError(null);
+    setQuery('');
+    if (canRecordAudio()) void recorder.start();
+    else rec.start();
   };
   return (
     <section className="card space-y-3 p-4" aria-label="¿Puede comer esto?">
@@ -193,14 +229,27 @@ export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today
         <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
         <input className="field pl-10" type="search" enterKeyHint="search" placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"' value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
-      {canListen() && (
-        <button type="button" className={`${rec.listening ? 'btn-secondary border-red-400' : 'btn-secondary'} min-h-[52px] w-full text-base`} onClick={() => (rec.listening ? rec.stop() : (setQ(''), rec.start()))}>
-          {rec.listening ? '⏹️ Listo, ya pregunté' : '🎙️ Preguntar hablando'}
+      {(canListen() || audioRecordingSupported()) && (
+        <button type="button" disabled={hearing} className={`${listening ? 'btn-secondary border-red-400' : 'btn-secondary'} min-h-[52px] w-full text-base`} onClick={micTap}>
+          {listening ? '⏹️ Listo, ya pregunté' : hearing ? '✨ Entendiendo lo que dijiste…' : '🎙️ Preguntar hablando'}
         </button>
+      )}
+      {recorder.recording && (
+        <div className="flex items-center gap-2" role="status" aria-live="polite">
+          <p className="min-w-0 flex-1 text-lg font-bold text-red-300 tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>
+          <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[52px] min-w-[52px] shrink-0 items-center justify-center rounded-full border border-line text-xl font-bold text-creamMuted">
+            ✕
+          </button>
+        </div>
       )}
       {rec.listening && (
         <p role="status" className="text-lg font-bold text-red-300">
           🔴 Escuchando... hablá tranquila
+        </p>
+      )}
+      {(recorder.error || rec.error || notice) && (
+        <p role="alert" className="text-sm font-semibold text-amber-200">
+          {recorder.error ?? rec.error ?? notice}
         </p>
       )}
       {!query.trim() && (
@@ -245,7 +294,7 @@ export function SafetyCheckCard({ plan, today }: { plan: NutritionistPlan; today
 export function PhraseResultView({ result }: { result: PhraseResult }) {
   if (result.parts.length === 1) {
     const p = result.parts[0];
-    const st = SAFETY_STYLE[p.status];
+    const st = partStyle(p);
     return (
       <div role="status" aria-live="polite" data-status={p.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
         <p className={`text-base font-extrabold ${st.title}`}>
@@ -265,7 +314,7 @@ export function PhraseResultView({ result }: { result: PhraseResult }) {
       </div>
     );
   }
-  const st = SAFETY_STYLE[result.status];
+  const st = SAFETY_STYLE[result.status === 'moderacion' && result.title === OVER_PORTION_TITLE ? 'excede' : result.status];
   return (
     <div role="status" aria-live="polite" data-status={result.status} className={`rounded-xl border-2 px-3 py-2 ${st.box}`}>
       <p className={`text-base font-extrabold leading-snug ${st.title}`}>
@@ -275,7 +324,7 @@ export function PhraseResultView({ result }: { result: PhraseResult }) {
         {result.parts.map((p) => (
           <li key={p.text} data-part-status={p.status} className="break-words rounded-lg bg-black/20 px-2 py-1.5">
             <span className="font-bold">
-              {SAFETY_STYLE[p.status].emoji} {p.label}
+              {partStyle(p).emoji} {p.label}
               {p.amount ? ` (${p.amount})` : ''}
             </span>{' '}
             → {p.indication}

@@ -288,7 +288,7 @@ export function checkPhraseForDay(query: string, plan: NutritionistPlan, today: 
     if (!rid || !l) return p;
     const extra = [...p.extra];
     let warn = false;
-    if (l.perServing != null && p.qty > l.perServing) {
+    if (l.perServing != null && p.qty > l.perServing && !p.overPortion) {
       extra.push(`⚠️ Tu guía indica hasta ${fmtQty(l.perServing)} por vez: ${fmtQty(p.qty)} es más de lo indicado.`);
       warn = true;
     }
