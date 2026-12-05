@@ -243,6 +243,6 @@ describe('Versión visible', () => {
     expect(shortVersion('11.1.0')).toBe('v11.1');
     expect(shortVersion('11.1.2')).toBe('v11.1.2');
     // La etiqueta sigue a package.json (subir la versión no rompe esta prueba).
-    expect(APP_VERSION_LABEL).toBe(`KCALA • ${shortVersion(pkg.version)} • DB v14`);
+    expect(APP_VERSION_LABEL).toBe(`KCALA • ${shortVersion(pkg.version)} • DB v15`);
   });
 });

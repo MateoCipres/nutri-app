@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, Plus, RefreshCw, Undo2, UtensilsCrossed } from 'lucide-react';
 import { db } from '../../db/database';
@@ -23,12 +23,14 @@ interface ClinicalTodayProps {
   plan: NutritionistPlan | null;
   onLoadPlan: () => void;
   onManageMeds: () => void;
+  /** v12: acceso al Asistente, debajo del título. */
+  topSlot?: ReactNode;
   /** Recibir un plan nuevo de un familiar (QR, código o archivo). */
   onReceivePlan?: () => void;
 }
 
 /** Hoy en modo Dieta Recetada: medicación, plan del día, topes y bienestar. */
-export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan }: ClinicalTodayProps) {
+export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan, topSlot }: ClinicalTodayProps) {
   const today = toDateKey();
   const raw = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
   const longDate = raw.charAt(0).toUpperCase() + raw.slice(1);
@@ -39,6 +41,7 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan }:
           <h1 className="text-2xl font-extrabold text-cream">Hoy</h1>
           <p className="text-sm text-creamMuted">{longDate}</p>
         </div>
+        {topSlot}
         <NowCard plan={plan} date={today} />
         <MedicationTodayCard onManage={onManageMeds} />
         {plan ? (

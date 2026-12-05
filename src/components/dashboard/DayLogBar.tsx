@@ -1,0 +1,390 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Loader2, MessageCircle, Mic, MicOff, Send, X } from 'lucide-react';
+import { BottomSheet } from '../layout/MobileShell';
+import { db } from '../../db/database';
+import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
+import { isEmptyParse, parseFullDayConversationalLog, type DayLogParse } from '../../utils/fullDayParser';
+import { macrosFor } from '../../utils/naturalLanguageParser';
+import { useSpeechInput } from '../../hooks/useSpeech';
+import { MEAL_STAGES, type FoodItem, type MealStage, type SavedRecipe } from '../../types/nutrition';
+import { defaultTimeForStage, shiftDateKey } from '../../utils/helpers';
+import type { ResolvedItem } from '../../utils/mealResolver';
+
+interface DayLogBarProps {
+  date: string;
+  clinical: boolean;
+  foods: FoodItem[];
+  recipes: SavedRecipe[];
+  weightKg: number;
+  /** Modo Estándar: lo que queda del día (null en Dieta Recetada o sin metas). */
+  remaining: { calories: number; protein: number } | null;
+  onToast: (m: string) => void;
+  onOpenAssistant: () => void;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const fmt = (n: number) => String(r1(n)).replace('.', ',');
+
+/**
+ * Barra de "Contame tu día" en Hoy (ambos modos): texto o 🎙️ en un solo mensaje → tarjeta de confirmación
+ * por secciones → "✅ Guardar todo en mi día" con "↩️ Deshacer" durante 8 segundos.
+ */
+export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining, onToast, onOpenAssistant }: DayLogBarProps) {
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState<DayLogParse | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [undo, setUndo] = useState<DayLogUndo | null>(null);
+  const onSpeech = useCallback((t: string) => setText(t), []);
+  const speech = useSpeechInput(onSpeech, text);
+
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 8000);
+    return () => clearTimeout(t);
+  }, [undo]);
+
+  const yesterday = useLiveQuery(() => db.entries.where('date').equals(shiftDateKey(date, -1)).toArray(), [date]);
+  const yesterdayStages = useMemo(() => MEAL_STAGES.filter((s) => (yesterday ?? []).some((e) => e.stage === s.id && !e.supplementLogId)), [yesterday]);
+
+  const analyze = () => {
+    if (speech.listening) speech.stop();
+    const t = text.trim();
+    if (!t) return;
+    const p = parseFullDayConversationalLog(t, { foods, recipes });
+    if (isEmptyParse(p)) {
+      setNotice(p.unknown.length ? `No reconocí: ${p.unknown.join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
+      return;
+    }
+    setNotice(null);
+    setPreview(p);
+  };
+
+  const repeatStage = async (stage: MealStage) => {
+    const list = (yesterday ?? []).filter((e) => e.stage === stage && !e.supplementLogId);
+    if (!list.length) return;
+    const ids = (await db.entries.bulkAdd(
+      list.map(({ id: _id, ...rest }) => ({ ...rest, date, time: rest.time || defaultTimeForStage(stage) })),
+      { allKeys: true },
+    )) as number[];
+    setUndo({ date, entryIds: ids, waterIds: [], workoutIds: [] });
+    onToast(`🔁 Repetido: ${MEAL_STAGES.find((s) => s.id === stage)?.label.toLowerCase()} de ayer (${list.reduce((a, e) => a + e.calories, 0)} kcal)`);
+  };
+
+  return (
+    <section className="card space-y-3 p-3" aria-label="Contame tu día">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-cream">Contame tu día</h2>
+        <button type="button" onClick={onOpenAssistant} className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-golden/70 px-3 text-sm font-bold text-golden">
+          <MessageCircle size={16} /> Preguntarle al Asistente
+        </button>
+      </div>
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Contá lo que comiste, tomaste, dormiste o entrenaste</span>
+          <textarea
+            className="field min-h-[52px] py-2 text-base leading-snug"
+            rows={2}
+            placeholder={clinical ? 'Ej: al mediodía comí pollo con zapallo y tomé dos vasos de agua' : 'Ej: dormí 7 h, hice 8500 pasos, al mediodía comí milanesa con puré y 2 botellas de agua de 500 ml'}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          onClick={speech.listening ? speech.stop : speech.start}
+          aria-label={speech.listening ? 'Dejar de escuchar' : 'Hablar'}
+          aria-pressed={speech.listening}
+          className={`flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl border ${speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
+        >
+          {speech.listening ? <MicOff size={22} /> : <Mic size={22} />}
+        </button>
+        <button type="button" onClick={analyze} disabled={!text.trim()} aria-label="Analizar" className="btn-primary h-[52px] w-[52px] shrink-0 p-0">
+          <Send size={20} />
+        </button>
+      </div>
+      {speech.listening && <p className="text-sm font-semibold text-golden" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
+      {(speech.error || notice) && <p className="text-sm text-[#D97706]">{speech.error ?? notice}</p>}
+      {(remaining || yesterdayStages.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {remaining && (
+            <p className="min-w-0 flex-1 text-sm text-creamMuted tabular-nums" aria-live="polite">
+              {remaining.calories >= 0 ? (
+                <>
+                  Te quedan <strong className="text-cream">{remaining.calories.toLocaleString('es-AR')} kcal</strong>
+                  {remaining.protein > 0 ? (
+                    <>
+                      {' '}
+                      y <strong className="text-cream">{remaining.protein} g</strong> de proteína
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>Te pasaste {(-remaining.calories).toLocaleString('es-AR')} kcal</>
+              )}
+            </p>
+          )}
+          {yesterdayStages.slice(0, 2).map((s) => (
+            <button key={s.id} type="button" className="chip chip-off min-h-[44px] text-sm" onClick={() => repeatStage(s.id)}>
+              🔁 {s.label} de ayer
+            </button>
+          ))}
+        </div>
+      )}
+      <DayLogPreviewSheet
+        parse={preview}
+        onClose={() => setPreview(null)}
+        onSave={async (p) => {
+          const u = await saveDayLog(p, { date, clinical, weightKg });
+          setPreview(null);
+          setText('');
+          setUndo(u);
+          onToast('✅ Guardado en tu día');
+        }}
+      />
+      {undo && (
+        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+          <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
+            <span>Guardado en tu día</span>
+            <button
+              type="button"
+              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
+              onClick={async () => {
+                const u = undo;
+                setUndo(null);
+                await undoDayLog(u);
+                onToast('↩️ Listo, lo deshice');
+              }}
+            >
+              ↩️ Deshacer
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tarjeta de confirmación
+// ---------------------------------------------------------------------------
+
+/** Recalcula un ítem al cambiar sus gramos (alimento simple o combo/plato escalado). */
+function regram(it: ResolvedItem, grams: number): ResolvedItem {
+  const g = Math.max(0, Math.round(grams));
+  if (it.food) {
+    const k = g / it.food.baseAmount;
+    return {
+      ...it,
+      grams: g,
+      ...macrosFor(it.food, g),
+      ...(it.food.sodiumMg != null ? { sodiumMg: Math.round(it.food.sodiumMg * k) } : {}),
+      ...(it.food.potassiumMg != null ? { potassiumMg: Math.round(it.food.potassiumMg * k) } : {}),
+      portionLabel: `${g} ${it.food.unitType}`,
+    };
+  }
+  if (it.ingredients && it.grams > 0) {
+    const f = g / it.grams;
+    const ings = it.ingredients.map((x) => ({ ...x, totalGramsOrMl: Math.round(x.totalGramsOrMl * f), calories: Math.round(x.calories * f), protein: r1(x.protein * f), carbs: r1(x.carbs * f), fat: r1(x.fat * f) }));
+    return { ...it, grams: g, ingredients: ings, calories: Math.round(it.calories * f), protein: r1(it.protein * f), carbs: r1(it.carbs * f), fat: r1(it.fat * f) };
+  }
+  return it;
+}
+
+function NumField({ value, onChange, unit, label, step = 1 }: { value: number; onChange: (n: number) => void; unit: string; label: string; step?: number }) {
+  const [txt, setTxt] = useState(String(value).replace('.', ','));
+  useEffect(() => setTxt(String(value).replace('.', ',')), [value]);
+  return (
+    <label className="relative w-[96px] shrink-0">
+      <input
+        className="field h-11 min-h-0 pr-9 text-right text-base tabular-nums"
+        inputMode="decimal"
+        aria-label={label}
+        value={txt}
+        step={step}
+        onChange={(e) => setTxt(e.target.value)}
+        onBlur={() => {
+          const n = Number(txt.replace(',', '.'));
+          if (Number.isFinite(n) && n >= 0) onChange(n);
+          else setTxt(String(value).replace('.', ','));
+        }}
+      />
+      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-creamMuted">{unit}</span>
+    </label>
+  );
+}
+
+function RemoveBtn({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={`Quitar ${label}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-creamMuted hover:bg-surfaceHover">
+      <X size={20} />
+    </button>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-bold uppercase tracking-wide text-golden">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const Row = ({ children }: { children: ReactNode }) => <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5">{children}</div>;
+
+export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogParse | null; onClose: () => void; onSave: (p: DayLogParse) => Promise<void> }) {
+  const [p, setP] = useState<DayLogParse | null>(parse);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setP(parse);
+    setError(null);
+  }, [parse]);
+  if (!p) return null;
+
+  const update = (fn: (d: DayLogParse) => DayLogParse) => setP((cur) => (cur ? fn(cur) : cur));
+  const totalKcal = p.meals.reduce((a, m) => a + m.items.reduce((b, i) => b + i.calories, 0), 0);
+  const empty = isEmptyParse(p);
+
+  return (
+    <BottomSheet
+      open={!!parse}
+      title="Revisá antes de guardar"
+      onClose={onClose}
+      footer={
+        <button
+          type="button"
+          className="btn-primary min-h-[56px] w-full text-base"
+          disabled={empty || saving}
+          onClick={async () => {
+            setSaving(true);
+            setError(null);
+            try {
+              await onSave(p);
+            } catch (err) {
+              setError(`No se pudo guardar: ${(err as Error).message}`);
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          {saving ? <Loader2 className="animate-spin" size={20} /> : null} ✅ Guardar todo en mi día
+        </button>
+      }
+    >
+      <div className="space-y-5 text-base">
+        {p.meals.length > 0 && (
+          <Section title={`🍽️ Comidas · ${totalKcal.toLocaleString('es-AR')} kcal`}>
+            {p.meals.map((m, mi) => (
+              <div key={`${m.stage}-${m.stageLabel}`} className="space-y-1.5">
+                <p className="text-sm font-semibold text-creamMuted">{m.stageLabel}</p>
+                {m.items.map((it, ii) => (
+                  <Row key={`${ii}-${it.raw}`}>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold leading-tight text-cream">{it.name}</p>
+                      <p className="text-xs text-creamMuted tabular-nums">
+                        {it.calories} kcal · P {fmt(it.protein)} · C {fmt(it.carbs)} · G {fmt(it.fat)}
+                        {it.note ? ` · ${it.note}` : ''}
+                      </p>
+                      {it.ingredients && it.ingredients.length > 1 && <p className="text-xs text-creamMuted">{it.ingredients.map((x) => x.foodName).join(' + ')}</p>}
+                    </div>
+                    <NumField
+                      value={it.grams}
+                      unit={it.food?.unitType ?? 'g'}
+                      label={`Cantidad de ${it.name}`}
+                      onChange={(n) => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.map((x, j) => (j === ii ? regram(x, n) : x)) })) }))}
+                    />
+                    <RemoveBtn
+                      label={it.name}
+                      onClick={() => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
+                    />
+                  </Row>
+                ))}
+              </div>
+            ))}
+          </Section>
+        )}
+        {p.repeatYesterday.length > 0 && (
+          <Section title="🔁 Lo mismo de ayer">
+            {p.repeatYesterday.map((s) => (
+              <Row key={s}>
+                <p className="flex-1 font-semibold text-cream">{MEAL_STAGES.find((x) => x.id === s)?.label} de ayer</p>
+                <RemoveBtn label={`${s} de ayer`} onClick={() => update((d) => ({ ...d, repeatYesterday: d.repeatYesterday.filter((x) => x !== s) }))} />
+              </Row>
+            ))}
+          </Section>
+        )}
+        {p.liquids.length > 0 && (
+          <Section title={`💧 Líquidos · ${p.liquids.reduce((a, l) => a + l.ml, 0).toLocaleString('es-AR')} ml`}>
+            {p.liquids.map((l, i) => (
+              <Row key={`${i}-${l.raw}`}>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-cream">{l.label}</p>
+                  <p className="text-xs text-creamMuted">{l.detail}</p>
+                </div>
+                <NumField value={l.ml} unit="ml" label={`Mililitros de ${l.label}`} onChange={(n) => update((d) => ({ ...d, liquids: d.liquids.map((x, k) => (k === i ? { ...x, ml: Math.round(n) } : x)) }))} />
+                <RemoveBtn label={l.label} onClick={() => update((d) => ({ ...d, liquids: d.liquids.filter((_, k) => k !== i) }))} />
+              </Row>
+            ))}
+          </Section>
+        )}
+        {p.sleepHours != null && (
+          <Section title="😴 Sueño">
+            <Row>
+              <p className="flex-1 font-semibold text-cream">Dormiste</p>
+              <NumField value={p.sleepHours} unit="h" label="Horas de sueño" step={0.25} onChange={(n) => update((d) => ({ ...d, sleepHours: Math.min(20, n) }))} />
+              <RemoveBtn label="sueño" onClick={() => update((d) => ({ ...d, sleepHours: null }))} />
+            </Row>
+          </Section>
+        )}
+        {p.steps != null && (
+          <Section title="👟 Pasos">
+            <Row>
+              <p className="flex-1 font-semibold text-cream">Pasos de hoy</p>
+              <NumField value={p.steps} unit="" label="Pasos" onChange={(n) => update((d) => ({ ...d, steps: Math.round(n) }))} />
+              <RemoveBtn label="pasos" onClick={() => update((d) => ({ ...d, steps: null }))} />
+            </Row>
+          </Section>
+        )}
+        {p.workouts.length > 0 && (
+          <Section title="🏋️ Gimnasio">
+            {p.workouts.map((w, i) => (
+              <Row key={`${i}-${w.raw}`}>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold leading-tight text-cream">{w.label}</p>
+                  <p className="text-xs text-creamMuted">{w.durationAssumed ? 'Duración estimada: corregila si hace falta' : 'Entrenamiento completado'}</p>
+                </div>
+                <NumField value={w.durationMin} unit="min" label={`Minutos de ${w.label}`} onChange={(n) => update((d) => ({ ...d, workouts: d.workouts.map((x, k) => (k === i ? { ...x, durationMin: Math.round(n), durationAssumed: false } : x)) }))} />
+                <RemoveBtn label={w.label} onClick={() => update((d) => ({ ...d, workouts: d.workouts.filter((_, k) => k !== i) }))} />
+              </Row>
+            ))}
+          </Section>
+        )}
+        {p.weightKg != null && (
+          <Section title="⚖️ Peso">
+            <Row>
+              <p className="flex-1 font-semibold text-cream">Peso de hoy</p>
+              <NumField value={p.weightKg} unit="kg" label="Peso en kg" step={0.1} onChange={(n) => update((d) => ({ ...d, weightKg: r1(n) }))} />
+              <RemoveBtn label="peso" onClick={() => update((d) => ({ ...d, weightKg: null }))} />
+            </Row>
+          </Section>
+        )}
+        {p.mood && (
+          <Section title="🧠 Cómo me siento">
+            <Row>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-cream">{p.mood.tags.join(' · ')}</p>
+                {p.mood.note && <p className="text-xs text-creamMuted">“{p.mood.note}”</p>}
+              </div>
+              <RemoveBtn label="cómo me siento" onClick={() => update((d) => ({ ...d, mood: null }))} />
+            </Row>
+          </Section>
+        )}
+        {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
+        {empty && <p className="text-sm text-creamMuted">No queda nada para guardar.</p>}
+        {error && <p className="text-sm text-cream">{error}</p>}
+      </div>
+    </BottomSheet>
+  );
+}

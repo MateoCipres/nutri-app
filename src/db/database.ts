@@ -27,6 +27,7 @@ import {
   type ToleranceLog,
   type PlanFavorite,
   type ClinicalExtra,
+  type OnlineFoodCache,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -54,6 +55,7 @@ export class NutritionDB extends Dexie {
   toleranceLogs!: Table<ToleranceLog, number>;
   planFavorites!: Table<PlanFavorite, number>;
   clinicalExtras!: Table<ClinicalExtra, number>;
+  onlineFoodCache!: Table<OnlineFoodCache, number>;
 
   constructor() {
     super('nutri-app');
@@ -122,6 +124,8 @@ export class NutritionDB extends Dexie {
     this.version(13).stores({ planFavorites: '++id, planId, createdAt' });
     // v14 (app v11.6): alimentos y comidas cargadas a mano en Dieta Recetada. Sólo una tabla nueva: no toca ningún dato.
     this.version(14).stores({ clinicalExtras: '++id, date, mealId' });
+    // v15 (app v12): caché offline de la búsqueda mundial (Open Food Facts / USDA). Sólo una tabla nueva: no toca ningún dato.
+    this.version(15).stores({ onlineFoodCache: '++id, &key, query, barcode, createdAt' });
   }
 }
 

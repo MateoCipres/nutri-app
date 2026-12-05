@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Barcode, Globe, Loader2, Plus, Search, Sparkles } from 'lucide-react';
+import { catalogToFood, ensureFoodId, saveDraftAsFood, searchCachedOnline, searchCatalog, searchWorld } from '../../services/catalogSearch';
+import type { OnlineFoodResult } from '../../services/foodApiService';
+import { BarcodeQuickScan } from '../foods/BarcodeQuickScan';
+import { normalizeText } from '../../utils/foodSearch';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { buildPortionLabel, calculateMacrosForGrams, parseLocaleNumber } from '../../services/nutritionMath';
@@ -45,6 +49,12 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   const [stageSel, setStageSel] = useState<MealStage>(stage);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // v12: alimento recién copiado del catálogo / base mundial (todavía no llegó por useLiveQuery).
+  const [pendingFood, setPendingFood] = useState<FoodItem | null>(null);
+  const [world, setWorld] = useState<{ results: OnlineFoodResult[]; errors: string[]; fromCache: boolean } | null>(null);
+  const [worldBusy, setWorldBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [expressText, setExpressText] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -56,9 +66,12 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     setTimeTouched(false);
     setStageSel(stage);
     setError(null);
+    setPendingFood(null);
+    setWorld(null);
+    setExpressText(undefined);
   }, [open, stage]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const food = kind === 'food' ? (foods.find((f) => f.id === foodId) ?? null) : null;
+  const food = kind === 'food' ? (foods.find((f) => f.id === foodId) ?? (pendingFood && pendingFood.id === foodId ? pendingFood : null)) : null;
   const recipe = kind === 'recipe' ? (recipes.find((r) => r.id === recipeId) ?? null) : null;
 
   useEffect(() => {
@@ -78,6 +91,40 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   }, [recipe?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredFoods = useMemo(() => searchFoods(foods, query), [foods, query]);
+  // Catálogo mundial offline (1.500+ comidas con porciones naturales), sin repetir lo que ya está en tu base.
+  const catalogResults = useMemo(() => {
+    if (kind !== 'food' || normalizeText(query).length < 2) return [];
+    const mine = new Set(foods.map((f) => normalizeText(f.name)));
+    return searchCatalog(query, 30).filter((c) => !mine.has(normalizeText(c.name)) && !foods.some((f) => f.catalogKey === c.key)).slice(0, 20);
+  }, [kind, query, foods]);
+  const [cached, setCached] = useState<OnlineFoodResult[]>([]);
+  useEffect(() => {
+    setWorld(null);
+    if (kind !== 'food' || normalizeText(query).length < 3) return setCached([]);
+    let alive = true;
+    searchCachedOnline(query, 8).then((rows) => alive && setCached(rows.map((r) => ({ key: r.key, sourceLabel: r.sourceLabel, draft: { ...r.draft } }))));
+    return () => {
+      alive = false;
+    };
+  }, [kind, query]);
+  const selectNewFood = async (f: FoodItem | null, draft?: OnlineFoodResult['draft']) => {
+    try {
+      const id = f ? await ensureFoodId(f) : await saveDraftAsFood(draft!);
+      const base = f ?? ({ ...draft!, createdAt: Date.now() } as FoodItem);
+      setPendingFood({ ...base, id, portions: base.portions ?? [] });
+      setFoodId(id);
+    } catch (err) {
+      setError(`No se pudo agregar: ${(err as Error).message}`);
+    }
+  };
+  const runWorld = async () => {
+    setWorldBusy(true);
+    try {
+      setWorld(await searchWorld(query));
+    } finally {
+      setWorldBusy(false);
+    }
+  };
   const filteredRecipes = useMemo(() => searchFoods(recipes, query), [recipes, query]);
 
   const multiplier = parseLocaleNumber(multiplierText);
@@ -113,6 +160,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
         quantityMultiplier: mode === 'porcion' ? multiplier : 1,
         totalGramsOrMl: Number(totalGramsOrMl.toFixed(1)),
         ...macros,
+        ...(food.sodiumMg != null ? { sodiumMg: Math.round((food.sodiumMg * totalGramsOrMl) / food.baseAmount) } : {}),
+        ...(food.potassiumMg != null ? { potassiumMg: Math.round((food.potassiumMg * totalGramsOrMl) / food.baseAmount) } : {}),
       };
     } else if (recipe && recipe.id != null && scaled) {
       entry = {
@@ -207,7 +256,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
             ))}
           </div>
           {kind === 'express' && (
-            <ExpressAddPanel foods={foods} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={shared?.text} initialPhoto={shared?.photo ?? null} />
+            <ExpressAddPanel key={expressText ?? 'express'} foods={foods} recipes={recipes} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={expressText ?? shared?.text} initialPhoto={shared?.photo ?? null} />
           )}
           {kind === 'ojo' && <VisualPortionsPanel date={date} stage={stageSel} stageLabel={stageLabel} time={time} onDone={onClose} />}
           {(kind === 'food' || kind === 'recipe') && (
@@ -216,7 +265,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
             <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
             <input
               className="field pl-10"
-              placeholder={kind === 'food' ? 'Buscar en mis alimentos…' : 'Buscar comidas combinadas…'}
+              placeholder={kind === 'food' ? 'Buscar: medialunas, milanesa, whey…' : 'Buscar comidas combinadas…'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -245,10 +294,91 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                   </li>
                 ))}
               </ul>
-              {filteredFoods.length === 0 && <p className="text-sm text-creamMuted">No hay alimentos que coincidan.</p>}
-              <button type="button" className="btn-secondary w-full" onClick={onCreateFood}>
-                <Plus size={18} /> Crear alimento nuevo
+              {catalogResults.length > 0 && (
+                <>
+                  <p className="pt-1 text-xs font-bold uppercase tracking-wide text-golden">Catálogo KCALA · offline</p>
+                  <ul className="space-y-2">
+                    {catalogResults.map((c) => (
+                      <li key={c.key}>
+                        <button
+                          type="button"
+                          onClick={() => void selectNewFood(catalogToFood(c))}
+                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
+                        >
+                          <span className="min-w-0">
+                            <span className="block font-semibold leading-tight text-cream">{c.name}</span>
+                            <span className="block truncate text-xs text-creamMuted tabular-nums">
+                              {Math.round((c.calories * c.portions[0].gramsOrMl) / 100)} kcal · {c.portions[0].label} ({c.portions[0].gramsOrMl} {c.unitType})
+                            </span>
+                          </span>
+                          <Plus size={18} className="shrink-0 text-golden" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {[...cached, ...(world?.results ?? []).filter((r) => !cached.some((c) => c.key === r.key))].length > 0 && (
+                <>
+                  <p className="pt-1 text-xs font-bold uppercase tracking-wide text-golden">Base mundial 🌐{world?.fromCache || (!world && cached.length) ? ' · guardado offline' : ''}</p>
+                  <ul className="space-y-2">
+                    {[...cached, ...(world?.results ?? []).filter((r) => !cached.some((c) => c.key === r.key))].slice(0, 20).map((r) => (
+                      <li key={r.key}>
+                        <button
+                          type="button"
+                          onClick={() => void selectNewFood(null, r.draft)}
+                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate font-semibold text-cream">{r.draft.name}</span>
+                            <span className="block truncate text-xs text-creamMuted tabular-nums">
+                              {r.draft.calories} kcal / 100 {r.draft.unitType} · {r.sourceLabel}
+                              {r.draft.brand ? ` · ${r.draft.brand}` : ''}
+                            </span>
+                          </span>
+                          <Plus size={18} className="shrink-0 text-golden" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {filteredFoods.length === 0 && catalogResults.length === 0 && !world && <p className="text-sm text-creamMuted">No hay coincidencias en tu base ni en el catálogo.</p>}
+              {world?.errors.length ? <p className="text-sm text-[#FFF8E6]">{world.errors.join(' ')}</p> : null}
+              {world && !world.results.length && !world.errors.length && <p className="text-sm text-creamMuted">La base mundial no encontró "{query}".</p>}
+              {normalizeText(query).length >= 2 && (
+                <button type="button" className="btn-secondary w-full" onClick={runWorld} disabled={worldBusy}>
+                  {worldBusy ? <Loader2 size={18} className="animate-spin" /> : <Globe size={18} />} Buscar más en base mundial 🌐
+                </button>
+              )}
+              <button type="button" className="btn-secondary w-full" onClick={() => setScanOpen(true)}>
+                <Barcode size={18} /> 📷 Escanear código de barras
               </button>
+              {normalizeText(query).length >= 3 && (
+                <button
+                  type="button"
+                  className="btn-secondary w-full"
+                  onClick={() => {
+                    setExpressText(query);
+                    setKind('express');
+                  }}
+                >
+                  <Sparkles size={18} /> {apiKey ? '✨ Estimar con IA (texto o foto del plato)' : 'Desarmar el plato en ingredientes'}
+                </button>
+              )}
+              <button type="button" className="min-h-[44px] w-full text-sm font-semibold text-creamMuted underline-offset-2 hover:underline" onClick={onCreateFood}>
+                <Plus size={14} className="inline" /> Crear alimento personalizado
+              </button>
+              <BarcodeQuickScan
+                open={scanOpen}
+                onClose={() => setScanOpen(false)}
+                onFound={async (id) => {
+                  setScanOpen(false);
+                  const f = await db.foods.get(id);
+                  if (f) setPendingFood(f);
+                  setFoodId(id);
+                }}
+              />
             </>
           ) : (
             <>

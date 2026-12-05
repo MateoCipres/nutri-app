@@ -23,6 +23,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils } from 'lucide-react';
 import { UpdateBanner } from './components/layout/UpdateBanner';
+import { DayLogBar } from './components/dashboard/DayLogBar';
+import { AssistantSheet } from './components/assistant/AssistantSheet';
 import { EntryActionsSheet, type EntryActionsTarget } from './components/dashboard/EntryActionsSheet';
 import { WelcomeCard } from './components/dashboard/WelcomeCard';
 import { ImportFoodSheet } from './components/foods/ImportFoodSheet';
@@ -71,6 +73,7 @@ export default function App() {
   const [suppEditor, setSuppEditor] = useState<{ initial: Supplement | null; scan: boolean } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [entryActions, setEntryActions] = useState<EntryActionsTarget | null>(null);
   // Eliminar con "Deshacer" (4 s): se guardan los registros borrados para reponerlos con el mismo id.
   const [undo, setUndo] = useState<{ entries: MealEntry[]; message: string } | null>(null);
@@ -285,10 +288,15 @@ export default function App() {
   };
 
   return (
-    <MobileShell tab={tab} onTabChange={setTab} clinical={clinical}>
+    <MobileShell tab={tab} onTabChange={setTab} clinical={clinical} onAssistant={() => setAssistantOpen(true)}>
       {tab === 'diario' && clinical && (
         <ClinicalToday
           plan={activePlan ?? null}
+          topSlot={
+            <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setAssistantOpen(true)}>
+              💬 Preguntarle al Asistente
+            </button>
+          }
           onLoadPlan={() => setPlanWizard({ initial: null })}
           onManageMeds={() => {
             setTab('perfil');
@@ -328,6 +336,17 @@ export default function App() {
               <ChevronRight size={22} />
             </button>
           </div>
+
+          <DayLogBar
+            date={date}
+            clinical={false}
+            foods={foods}
+            recipes={recipes}
+            weightKg={lastWeight?.weightKg ?? profile.weightKg}
+            remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
+            onToast={setToast}
+            onOpenAssistant={() => setAssistantOpen(true)}
+          />
 
           {hasAnyLog === false && <WelcomeCard
               onAddMeal={() => setAddStage(stageForHour())}
@@ -519,6 +538,20 @@ export default function App() {
           setSharedLabel(null);
           setFoodForm({ draft, notice });
         }}
+      />
+      <AssistantSheet
+        open={assistantOpen}
+        mode={clinical ? 'prescribed' : 'standard'}
+        foods={foods}
+        onClose={() => setAssistantOpen(false)}
+        onOpenRecipes={
+          clinical
+            ? () => {
+                setAssistantOpen(false);
+                setTab('recetas');
+              }
+            : undefined
+        }
       />
       <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} onDelete={deleteWithUndo} />
       <ImportFoodSheet draft={importDraft} onClose={() => setImportDraft(null)} onDone={setToast} />
