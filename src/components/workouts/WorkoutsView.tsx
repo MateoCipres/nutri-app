@@ -82,7 +82,7 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
       </div>
 
       <RoutineSection apiKey={apiKey} weightKg={weightKg} onToast={onToast} />
-      <ActivitySleepCard date={toDateKey()} profile={profile} weightKg={weightKg} apiKey={apiKey} onToast={onToast} />
+      <ActivitySleepCard date={toDateKey()} profile={profile} weightKg={weightKg} onToast={onToast} />
 
       {selected ? (
         confirmDelete === selected.id ? (

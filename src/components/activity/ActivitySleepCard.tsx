@@ -4,24 +4,25 @@ import { Footprints, Loader2, Moon, Save, Watch } from 'lucide-react';
 import { db } from '../../db/database';
 import { BottomSheet } from '../layout/MobileShell';
 import { addSteps, setSleep, setSteps, useDayActivity } from '../../hooks/useActivitySleep';
-import { askGeminiJson, compressImageToBase64 } from '../../services/ocrService';
+import { scanFailMessage, scanWatchImage } from '../../services/watchScan';
+import { withUpdateHold } from '../../services/swUpdate';
+import { EnginePill } from '../layout/EnginePill';
 import { formatThousands } from '../../services/progressMath';
 import type { UserProfile } from '../../types/nutrition';
-import { DEFAULT_SLEEP_GOAL_H, DEFAULT_STEPS_GOAL, WATCH_PROMPT, formatSleep, neatForDay, watchFromAi } from '../../utils/activitySleep';
+import { DEFAULT_SLEEP_GOAL_H, DEFAULT_STEPS_GOAL, formatSleep, neatForDay } from '../../utils/activitySleep';
 import { sleepImpact } from '../../utils/sleepRecoveryImpact';
 
 interface ActivitySleepCardProps {
   date: string;
   profile: UserProfile;
   weightKg: number;
-  apiKey?: string;
   onToast: (message: string) => void;
 }
 
 const QUICK = [1000, 2500, 5000];
 
 /** Pasos (NEAT) y sueño del día, con "Escanear pantalla del reloj ⌚". */
-export function ActivitySleepCard({ date, profile, weightKg, apiKey, onToast }: ActivitySleepCardProps) {
+export function ActivitySleepCard({ date, profile, weightKg, onToast }: ActivitySleepCardProps) {
   const day = useDayActivity(date);
   const workouts = useLiveQuery(() => db.workoutLogs.where('date').equals(date).toArray(), [date]);
   const [stepsInput, setStepsInput] = useState('');
@@ -139,55 +140,62 @@ export function ActivitySleepCard({ date, profile, weightKg, apiKey, onToast }: 
         </div>
       </div>
 
-      <WatchScanSheet open={scanOpen} date={date} apiKey={apiKey} onClose={() => setScanOpen(false)} onSaved={onToast} />
+      <WatchScanSheet open={scanOpen} date={date} onClose={() => setScanOpen(false)} onSaved={onToast} />
     </section>
   );
 }
 
-/** Foto o captura del reloj → Gemini → confirmación editable. Sin API Key o sin internet: carga manual. */
-function WatchScanSheet({ open, date, apiKey, onClose, onSaved }: { open: boolean; date: string; apiKey?: string; onClose: () => void; onSaved: (m: string) => void }) {
+/** Foto o captura del reloj → /api/parse-watch (Gemini con la clave del servidor) → confirmación editable. Sin internet o si falla: carga manual. */
+function WatchScanSheet({ open, date, onClose, onSaved }: { open: boolean; date: string; onClose: () => void; onSaved: (m: string) => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<'pick' | 'loading' | 'confirm'>('pick');
   const [stepsTxt, setStepsTxt] = useState('');
   const [h, setH] = useState('');
   const [m, setM] = useState('');
+  const [kgTxt, setKgTxt] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const [kcal, setKcal] = useState<number | null>(null);
-  const canScan = !!apiKey && navigator.onLine;
+  const [engine, setEngine] = useState<'ia' | 'local' | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setStepsTxt('');
     setH('');
     setM('');
-    setKcal(null);
-    if (canScan) {
+    setKgTxt('');
+    setEngine(null);
+    if (navigator.onLine) {
       setNote(null);
       setStep('pick');
     } else {
-      setNote(apiKey ? 'Sin conexión: cargá los datos a mano.' : 'Sin API Key de Gemini (Perfil → Escáner con IA): cargá los datos a mano.');
+      setNote('Sin conexión: cargá los datos a mano.');
+      setEngine('local');
       setStep('confirm');
     }
-  }, [open, canScan, apiKey]);
+  }, [open]);
 
   async function scan(file: File | undefined) {
-    if (!file || !apiKey) return;
+    if (!file) return;
     setStep('loading');
-    try {
-      const url = await compressImageToBase64(file, 'longest', 1280);
-      const r = watchFromAi(await askGeminiJson(WATCH_PROMPT, url, apiKey));
-      if (r.steps != null) setStepsTxt(String(r.steps));
-      if (r.sleepHours != null) {
-        const total = Math.round(r.sleepHours * 60);
-        setH(String(Math.floor(total / 60)));
-        setM(String(total % 60));
-      }
-      setKcal(r.kcalBurned);
-      const parts = [r.steps != null && `${formatThousands(r.steps)} pasos`, r.sleepHours != null && `${formatSleep(r.sleepHours)} de sueño`].filter(Boolean);
-      setNote(parts.length ? `Detectado: ${parts.join(' y ')}. Revisá antes de guardar.` : 'No se detectaron pasos ni sueño en la imagen. Cargalos a mano.');
-    } catch (err) {
-      setNote(`No se pudo leer la pantalla (${(err as Error).message}). Cargá los datos a mano.`);
+    const r = await withUpdateHold('lectura del reloj', () => scanWatchImage(file));
+    if (!r.ok) {
+      setEngine('local');
+      setNote(scanFailMessage(r.reason));
+      setStep('confirm');
+      return;
     }
+    const x = r.reading;
+    setEngine('ia');
+    if (x.steps != null) setStepsTxt(String(x.steps));
+    if (x.sleepHours != null) {
+      const total = Math.round(x.sleepHours * 60);
+      setH(String(Math.floor(total / 60)));
+      setM(String(total % 60));
+    }
+    if (x.weightKg != null) setKgTxt(String(x.weightKg).replace('.', ','));
+    const parts = [x.steps != null && `${formatThousands(x.steps)} pasos`, x.sleepHours != null && `${formatSleep(x.sleepHours)} de sueño`, x.weightKg != null && `${String(x.weightKg).replace('.', ',')} kg`].filter(Boolean);
+    const day = x.dateHint ? ` La pantalla dice: «${x.dateHint}»; fijate que sea de hoy.` : '';
+    const doubt = x.confidence === 'low' ? ' La imagen no se ve del todo clara: revisá bien cada número.' : '';
+    setNote(parts.length ? `Detectado: ${parts.join(', ')}. Revisá antes de guardar.${day}${doubt}` : 'No se detectaron pasos, sueño ni peso en la imagen. Cargalos a mano.');
     setStep('confirm');
   }
 
@@ -196,19 +204,30 @@ function WatchScanSheet({ open, date, apiKey, onClose, onSaved }: { open: boolea
     const hh = parseInt(h || '0', 10);
     const mm = parseInt(m || '0', 10);
     const hasSleep = (h || m) && hh + mm > 0 && mm < 60 && hh <= 20;
-    if (!Number.isFinite(steps) && !hasSleep) return setNote('Cargá los pasos, el sueño o ambos.');
-    const source = kcal != null || note?.startsWith('Detectado') ? 'reloj' : 'manual';
+    const kg = kgTxt ? Number(kgTxt.replace(',', '.')) : NaN;
+    const hasKg = Number.isFinite(kg) && kg >= 25 && kg <= 350;
+    if (kgTxt && !hasKg) return setNote('Revisá el peso: tiene que estar entre 25 y 350 kg.');
+    if (!Number.isFinite(steps) && !hasSleep && !hasKg) return setNote('Cargá los pasos, el sueño o el peso.');
+    const source = engine === 'ia' ? 'reloj' : 'manual';
     if (Number.isFinite(steps)) await setSteps(date, steps, source);
     if (hasSleep) await setSleep(date, hh + mm / 60, source);
+    if (hasKg) {
+      const w = Math.round(kg * 10) / 10;
+      const cur = await db.weightLogs.where('date').equals(date).first();
+      if (cur?.id != null) await db.weightLogs.update(cur.id, { weightKg: w });
+      else await db.weightLogs.add({ date, weightKg: w });
+    }
     onSaved(
-      [Number.isFinite(steps) && `${formatThousands(steps)} pasos`, hasSleep && `${formatSleep(hh + mm / 60)} de sueño`].filter(Boolean).join(' y ') + ' guardados',
+      [Number.isFinite(steps) && `${formatThousands(steps)} pasos`, hasSleep && `${formatSleep(hh + mm / 60)} de sueño`, hasKg && `${String(Math.round(kg * 10) / 10).replace('.', ',')} kg`]
+        .filter(Boolean)
+        .join(', ') + ' guardados',
     );
     onClose();
   }
 
   const footer =
     step === 'confirm' ? (
-      <button type="button" className="btn-primary w-full" onClick={save}>
+      <button type="button" className="btn-primary min-h-[52px] w-full" onClick={save}>
         <Save size={18} /> Guardar
       </button>
     ) : undefined;
@@ -216,14 +235,14 @@ function WatchScanSheet({ open, date, apiKey, onClose, onSaved }: { open: boolea
   return (
     <BottomSheet open={open} title="Pantalla del reloj ⌚" onClose={onClose} footer={footer}>
       <div className="space-y-4">
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => scan(e.target.files?.[0])} aria-label="Foto del reloj" />
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void scan(f); }} aria-label="Foto del reloj" />
         {step === 'pick' && (
           <>
-            <p className="text-sm text-creamMuted">Sacale una foto a la pantalla del reloj o elegí una captura de su app al final del día. KCALA lee los pasos y las horas de sueño.</p>
+            <p className="text-sm text-creamMuted">Sacale una foto a la pantalla del reloj o la balanza, o elegí una captura de su app al final del día. KCALA lee los pasos, las horas de sueño y el peso.</p>
             <button type="button" className="btn-primary min-h-[56px] w-full" onClick={() => fileRef.current?.click()}>
               <Watch size={20} /> Foto o captura del reloj
             </button>
-            <button type="button" className="btn-secondary w-full" onClick={() => setStep('confirm')}>
+            <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={() => { setEngine('local'); setStep('confirm'); }}>
               Cargar a mano
             </button>
           </>
@@ -235,6 +254,11 @@ function WatchScanSheet({ open, date, apiKey, onClose, onSaved }: { open: boolea
         )}
         {step === 'confirm' && (
           <>
+            {engine === 'ia' && (
+              <div className="flex justify-end">
+                <EnginePill engine="ia" />
+              </div>
+            )}
             {note && <p className="rounded-xl bg-charcoal p-3 text-sm text-cream" role="status">{note}</p>}
             <label className="block">
               <span className="field-label">Pasos</span>
@@ -250,7 +274,10 @@ function WatchScanSheet({ open, date, apiKey, onClose, onSaved }: { open: boolea
                 <input className="field w-full" inputMode="numeric" value={m} onChange={(e) => setM(e.target.value.replace(/\D/g, '').slice(0, 2))} />
               </label>
             </div>
-            {kcal != null && <p className="text-xs text-creamMuted">El reloj marca {formatThousands(kcal)} kcal (dato informativo: el gasto de tus entrenos se carga en Entrenos).</p>}
+            <label className="block">
+              <span className="field-label">Peso (kg)</span>
+              <input className="field w-full" inputMode="decimal" placeholder="Ej: 72,4" value={kgTxt} onChange={(e) => setKgTxt(e.target.value.replace(/[^\d,.]/g, '').slice(0, 6))} />
+            </label>
           </>
         )}
       </div>
