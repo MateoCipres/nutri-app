@@ -115,3 +115,27 @@ test('letra Extra Grande: sin scroll horizontal y sin nombres de alimentos corta
     expect(r.cut, `${name}: texto cortado`).toEqual([]);
   }
 });
+
+test('"Contame tu día": lo no reconocido se marca ⚠️, se elige en 1 toque y la frase reportada arma bien medialunas, termo y hamburguesa', async ({ page }) => {
+  await freshStart(page);
+  const box = page.locator('textarea').first();
+  await box.fill('comí dos medialunas y un plato de quinchoncho');
+  await page.getByRole('button', { name: 'Analizar' }).click();
+  const sheet = page.getByRole('dialog').last();
+  await expect(sheet.getByText(/No reconocido: “un plato de quinchoncho”/)).toBeVisible();
+  await sheet.getByRole('button', { name: /Buscar \/ elegir alimento/ }).click();
+  await sheet.getByRole('textbox', { name: /Buscar alimento para/ }).fill('lentejas');
+  await sheet.getByRole('list', { name: 'Resultados' }).getByRole('button').first().click();
+  await expect(sheet.getByText(/No reconocido/)).toHaveCount(0);
+  await sheet.getByRole('button', { name: /Guardar todo en mi día/ }).click();
+  await expect.poll(async () => (await rows(page, 'entries', todayKey())).length).toBe(2);
+
+  await box.fill('A la tarde como snack comí dos medialunas con queso adentro tomé un termo de mate de 800 ml y cené una hamburguesa con doble bife completa con huevo lechuga tomate una feta de paleta y una feta de queso');
+  await page.getByRole('button', { name: 'Analizar' }).click();
+  const s2 = page.getByRole('dialog').last();
+  await expect(s2.getByText(/Hamburguesa doble con huevo, lechuga, tomate, paleta y queso/)).toBeVisible();
+  await expect(s2.getByText(/Lomo frito|Milanesa|Lomito|Empanada/)).toHaveCount(0);
+  await expect(s2.getByText(/No reconocido/)).toHaveCount(0);
+  await s2.getByRole('button', { name: /Guardar todo en mi día/ }).click();
+  await expect.poll(async () => (await rows(page, 'waterLogs', todayKey())).reduce((a, w) => a + Number(w.ml), 0)).toBe(800);
+});

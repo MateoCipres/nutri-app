@@ -1,6 +1,7 @@
 import type { FoodItem, RecipeIngredient, SavedRecipe } from '../types/nutrition';
 import { catalogFoods } from './catalogFoods';
-import { normalizeText, scoreFoodMatch } from './foodSearch';
+import { AR_SYNONYM_GROUPS, editDistance, normalizeText, scoreFoodMatch, wordVariants } from './foodSearch';
+import { WORLD_CATALOG } from '../data/worldCatalog';
 import { macrosFor, parseChunk, resolveGrams, splitPhrase } from './naturalLanguageParser';
 
 /**
@@ -106,36 +107,141 @@ const GENERIC_DEFAULTS: Record<string, string> = {
   proteina: 'Whey protein concentrada',
   batido: 'Batido de proteína con agua',
   chipa: 'Chipá',
+  chocolate: 'Chocolate con leche',
+  'mate cocido': 'Mate cocido',
+  pescado: 'Merluza (filet) al horno',
+  'pescado al horno': 'Merluza (filet) al horno',
+  'pescado a la plancha': 'Merluza (filet) a la plancha',
+  merluza: 'Merluza (filet) al horno',
+  calabaza: 'Zapallo / calabaza hervido',
+  zapallo: 'Zapallo / calabaza hervido',
+  'calabaza al horno': 'Zapallo / calabaza al horno',
+  'zapallo al horno': 'Zapallo / calabaza al horno',
+  'whey protein': 'Whey protein concentrada',
+  'proteina en polvo': 'Whey protein concentrada',
+  ensalada: 'Ensalada mixta (lechuga, tomate y cebolla)',
+  'barrita de proteina': 'Barrita proteica',
+  'barrita proteica': 'Barrita proteica',
+  'barra de proteina': 'Barrita proteica',
+  'barrita de cereal': 'Barrita de cereal',
+  barrita: 'Barrita de cereal',
+  te: 'Té negro',
+  paleta: 'Paleta cocida',
+  jamon: 'Jamón cocido',
+  'galletitas sin sal': 'Galletitas de agua sin sal',
+  'galletita sin sal': 'Galletitas de agua sin sal',
+  mate: 'Mate amargo',
+  'tostada con manteca': 'Tostadas de pan francés',
 };
 const singular = (w: string) => w.replace(/es$/, '').replace(/s$/, '');
 
+// ---------------------------------------------------------------------------
+// Matching ESTRICTO (v12.1): confianza 0–1, umbral 0,82. Antes de inventar, "No reconocido".
+// ---------------------------------------------------------------------------
+
+/** Umbral mínimo de confianza para aceptar un alimento sin preguntar. */
+export const STRICT_MIN = 0.82;
+
+const STOPWORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'y', 'e', 'al', 'a', 'en', 'un', 'una', 'unos', 'unas', 'o', 'para', 'tipo', 'estilo']);
+/** Palabras del nombre que describen y no cuentan para la cobertura ("(promedio)", "casero"). */
+const SOFT = new Set(['promedio', 'casero', 'casera', 'caseros', 'caseras', 'comun', 'clasico', 'clasica', 'tradicional', 'natural', 'entero', 'entera', 'cocido', 'cocida', 'crudo', 'cruda', 'solo', 'sola', 'estimado']);
+const contentTokens = (s: string) => normalizeText(s).split(' ').filter((w) => w && !STOPWORDS.has(w) && !/^\d+$/.test(w));
+
+const SYN = new Map<string, Set<string>>();
+for (const g of AR_SYNONYM_GROUPS) {
+  const words = g.map(normalizeText).filter((w) => !w.includes(' '));
+  for (const w of words) SYN.set(w, new Set([...(SYN.get(w) ?? []), ...words.filter((x) => x !== w)]));
+}
+
+/** Qué tan bien un token de la búsqueda coincide con un token del nombre: 1 exacto · 0,97 sinónimo · 0,9 error de tipeo. */
+function tokenScore(q: string, n: string): number {
+  const qv = wordVariants(q);
+  const nv = wordVariants(n);
+  if (qv.some((v) => nv.includes(v))) return 1;
+  if (qv.some((v) => SYN.get(v) && nv.some((x) => SYN.get(v)!.has(x)))) return 0.97;
+  // Errores de tipeo sólo en palabras largas: "vanana" ~ "banana", "durazn" ~ "durazno". "como" nunca es "lomo".
+  if (q.length >= 5 && n.length >= 4) {
+    // 2 letras de diferencia sólo en palabras largas con el mismo principio y final ("tornillo" ≠ "tortilla").
+    const max = q.length >= 8 && q.slice(0, 2) === n.slice(0, 2) && q.at(-1) === n.at(-1) ? 2 : 1;
+    // Mismo largo (letra cambiada: "vanana" ~ "banana") pesa más que una letra de más o de menos ("anana").
+    if (qv.some((v) => nv.some((x) => x.length === v.length && editDistance(v, x, max) <= max))) return 0.9;
+    if (qv.some((v) => nv.some((x) => editDistance(v, x, max) <= max))) return 0.88;
+  }
+  return 0;
+}
+
 /**
- * Busca un alimento con tolerancia a errores: primero en tu base y después en el catálogo mundial.
- * Tu base gana si coincide igual o mejor (respeta los valores que cargaste vos).
+ * Confianza (0–1) de que `name` es lo que se dijo en `query`. Cada palabra dicha tiene que estar en el nombre
+ * (exacta, sinónimo o con un error de tipeo); si sobra alguna, la confianza cae por debajo del umbral.
  */
-export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'catalog'>, minScore = 25): { food: FoodItem; score: number; from: 'base' | 'catalogo' } | null {
-  const mine = bestMatch(pool.foods, query, minScore);
-  if (mine && mine.score >= 70) return { food: mine.item, score: mine.score, from: 'base' };
-  const catalog = pool.catalog ?? catalogFoods();
+export function matchConfidence(name: string, query: string): number {
   const nq = normalizeText(query);
-  // v12.1: plural → singular palabra por palabra ("empanadas de carne" → "empanada de carne", no "Pan de carne").
+  const nn = normalizeText(name);
+  if (!nq || !nn) return 0;
+  if (nn === nq || wordVariants(nn).includes(nq) || wordVariants(nq).includes(nn)) return 1;
+  const q = contentTokens(query);
+  const n = contentTokens(name);
+  if (!q.length || !n.length) return 0;
+  const used = new Set<number>();
+  let minTok = 1;
+  let matched = 0;
+  for (const qt of q) {
+    let best = 0;
+    let at = -1;
+    n.forEach((nt, i) => {
+      const sc = tokenScore(qt, nt);
+      if (sc > best || (sc === best && sc > 0 && used.has(at) && !used.has(i))) {
+        best = sc;
+        at = i;
+      }
+    });
+    if (best === 0) return Math.min(0.5, 0.5 * (matched / q.length));
+    matched++;
+    used.add(at);
+    minTok = Math.min(minTok, best);
+  }
+  const hard = n.filter((w) => !SOFT.has(w));
+  const coverage = hard.length ? [...used].filter((i) => !SOFT.has(n[i])).length / hard.length : 1;
+  const head = tokenScore(q[0], n[0]) > 0 ? 1 : 0;
+  return Math.round((0.8 + 0.1 * Math.min(1, coverage) + 0.1 * head) * minTok * 1000) / 1000;
+}
+
+/** Mejor alimento de una lista por confianza (empates: el nombre más corto, o sea el más genérico). */
+export function bestStrict<T extends { name: string }>(items: T[], query: string, aliasesOf?: (item: T) => string[] | undefined): { item: T; conf: number } | null {
+  let best: { item: T; conf: number } | null = null;
+  for (const item of items) {
+    let conf = matchConfidence(item.name, query);
+    const al = aliasesOf?.(item);
+    if (al) for (const a of al) conf = Math.max(conf, Math.min(0.92, matchConfidence(a, query)));
+    if (conf < STRICT_MIN) continue;
+    if (!best || conf > best.conf || (conf === best.conf && item.name.length < best.item.name.length)) best = { item, conf };
+  }
+  return best;
+}
+
+const CATALOG_ALIASES = new Map<string, string[]>(WORLD_CATALOG.filter((c) => c.aliases?.length).map((c) => [c.name, c.aliases!]));
+
+/**
+ * Busca un alimento con matching estricto: tu base primero, después el genérico ("medialuna" = de manteca) y el
+ * catálogo mundial. Si nada alcanza la confianza mínima (0,82), devuelve null: se muestra "No reconocido".
+ * `score` = confianza × 100.
+ */
+export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'catalog'>, _minScore?: number): { food: FoodItem; score: number; from: 'base' | 'catalogo' } | null {
+  void _minScore;
+  const nq = normalizeText(query);
+  if (!nq) return null;
+  const mine = bestStrict(pool.foods, query);
+  if (mine && mine.conf >= 0.95) return { food: mine.item, score: Math.round(mine.conf * 100), from: 'base' };
+  const catalog = pool.catalog ?? catalogFoods();
   const sing = nq.split(' ').map((w) => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w)).join(' ');
   const generic = GENERIC_DEFAULTS[nq] ?? GENERIC_DEFAULTS[singular(nq)] ?? GENERIC_DEFAULTS[sing];
-  // Tu base ya ganó arriba si coincidía fuerte (≥70); una coincidencia parcial ("carne" en "Carne vacuna magra") no tapa al genérico.
   if (generic) {
     const g = catalog.find((f) => f.name === generic);
-    if (g) return { food: g, score: 90, from: 'catalogo' };
+    if (g) return { food: g, score: 100, from: 'catalogo' };
   }
-  let cat = bestMatch(catalog, query, minScore);
-  if (sing !== nq && (!cat || cat.score < 90)) {
-    const alt = bestMatch(catalog, sing, minScore);
-    if (alt && (!cat || alt.score > cat.score)) cat = alt;
-  }
-  if (mine && (!cat || mine.score >= cat.score)) return { food: mine.item, score: mine.score, from: 'base' };
-  if (cat) return { food: cat.item, score: cat.score, from: 'catalogo' };
-  // Último intento: sin la última palabra ("huevos revueltos con queso" → "huevos revueltos").
-  const words = normalizeText(query).split(' ');
-  if (words.length > 1) return fuzzyMatchFood(words.slice(0, -1).join(' '), pool, minScore);
+  const cat = bestStrict(catalog, query, (f) => CATALOG_ALIASES.get(f.name));
+  if (mine && (!cat || mine.conf >= cat.conf)) return { food: mine.item, score: Math.round(mine.conf * 100), from: 'base' };
+  if (cat) return { food: cat.item, score: Math.round(cat.conf * 100), from: 'catalogo' };
   return null;
 }
 
@@ -148,19 +254,53 @@ const nutrientsFor = (food: FoodItem, grams: number) => {
   };
 };
 
-/** Un alimento simple ("2 medialunas", "150 g de pollo") → ítem con gramos y macros. */
+/** Palabras de relleno que no forman parte del nombre del alimento. */
+const FOOD_FILLER = /\b(?:adentro|encima|arriba|aparte|nomas|nada mas|solamente|solo un poco|un poquito|poquito|rico|rica|ricos|ricas)\b/g;
+const cleanFoodText = (s: string) => s.replace(FOOD_FILLER, ' ').replace(/\s+/g, ' ').trim();
+
+/** Ítem que no se pudo reconocer con confianza: se muestra como "⚠️ No reconocido" para elegirlo a mano. */
+export function unknownItem(raw: string): ResolvedItem {
+  const text = raw.trim();
+  return { raw: text, name: text, food: null, grams: 0, portionLabel: '', calories: 0, protein: 0, carbs: 0, fat: 0, source: 'sin-coincidencia' };
+}
+
+/** Ítem ya resuelto para un alimento y gramos dados. */
+export function itemFor(raw: string, food: FoodItem, grams: number, portionLabel: string, from: ResolvedItem['source']): ResolvedItem {
+  return { raw, name: food.name, food, grams: Math.round(grams), portionLabel, ...nutrientsFor(food, grams), source: from };
+}
+
+/** Un alimento simple ("2 medialunas", "150 g de pollo", "dos pedacitos de chocolate") → ítem con gramos y macros. */
 export function resolveSimple(raw: string, pool: FoodPool): ResolvedItem {
-  const chunk = parseChunk(raw);
-  const hit = fuzzyMatchFood(chunk.foodText, pool);
-  if (!hit) {
-    return { raw, name: chunk.foodText, food: null, grams: 0, portionLabel: '', calories: 0, protein: 0, carbs: 0, fat: 0, source: 'sin-coincidencia' };
-  }
+  const chunk = parseChunk(cleanFoodText(raw));
+  const hit = fuzzyMatchFood(cleanFoodText(chunk.foodText), pool);
+  if (!hit) return resolveSalad(raw, pool) ?? unknownItem(raw);
   const { grams, label } = resolveGrams(chunk, hit.food);
-  return { raw, name: hit.food.name, food: hit.food, grams: Math.round(grams), portionLabel: label, ...nutrientsFor(hit.food, grams), source: hit.from };
+  return itemFor(raw, hit.food, grams, label, hit.from);
+}
+
+/**
+ * "ensalada de lechuga tomate y zanahoria" (sin coincidencia exacta en la base): se arma con cada verdura nombrada,
+ * ~60 g de cada una, en un solo ítem. Si alguna verdura no se reconoce, no se inventa: queda "No reconocido".
+ */
+function resolveSalad(raw: string, pool: FoodPool): ResolvedItem | null {
+  const m = normalizeText(raw).match(/^(?:(?:una?|1)\s+)?ensalada\s+de\s+(.+)$/);
+  if (!m) return null;
+  const parts = m[1].split(/\s*,\s*|\s+y\s+|\s+con\s+|\s+/).filter((w) => w && !/^(?:de|con|y|e)$/.test(w));
+  if (parts.length < 2 || parts.length > 8) return null;
+  const VEG = /lechuga|tomate|zanahoria|cebolla|repollo|pepino|rucula|espinaca|choclo|huevo|palta|morron|remolacha|apio|radicheta|acelga|chaucha|arveja|aceituna|brote|kale|berro/;
+  const ings: RecipeIngredient[] = [];
+  for (const w of parts) {
+    const hit = fuzzyMatchFood(w, pool);
+    if (!hit || !VEG.test(normalizeText(hit.food.name))) return null;
+    ings.push(ingredientFrom(hit.food, 60, '60 g'));
+  }
+  const tot = totalsOf(ings);
+  const title = `Ensalada de ${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}`;
+  return { raw, name: title, food: null, ingredients: ings, grams: tot.grams, portionLabel: '1 plato', calories: tot.calories, protein: tot.protein, carbs: tot.carbs, fat: tot.fat, source: 'plato' };
 }
 
 // ---------------------------------------------------------------------------
-// Platos compuestos
+// Platos armados: hamburguesas, lomitos, sándwiches (constructor determinístico)
 // ---------------------------------------------------------------------------
 
 interface Component {
@@ -170,52 +310,85 @@ interface Component {
   label: string;
 }
 
-/** Bases de platos armados: lo que siempre trae (el resto se agrega con "con …"). */
-const DISH_BASES: { re: RegExp; name: string; parts: Component[]; completa: string[] }[] = [
-  { re: /\bhamburguesa(s)? triple\b/, name: 'Hamburguesa triple', parts: [{ q: 'Pan de hamburguesa', grams: 60, label: '1 pan' }, { q: 'Hamburguesa casera (medallón solo)', grams: 300, label: '3 medallones' }], completa: ['queso', 'lechuga', 'tomate'] },
-  { re: /\bhamburguesa(s)? doble\b/, name: 'Hamburguesa doble', parts: [{ q: 'Pan de hamburguesa', grams: 60, label: '1 pan' }, { q: 'Hamburguesa casera (medallón solo)', grams: 200, label: '2 medallones' }], completa: ['queso', 'lechuga', 'tomate', 'huevo', 'mayonesa'] },
-  { re: /\bhamburguesa(s)?\b/, name: 'Hamburguesa', parts: [{ q: 'Pan de hamburguesa', grams: 60, label: '1 pan' }, { q: 'Hamburguesa casera (medallón solo)', grams: 100, label: '1 medallón' }], completa: ['queso', 'lechuga', 'tomate'] },
-  { re: /\blomito\b/, name: 'Lomito', parts: [{ q: 'Pan francés', grams: 100, label: '1 pan' }, { q: 'Lomo a la plancha', grams: 150, label: '1 bife de lomo' }], completa: ['jamon', 'queso', 'huevo', 'lechuga', 'tomate', 'mayonesa'] },
-  { re: /\bpancho(s)?\b|\bhot ?dog\b/, name: 'Pancho', parts: [{ q: 'Pan de pancho', grams: 50, label: '1 pan' }, { q: 'Salchicha de Viena', grams: 40, label: '1 salchicha' }], completa: ['papas pay', 'mostaza', 'ketchup'] },
-  { re: /\bchoripan\b/, name: 'Choripán', parts: [{ q: 'Pan francés', grams: 80, label: '1 pan' }, { q: 'Chorizo parrillero', grams: 100, label: '1 chorizo' }], completa: ['chimichurri', 'salsa criolla'] },
-  { re: /\b(sandwich|sanguche|sanguchito) de milanesa\b/, name: 'Sándwich de milanesa', parts: [{ q: 'Pan francés', grams: 80, label: '1 pan' }, { q: 'Milanesa de carne (al horno)', grams: 150, label: '1 milanesa' }], completa: ['lechuga', 'tomate', 'mayonesa'] },
-  { re: /\btostado\b/, name: 'Tostado', parts: [{ q: 'Pan lactal blanco', grams: 50, label: '2 rodajas' }], completa: ['jamon', 'queso'] },
+/**
+ * Bases de platos armados. Con "hamburguesa" / "lomito" / "sándwich" NO se busca en combos genéricos del catálogo
+ * ("Lomito completo", "Milanesa", "Empanada"): se arma con pan + carne + SOLO los agregados que se nombraron.
+ */
+const DISH_BASES: { re: RegExp; name: string; bread?: Component; protein?: Component & { unit: string; plural: string }; completa: string[] }[] = [
+  { re: /\bhamburguesas?\b/, name: 'Hamburguesa', bread: { q: 'Pan de hamburguesa', grams: 60, label: '1 pan' }, protein: { q: 'Hamburguesa casera (medallón solo)', grams: 100, label: '1 medallón', unit: 'medallón', plural: 'medallones' }, completa: ['lechuga', 'tomate', 'queso'] },
+  { re: /\blomitos?\b/, name: 'Lomito', bread: { q: 'Pan francés', grams: 100, label: '1 pan' }, protein: { q: 'Lomo a la plancha', grams: 150, label: '1 bife de lomo', unit: 'bife de lomo', plural: 'bifes de lomo' }, completa: ['jamon', 'queso', 'huevo', 'lechuga', 'tomate', 'mayonesa'] },
+  { re: /\b(?:sandwich|sanguche|sanguchito|sanguich)e?s? de milanesa\b/, name: 'Sándwich de milanesa', bread: { q: 'Pan francés', grams: 80, label: '1 pan' }, protein: { q: 'Milanesa de carne (al horno)', grams: 150, label: '1 milanesa', unit: 'milanesa', plural: 'milanesas' }, completa: ['lechuga', 'tomate', 'mayonesa'] },
+  { re: /\bpanchos?\b|\bhot ?dogs?\b/, name: 'Pancho', bread: { q: 'Pan de pancho', grams: 50, label: '1 pan' }, protein: { q: 'Salchicha de Viena', grams: 40, label: '1 salchicha', unit: 'salchicha', plural: 'salchichas' }, completa: ['papas pay', 'mostaza', 'ketchup'] },
+  { re: /\bchoripan(?:es)?\b/, name: 'Choripán', bread: { q: 'Pan francés', grams: 80, label: '1 pan' }, protein: { q: 'Chorizo parrillero', grams: 100, label: '1 chorizo', unit: 'chorizo', plural: 'chorizos' }, completa: ['chimichurri', 'salsa criolla'] },
+  { re: /\btostados?\b/, name: 'Tostado', bread: { q: 'Pan lactal blanco', grams: 50, label: '2 rodajas' }, completa: ['jamon', 'queso'] },
+  { re: /\b(?:sandwich|sanguche|sanguchito|sanguich)e?s?\b/, name: 'Sándwich', bread: { q: 'Pan francés', grams: 80, label: '1 pan' }, completa: [] },
 ];
 
-/** Agregados con su porción estándar. */
-const TOPPINGS: { re: RegExp; q: string; grams: number; label: string }[] = [
-  { re: /^lechuga$/, q: 'Lechuga', grams: 20, label: '1 hoja' },
-  { re: /^tomates?$/, q: 'Tomate', grams: 40, label: '2 rodajas' },
-  { re: /^huevos?( fritos?)?$/, q: 'Huevo frito', grams: 55, label: '1 huevo' },
-  { re: /^mayonesa$|^mayo$/, q: 'Mayonesa', grams: 15, label: '1 cucharada' },
-  { re: /^ketchup$/, q: 'Ketchup', grams: 15, label: '1 cucharada' },
-  { re: /^mostaza$/, q: 'Mostaza', grams: 10, label: '1 cucharadita' },
-  { re: /^(queso cheddar|cheddar)$/, q: 'Queso cheddar', grams: 20, label: '1 feta' },
-  { re: /^queso$|^queso de maquina$|^tybo$/, q: 'Queso de máquina / tybo', grams: 20, label: '1 feta' },
-  { re: /^(panceta|bacon)$/, q: 'Panceta / bacon', grams: 20, label: '2 fetas' },
-  { re: /^jamon$/, q: 'Jamón cocido', grams: 20, label: '1 feta' },
-  { re: /^cebolla( caramelizada)?$/, q: 'Cebolla salteada', grams: 25, label: 'Cebolla' },
-  { re: /^palta$/, q: 'Palta', grams: 40, label: '1/4 palta' },
-  { re: /^pepinillos?|^pickles?$/, q: 'Pickles / pepinillos', grams: 15, label: 'Pepinillos' },
-  { re: /^(salsa )?barbacoa$/, q: 'Salsa barbacoa', grams: 15, label: '1 cucharada' },
-  { re: /^papas pay$/, q: 'Papas pay', grams: 15, label: 'Papas pay' },
-  { re: /^chimichurri$/, q: 'Chimichurri', grams: 15, label: '1 cucharada' },
-  { re: /^(salsa )?criolla$/, q: 'Salsa criolla', grams: 30, label: '2 cucharadas' },
-  { re: /^salsa golf$/, q: 'Salsa golf', grams: 15, label: '1 cucharada' },
-  { re: /^(rucula|rúcula)$/, q: 'Rúcula', grams: 10, label: 'Rúcula' },
-  { re: /^morron(es)?$/, q: 'Morrón rojo al horno', grams: 30, label: 'Morrón' },
+/** Agregados con su porción por unidad (1 feta = 20 g, 1 huevo = 55 g…). `name`: cómo se muestra en el título. */
+const TOPPINGS: { re: RegExp; alias: string; q: string; grams: number; label: string; name: string }[] = [
+  { re: /^lechuga$/, alias: 'lechuga', q: 'Lechuga', grams: 20, label: '1 hoja', name: 'lechuga' },
+  { re: /^tomates?$/, alias: 'tomates?', q: 'Tomate crudo', grams: 40, label: '2 rodajas', name: 'tomate' },
+  { re: /^huevos?( fritos?)?$/, alias: 'huevos? fritos?|huevos?', q: 'Huevo frito', grams: 55, label: '1 huevo', name: 'huevo' },
+  { re: /^mayonesa$|^mayo$/, alias: 'mayonesa|mayo', q: 'Mayonesa', grams: 15, label: '1 cucharada', name: 'mayonesa' },
+  { re: /^ketchup$/, alias: 'ketchup', q: 'Ketchup', grams: 15, label: '1 cucharada', name: 'ketchup' },
+  { re: /^mostaza$/, alias: 'mostaza', q: 'Mostaza', grams: 10, label: '1 cucharadita', name: 'mostaza' },
+  { re: /^(queso cheddar|cheddar)$/, alias: 'queso cheddar|cheddar', q: 'Queso cheddar', grams: 20, label: '1 feta', name: 'cheddar' },
+  { re: /^queso$|^queso de maquina$|^tybo$|^quesos$/, alias: 'queso de maquina|quesos?|tybo', q: 'Queso de máquina / tybo', grams: 20, label: '1 feta', name: 'queso' },
+  { re: /^(panceta|bacon)$/, alias: 'panceta|bacon', q: 'Panceta / bacon', grams: 20, label: '2 fetas', name: 'panceta' },
+  { re: /^jamon( cocido)?$/, alias: 'jamon cocido|jamon', q: 'Jamón cocido', grams: 20, label: '1 feta', name: 'jamón' },
+  { re: /^paleta( cocida)?$/, alias: 'paleta cocida|paleta', q: 'Paleta cocida', grams: 20, label: '1 feta', name: 'paleta' },
+  { re: /^cebolla( caramelizada)?$/, alias: 'cebolla caramelizada|cebolla', q: 'Cebolla salteada', grams: 25, label: 'Cebolla', name: 'cebolla' },
+  { re: /^palta$/, alias: 'palta', q: 'Palta', grams: 40, label: '1/4 palta', name: 'palta' },
+  { re: /^pepinillos?|^pickles?$/, alias: 'pepinillos?|pickles?', q: 'Pickles / pepinillos', grams: 15, label: 'Pepinillos', name: 'pepinillos' },
+  { re: /^(salsa )?barbacoa$/, alias: 'salsa barbacoa|barbacoa', q: 'Salsa barbacoa', grams: 15, label: '1 cucharada', name: 'barbacoa' },
+  { re: /^papas pay$/, alias: 'papas pay', q: 'Papas pay', grams: 15, label: 'Papas pay', name: 'papas pay' },
+  { re: /^chimichurri$/, alias: 'chimichurri', q: 'Chimichurri', grams: 15, label: '1 cucharada', name: 'chimichurri' },
+  { re: /^(salsa )?criolla$/, alias: 'salsa criolla|criolla', q: 'Salsa criolla', grams: 30, label: '2 cucharadas', name: 'salsa criolla' },
+  { re: /^salsa golf$/, alias: 'salsa golf', q: 'Salsa golf', grams: 15, label: '1 cucharada', name: 'salsa golf' },
+  { re: /^rucula$/, alias: 'rucula', q: 'Rúcula', grams: 10, label: 'Rúcula', name: 'rúcula' },
+  { re: /^morron(es)?$/, alias: 'morrones|morron', q: 'Morrón rojo al horno', grams: 30, label: 'Morrón', name: 'morrón' },
+  { re: /^dulce de leche$/, alias: 'dulce de leche', q: 'Dulce de leche', grams: 20, label: '1 cucharada', name: 'dulce de leche' },
+  { re: /^manteca$/, alias: 'manteca', q: 'Manteca', grams: 10, label: '1 cucharadita', name: 'manteca' },
+  { re: /^mermelada$/, alias: 'mermelada', q: 'Mermelada', grams: 15, label: '1 cucharada', name: 'mermelada' },
 ];
 
-const toppingFor = (t: string) => TOPPINGS.find((x) => x.re.test(normalizeText(t).replace(/^(un|una|unos|unas|el|la|los|las|de|doble)\s+/, '')));
+const toppingFor = (t: string) => TOPPINGS.find((x) => x.re.test(normalizeText(t).replace(/^(un|una|unos|unas|el|la|de|doble)\s+/, '')));
+
+const TOP_UNITS = '(?:fetas?|rodajas?|rebanadas?|hojas?|cucharadas?|cucharaditas?|porcion(?:es)?|pedazos?|pedacitos?)';
+const TOP_NUM = '(\\d+|un|una|uno|dos|tres|cuatro|doble|triple)';
+const TOP_WORDS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, doble: 2, triple: 3 };
+const TOPPING_SCAN = new RegExp(
+  `(?:\\b${TOP_NUM}\\s+)?(?:\\b${TOP_UNITS}\\s+(?:de\\s+)?)?\\b(${TOPPINGS.map((t) => t.alias)
+    .join('|')
+    .split('|')
+    .sort((a, b) => b.length - a.length)
+    .join('|')})\\b`,
+  'g',
+);
+
+/** Agregados nombrados en un texto, con su cantidad: "huevo lechuga tomate una feta de paleta y dos de queso". */
+export function scanToppings(text: string): { top: (typeof TOPPINGS)[number]; count: number; span: string }[] {
+  const out: { top: (typeof TOPPINGS)[number]; count: number; span: string }[] = [];
+  const t = normalizeText(text);
+  let m: RegExpExecArray | null;
+  const g = new RegExp(TOPPING_SCAN.source, 'g');
+  while ((m = g.exec(t))) {
+    const top = toppingFor(m[2]);
+    if (!top) continue;
+    const n = m[1] ? (TOP_WORDS[m[1]] ?? Number(m[1])) : 1;
+    const prev = out.find((x) => x.top.q === top.q);
+    if (prev) prev.count = Math.max(prev.count, n);
+    else out.push({ top, count: n, span: m[0] });
+  }
+  return out;
+}
 
 /** Lista "lechuga, tomate, huevo y mayonesa" → partes. */
 const listParts = (s: string) =>
   s
     .split(/\s*(?:,|\by\b|\be\b|\bcon\b|\bmas\b)\s*/)
     .map((x) => normalizeText(x))
-    .filter(Boolean)
-    // "lechuga tomate huevo" (dictado sin comas): si cada palabra es un agregado, se separan.
-    .flatMap((x) => (x.includes(' ') && !toppingFor(x) && x.split(' ').every((w) => !!toppingFor(w)) ? x.split(' ') : [x]));
+    .filter(Boolean);
 
 function ingredientFrom(food: FoodItem, grams: number, label: string): RecipeIngredient {
   const m = nutrientsFor(food, grams);
@@ -232,47 +405,46 @@ function totalsOf(ings: RecipeIngredient[]) {
   };
 }
 
-/** ¿El texto es un plato armado con agregados? Devuelve el desglose o null. */
+/** Palabras que describen el plato y no son agregados ("doble bife completa"). */
+const DISH_WORDS = new Set([
+  'hamburguesa', 'hamburguesas', 'lomito', 'lomitos', 'sandwich', 'sandwiches', 'sanguche', 'sanguches', 'sanguchito', 'tostado', 'tostados', 'pancho', 'panchos', 'hot', 'dog', 'choripan',
+  'completa', 'completo', 'completas', 'completos', 'doble', 'triple', 'bife', 'bifes', 'medallon', 'medallones', 'carne', 'carnes', 'pan', 'de', 'con', 'y', 'e', 'un', 'una', 'uno', 'dos', 'tres',
+  'feta', 'fetas', 'rodaja', 'rodajas', 'hoja', 'hojas', 'cucharada', 'cucharadas', 'la', 'el', 'los', 'las', 'mas', 'casera', 'casero', 'grande', 'chica', 'comun', 'simple', 'milanesa', 'salchicha', 'chorizo',
+]);
+
+/** Plato armado ("hamburguesa con doble bife completa con huevo lechuga tomate…") → componentes reales. */
 export function decomposeDish(raw: string, pool: FoodPool): ResolvedItem | null {
   const t = normalizeText(raw);
   const base = DISH_BASES.find((d) => d.re.test(t));
   if (!base) return null;
-  // Sin borrar las comas: separan los agregados.
-  const keepCommas = raw.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const afterCon = keepCommas.split(/\bcon\b/).slice(1).join(' con ');
-  const completa = /\bcompleta?\b|\bcompletos?\b/.test(t);
-  const extras = [...(completa ? base.completa : []), ...listParts(afterCon)];
-  if (!extras.length) return null;
-  // Cantidad delante ("2 hamburguesas …") multiplica el plato entero.
-  const qty = parseChunk(raw).quantity || 1;
+  const qty = Math.max(1, Math.min(10, parseChunk(raw).quantity || 1));
+  const proteins = /\btriple\b/.test(t) ? 3 : /\bdoble\b/.test(t) ? 2 : 1;
+  const tops = scanToppings(t);
+  const explicit = tops.length > 0;
+  const completa = /\bcomplet[oa]s?\b/.test(t);
+  if (!explicit && completa) for (const c of base.completa) {
+    const top = toppingFor(c);
+    if (top) tops.push({ top, count: 1, span: c });
+  }
   const ings: RecipeIngredient[] = [];
-  const unknown: string[] = [];
-  for (const part of base.parts) {
-    const hit = fuzzyMatchFood(part.q, pool, 40);
-    if (hit) ings.push(ingredientFrom(hit.food, part.grams * qty, part.label));
-  }
-  const seenExtra = new Set<string>();
-  for (const e of extras) {
-    const top = toppingFor(e);
-    const key = top?.q ?? e;
-    if (seenExtra.has(key)) continue;
-    seenExtra.add(key);
-    const doble = /\bdoble\b/.test(e) ? 2 : 1;
-    if (top) {
-      const hit = fuzzyMatchFood(top.q, pool, 40);
-      if (hit) ings.push(ingredientFrom(hit.food, top.grams * doble * qty, top.label));
-      continue;
-    }
-    const simple = resolveSimple(e, pool);
-    if (simple.food) ings.push(ingredientFrom(simple.food, simple.grams * qty, simple.portionLabel));
-    else unknown.push(e);
-  }
+  const add = (q: string, grams: number, label: string) => {
+    const food = (pool.catalog ?? catalogFoods()).find((f) => f.name === q) ?? fuzzyMatchFood(q, pool)?.food;
+    if (food) ings.push(ingredientFrom(food, grams * qty, label));
+  };
+  if (base.bread) add(base.bread.q, base.bread.grams, base.bread.label);
+  if (base.protein) add(base.protein.q, base.protein.grams * proteins, proteins === 1 ? base.protein.label : `${proteins} ${base.protein.plural}`);
+  for (const { top, count } of tops) add(top.q, top.grams * count, count === 1 ? top.label : `${count} × ${top.label.replace(/^1 /, '')}`);
   if (!ings.length) return null;
+  // Lo que sobra (ni base ni agregado conocido) se avisa, no se inventa.
+  let rest = ` ${t} `;
+  for (const x of scanToppings(t)) rest = rest.replace(` ${x.span} `, ' ');
+  const unknown = rest.split(' ').filter((w) => w.length > 2 && !DISH_WORDS.has(w) && !STOPWORDS.has(w) && !(w in TOP_WORDS));
+  const names = [...new Set(tops.map((x) => x.top.name))];
+  const sizeWord = proteins === 3 ? ' triple' : proteins === 2 ? ' doble' : '';
   const tot = totalsOf(ings);
-  const extraNames = extras.filter((e) => !unknown.includes(e));
   return {
     raw,
-    name: `${base.name}${extraNames.length ? ` con ${extraNames.join(', ')}` : ''}`.replace(/, ([^,]+)$/, ' y $1'),
+    name: `${base.name}${sizeWord}${names.length ? ` con ${names.join(', ')}` : ''}`.replace(/, ([^,]+)$/, ' y $1'),
     food: null,
     grams: tot.grams,
     portionLabel: qty > 1 ? `${qty} unidades` : '1 unidad',
@@ -282,8 +454,53 @@ export function decomposeDish(raw: string, pool: FoodPool): ResolvedItem | null 
     fat: tot.fat,
     ingredients: ings,
     source: 'plato',
-    ...(unknown.length ? { note: `No encontré: ${unknown.join(', ')}` } : {}),
+    ...(unknown.length ? { note: `No reconocí: ${[...new Set(unknown)].join(', ')}` } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// "[alimento] con [agregados]" y "[alimento] sin [algo]"
+// ---------------------------------------------------------------------------
+
+/**
+ * "dos medialunas con queso" → [2 × Medialuna, 2 fetas de Queso de máquina]. Si el nombre completo existe con
+ * confianza casi exacta ("café con leche", "pollo con puré", "arroz con pollo"), se usa tal cual.
+ */
+export function resolveWithAddons(raw: string, pool: FoodPool): ResolvedItem[] {
+  const t = cleanFoodText(normalizeText(raw));
+  const hasCon = /\scon\s/.test(` ${t} `);
+  const hasSin = /\ssin\s/.test(` ${t} `);
+  if (!hasCon && !hasSin) return [resolveSimple(raw, pool)];
+  const whole = resolveSimple(raw, pool);
+  const chunk = parseChunk(t);
+  const wholeConf = whole.food ? fuzzyMatchFood(cleanFoodText(chunk.foodText), pool)?.score ?? 0 : 0;
+  // El nombre completo con "con" sólo si coincide entero ("Café con leche"), no "Medialuna rellena de jamón y queso".
+  if (whole.food && wholeConf >= 99) return [whole];
+  // "galletitas sin sal" / "café sin azúcar": el nombre con "sin" si existe; si no, la base con la nota.
+  if (hasSin && !hasCon) {
+    if (whole.food && wholeConf >= 90) return [whole];
+    const [head, ...tail] = t.split(/\ssin\s/);
+    const base = resolveSimple(head, pool);
+    return [base.food ? { ...base, raw, note: `sin ${tail.join(' sin ')}` } : unknownItem(raw)];
+  }
+  const [head, ...tail] = t.split(/\scon\s/);
+  const base = resolveSimple(head, pool);
+  const baseChunk = parseChunk(head);
+  const perUnit = baseChunk.unit == null || baseChunk.unit === 'unidad' ? Math.max(1, Math.min(6, Math.round(baseChunk.quantity))) : 1;
+  const out: ResolvedItem[] = [base];
+  for (const part of listParts(tail.join(' con '))) {
+    const tops = scanToppings(part);
+    if (tops.length) {
+      for (const { top, count } of tops) {
+        const food = fuzzyMatchFood(top.q, pool)?.food;
+        const n = count * perUnit;
+        if (food) out.push(itemFor(part, food, top.grams * n, n === 1 ? top.label : `${n} × ${top.label.replace(/^1 /, '')}`, 'catalogo'));
+      }
+      continue;
+    }
+    out.push(resolveSimple(part, pool));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -461,7 +678,7 @@ export function chunkMeals(text: string, recipes: SavedRecipe[]): string[] {
     const n = normalizeText(part);
     if (prev) {
       const prevN = normalizeText(prev);
-      const prevIsDish = DISH_BASES.some((d) => d.re.test(prevN)) && /\bcon\b/.test(prevN);
+      const prevIsDish = DISH_BASES.some((d) => d.re.test(prevN));
       const prevIsCombo = !!findSavedMeal(prev, recipes);
       if ((prevIsDish && isToppingList(part)) || (prevIsCombo && /^(sin|con|doble|triple|pero|agregando)\b/.test(n))) {
         out[out.length - 1] = `${prev}, ${part}`;
@@ -487,7 +704,7 @@ export function resolveMealText(text: string, pool: FoodPool): ResolvedItem[] {
       out.push(dish);
       continue;
     }
-    out.push(resolveSimple(chunk, pool));
+    out.push(...resolveWithAddons(chunk, pool));
   }
   return out;
 }

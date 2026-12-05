@@ -1,12 +1,15 @@
 // Corre después de `vite build`: falla si en dist/ quedó algo con forma de clave (Google/Gemini, OpenAI, GitHub, AWS,
 // claves privadas) o el valor de alguna variable *_API_KEY / *_SECRET / *_TOKEN del entorno del build.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const DIST = new URL('../dist/', import.meta.url).pathname;
+// fileURLToPath: en Windows `new URL(...).pathname` da "/C:/..." y readdirSync terminaba en "C:\C:\...".
+const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
 const PATTERNS = [
   ['Google / Gemini API Key', /AIza[0-9A-Za-z_-]{35}/],
   ['OpenAI / Anthropic key', /\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}/],
+  ['Groq API Key', /\bgsk_[A-Za-z0-9]{40,}/],
   ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{36,}/],
   ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
   ['Clave privada', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
@@ -29,8 +32,8 @@ const hits = [];
 for (const f of files) {
   if (!/\.(js|mjs|css|html|json|webmanifest|txt|map|svg)$/.test(f)) continue;
   const text = readFileSync(f, 'utf8');
-  for (const [name, re] of PATTERNS) if (re.test(text)) hits.push(`${f.replace(DIST, 'dist/')}: ${name}`);
-  for (const [k, v] of envValues) if (text.includes(v)) hits.push(`${f.replace(DIST, 'dist/')}: valor de ${k}`);
+  for (const [name, re] of PATTERNS) if (re.test(text)) hits.push(`${f.replace(DIST, 'dist' + sep)}: ${name}`);
+  for (const [k, v] of envValues) if (text.includes(v)) hits.push(`${f.replace(DIST, 'dist' + sep)}: valor de ${k}`);
 }
 
 if (hits.length) {

@@ -8,7 +8,8 @@ import { balanceIssues, checkPhraseForDay, dayBalance, dayItems, type BalanceIte
 import { COMMON_FOODS } from '../../services/fuzzyFood';
 import { setMedicationStatus } from '../../services/medications';
 import { effectiveMeals } from '../../services/planGenerator';
-import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, type VoiceLog } from '../../services/voiceLog';
+import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, voiceLogFromLlm, type VoiceLog } from '../../services/voiceLog';
+import { requestLlmParse } from '../../services/parseLogClient';
 import type { ClinicalExtra, DayBalanceStatus, NutritionistPlan, PlanMeal } from '../../types/nutrition';
 import { searchFoods } from '../../utils/foodSearch';
 import { currentTimeHHmm } from '../../utils/helpers';
@@ -338,13 +339,20 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   const question = !asLog && !!text.trim() && isQuestion(text);
   const answer = useMemo(() => (question && !rec.listening ? answerQuestion(text, plan, items) : null), [question, rec.listening, text, plan, items]);
 
-  const understand = (src = text, forceLog = false) => {
-    if (!src.trim()) return;
+  const [thinking, setThinking] = useState(false);
+  const understand = async (src = text, forceLog = false) => {
+    if (!src.trim() || thinking) return;
     if (!forceLog && isQuestion(src)) {
       setLog(null);
       return;
     }
-    const parsed = parseDailyVoiceOrTextLog(src, { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes });
+    const vctx = { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes };
+    // Nivel 1: IA del servidor (si hay clave e internet); Nivel 2: parser offline. Nunca se muestra un error técnico.
+    setThinking(true);
+    const llm = await requestLlmParse({ text: src, mode: 'prescribed', savedMeals: [], medications: (meds ?? []).filter((m) => m.active).map((m) => m.name) }).catch(() => null);
+    setThinking(false);
+    const fromLlm = llm ? voiceLogFromLlm(llm, vctx) : null;
+    const parsed = fromLlm && (fromLlm.foods.length || fromLlm.liquids.length || fromLlm.meds.length) ? fromLlm : parseDailyVoiceOrTextLog(src, vctx);
     setLog(toEditable(parsed));
     setConfirmRed(false);
   };
@@ -453,8 +461,8 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
           />
         </label>
         {!rec.listening && text.trim() && !question && !log && (
-          <button type="button" className="btn-primary min-h-[56px] w-full text-lg" onClick={() => understand(text, asLog)}>
-            Entender lo que dije
+          <button type="button" className="btn-primary min-h-[56px] w-full text-lg" disabled={thinking} aria-busy={thinking} onClick={() => understand(text, asLog)}>
+            {thinking ? 'Entendiendo…' : 'Entender lo que dije'}
           </button>
         )}
 
