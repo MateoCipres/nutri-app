@@ -79,16 +79,37 @@ export function sanitizeContext(ctx: AssistantContext) {
     medicacionPendiente: ctx.meds.filter((m) => m.status === 'pendiente').map((m) => `${cut(m.name, 40)} ${m.time}`),
   };
   if (ctx.mode === 'prescribed') {
+    const p = ctx.plan;
+    const fluidsMl = ctx.clinical?.fluidsMl ?? ctx.waterMl;
+    const guide = p?.foodGuide ?? [];
     return {
       ...base,
-      plan: ctx.plan
+      liquidosMl: fluidsMl,
+      // Todas las tomas de hoy con su estado: el asistente recuerda lo pendiente pero nunca cambia horarios ni dosis.
+      medicacionHoy: ctx.meds.slice(0, 20).map((m) => `${cut(m.name, 40)}${m.dose ? ` ${cut(String(m.dose), 20)}` : ''} ${m.time}: ${m.status}${m.late ? ' (atrasada)' : ''}`),
+      comidoHoyConControl: (ctx.clinical?.items ?? []).filter((i) => i.eaten).slice(0, 20).map((i) => `${cut(i.text, 50)}: ${i.status}`),
+      plan: p
         ? {
-            topeLiquidosMl: ctx.plan.maxLiquidsMl ?? null,
-            sinSalAgregada: ctx.plan.noAddedSalt,
-            sodioMaxMg: ctx.plan.sodiumMg ?? null,
-            prohibidos: ctx.plan.prohibited.slice(0, 30).map((p) => cut(p, 40)),
-            comidas: ctx.plan.meals.slice(0, 8).map((m) => ({ comida: cut(m.label, 30), componentes: m.components.map((c) => `${cut(c.label, 40)}${c.grams ? ` ${c.grams} g` : c.ml ? ` ${c.ml} ml` : ''}`) })),
-            notas: ctx.plan.notes ? cut(ctx.plan.notes, 300) : null,
+            liquidos: {
+              tipo: (p.fluidTargetType ?? (p.minLiquidsMl ? 'min' : 'max')) === 'min' ? 'meta' : 'tope',
+              topeMl: p.maxLiquidsMl ?? null,
+              minimoMl: p.minLiquidsMl ?? null,
+              tomadoHoyMl: fluidsMl,
+              texto: p.personal?.liquidsText ? cut(p.personal.liquidsText, 60) : null,
+            },
+            topeLiquidosMl: p.maxLiquidsMl ?? null,
+            sinSalAgregada: p.noAddedSalt,
+            sodioMaxMg: p.sodiumMg ?? null,
+            potasio: p.personal?.potassium ? cut(JSON.stringify(p.personal.potassium), 200) : null,
+            fosforo: p.personal?.phosphorus ? cut(JSON.stringify(p.personal.phosphorus), 200) : null,
+            permitidos: [...(p.allowed ?? []), ...guide.flatMap((g) => g.allowed)].slice(0, 40).map((x) => cut(x, 40)),
+            conModeracion: guide.flatMap((g) => g.conditionalOrModeration).slice(0, 25).map((x) => `${cut(x.food, 40)} (${cut(x.condition, 60)})`),
+            limitarOEvitar: guide.flatMap((g) => g.avoid).slice(0, 40).map((x) => `${cut(x.food, 40)}${x.reason ? ` (${cut(x.reason, 40)})` : ''}`),
+            procesamiento: (p.processingRules ?? []).slice(0, 10).map((r) => cut(JSON.stringify(r), 120)),
+            reglasGenerales: (p.generalRules ?? []).slice(0, 10).map((r) => cut(r, 120)),
+            prohibidos: p.prohibited.slice(0, 30).map((x) => cut(x, 40)),
+            comidas: p.meals.slice(0, 8).map((m) => ({ comida: cut(m.label, 30), componentes: m.components.map((c) => `${cut(c.label, 40)}${c.grams ? ` ${c.grams} g` : c.ml ? ` ${c.ml} ml` : ''}`) })),
+            notas: p.notes ? cut(p.notes, 300) : null,
           }
         : null,
       platosComidosHoy: ctx.planDishes.filter((d) => d.eatenAt).map((d) => cut(d.name, 60)),
@@ -112,6 +133,44 @@ export function sanitizeContext(ctx: AssistantContext) {
 }
 
 export type AssistantAnswer = AssistantReply & { origin: 'local' | 'servidor' };
+
+export type AssistantAudioResult = { ok: true; transcript: string; reply: AssistantAnswer } | { ok: false; reason: string };
+
+/**
+ * Pregunta hablada: Gemini la escucha y contesta en un pedido (3–6 s). Con la transcripción se usa la misma estrategia
+ * que con texto: si el motor local la entiende con seguridad (semáforo de la indicación, remedios, agua), manda la
+ * respuesta local; si no, la del servidor. Si el servidor no pudo, el celular pasa al dictado.
+ */
+export async function askAssistantAudio(
+  audio: { audioBase64: string; audioMimeType: string },
+  ctx: AssistantContext,
+  data: EngineData,
+  fetchImpl: typeof fetch = fetch,
+): Promise<AssistantAudioResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, reason: 'offline' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const res = await fetchImpl('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: '', mode: ctx.mode, context: sanitizeContext(ctx), ...audio }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+    const json = (await res.json()) as { fallback?: boolean; fallbackReason?: string; reply?: string; answer?: string; transcript?: string };
+    const reply = (json.reply ?? json.answer ?? '').trim();
+    if (json.fallback || !reply) return { ok: false, reason: (json.fallbackReason ?? 'fallback').slice(0, 60) };
+    const transcript = (json.transcript ?? '').trim();
+    const local = transcript ? answerLocally(transcript, ctx, data) : null;
+    if (local?.confident) return { ok: true, transcript, reply: { ...local, origin: 'local' } };
+    return { ok: true, transcript, reply: { text: reply, intent: 'unknown', confident: true, origin: 'servidor' } };
+  } catch {
+    return { ok: false, reason: 'network' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const CHAT_TIMEOUT_MS = 12000;
 

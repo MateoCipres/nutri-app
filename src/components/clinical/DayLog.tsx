@@ -10,7 +10,8 @@ import { setMedicationStatus } from '../../services/medications';
 import { effectiveMeals } from '../../services/planGenerator';
 import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, voiceLogFromSemantic, voiceMedFor, type VoiceLog } from '../../services/voiceLog';
 import { moodSummary } from '../../utils/llmGrounding';
-import { EnginePill } from '../layout/EnginePill';
+import { EnginePill, fallbackLabel } from '../layout/EnginePill';
+import { audioRecordingSupported, canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import type { ParsedMood } from '../../utils/fullDayParser';
 import { requestSemanticParse } from '../../services/parseLogClient';
 import type { ClinicalExtra, DayBalanceStatus, NutritionistPlan, PlanMeal, WellbeingLog } from '../../types/nutrition';
@@ -271,7 +272,8 @@ export function ExtrasList({ extras }: { extras: ClinicalExtra[] }) {
 /** Barra fija de Hoy, arriba de la navegación: "🎙️ Hablar" (70 %) y "⌨️ Escribir" (30 %). */
 export function VoiceBar({ plan, date }: { plan: NutritionistPlan; date: string }) {
   const [mode, setMode] = useState<'voz' | 'texto' | null>(null);
-  const mic = canListen();
+  // Con internet graba audio para Gemini; sin internet, el dictado del celular. Se muestra si hay cualquiera de los dos.
+  const mic = canListen() || audioRecordingSupported();
   const bar = useRef<HTMLDivElement>(null);
   // El espacio libre al final de Hoy (y la altura del cartel "deshacer") sigue el alto real de la barra, que crece con
   // "Tamaño de letra".
@@ -346,23 +348,75 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   const [confirmRed, setConfirmRed] = useState(false);
   const meals = effectiveMeals(plan);
   const mealOpts = mealOptions(plan);
+  const [thinking, setThinking] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // 🎙️ con internet: graba y Gemini escucha + entiende en un solo pedido (lo mismo que "Contame tu día").
+  const [audioMode, setAudioMode] = useState(() => voice && canRecordAudio());
+  const keepRef = useRef('');
+  const vctxNow = () => ({ plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes });
+
+  const onAudio = async (a: RecordedAudio) => {
+    const prev = keepRef.current.trim();
+    setThinking(true);
+    setNotice(null);
+    const vctx = vctxNow();
+    const r = await requestSemanticParse(
+      { text: prev, mode: 'prescribed', savedMeals: [], medications: (meds ?? []).filter((m) => m.active).map((m) => m.name), localTime: vctx.now, ...a },
+      fetch,
+      25000,
+    ).finally(() => setThinking(false));
+    if (!r.ok) {
+      if (r.reason !== 'offline' && r.reason !== 'network') pauseAudioRecording();
+      setAudioMode(false);
+      const why = fallbackLabel(r.detail ?? r.reason);
+      setNotice(`No pude procesar el audio${why ? ` (${why})` : ''}. ${canListen() ? 'Tocá "🎙️ Seguir hablando" y dictalo de nuevo.' : 'Escribilo en la caja.'}`);
+      return;
+    }
+    const full = [prev, (r.parse.transcript ?? '').trim()].filter(Boolean).join(' ');
+    rec.setText(full);
+    if (!full) {
+      setNotice('No te escuché bien. Tocá "🎙️ Seguir hablando" y probá de nuevo.');
+      return;
+    }
+    // Una pregunta se contesta con la indicación (sin guardar nada); lo demás va a las tarjetas para confirmar.
+    if (!asLog && isQuestion(full)) {
+      setLog(null);
+      return;
+    }
+    setLog(toEditable(voiceLogFromSemantic(r.parse, vctx)));
+    setConfirmRed(false);
+  };
+  const recorder = useAudioRecorder(onAudio);
+  const listening = audioMode ? recorder.recording : rec.listening;
+
+  const startVoice = (keep: boolean) => {
+    setNotice(null);
+    if (audioMode && canRecordAudio()) {
+      keepRef.current = keep ? rec.text : '';
+      if (!keep) rec.setText('');
+      recorder.setError(null);
+      void recorder.start();
+    } else {
+      setAudioMode(false);
+      rec.start(keep);
+    }
+  };
 
   useEffect(() => {
-    if (voice) rec.start();
+    if (voice) startVoice(false);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const text = rec.text;
   const question = !asLog && !!text.trim() && isQuestion(text);
-  const answer = useMemo(() => (question && !rec.listening ? answerQuestion(text, plan, items) : null), [question, rec.listening, text, plan, items]);
+  const answer = useMemo(() => (question && !listening && !thinking ? answerQuestion(text, plan, items) : null), [question, listening, thinking, text, plan, items]);
 
-  const [thinking, setThinking] = useState(false);
   const understand = async (src = text, forceLog = false) => {
     if (!src.trim() || thinking) return;
     if (!forceLog && isQuestion(src)) {
       setLog(null);
       return;
     }
-    const vctx = { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes };
+    const vctx = vctxNow();
     // Nivel 1: comprensión semántica (Gemini). Nivel 2 (offline) SÓLO sin conexión, con error de red/HTTP o si el
     // servidor responde { fallback: true }. Lo que entendió la IA nunca se reemplaza por el motor local.
     setThinking(true);
@@ -450,29 +504,40 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
       <div className="space-y-3 p-4">
         {voice && (
           <div className="space-y-2">
-            {rec.listening ? (
+            {recorder.recording ? (
+              <div className="flex items-center gap-2" role="status" aria-live="polite">
+                <p className="min-w-0 flex-1 text-lg font-bold text-red-300 tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>
+                <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[52px] min-w-[52px] shrink-0 items-center justify-center rounded-full border border-line text-xl font-bold text-creamMuted">
+                  ✕
+                </button>
+              </div>
+            ) : thinking && audioMode ? (
+              <p role="status" className="text-lg font-bold text-golden">
+                ✨ Entendiendo lo que dijiste…
+              </p>
+            ) : rec.listening ? (
               <p role="status" className="text-lg font-bold text-red-300">
                 🔴 Escuchando... hablá tranquila
               </p>
             ) : (
               <p className="text-sm text-creamMuted">Podés decir: "Hoy desayunó té con galletitas, merendó una manzana y tomó el Losartán" o "¿Puede comer dos duraznos?".</p>
             )}
-            {rec.error && (
+            {(rec.error || recorder.error || notice) && (
               <p role="alert" className="text-sm font-semibold text-amber-200">
-                {rec.error}
+                {rec.error ?? recorder.error ?? notice}
               </p>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={!rec.listening} className="btn-primary min-h-[56px] px-2 text-base leading-tight" onClick={rec.stop}>
+              <button type="button" disabled={!listening} className="btn-primary min-h-[56px] px-2 text-base leading-tight" onClick={recorder.recording ? recorder.stop : rec.stop}>
                 ⏹️ Listo, ya terminé
               </button>
               <button
                 type="button"
-                disabled={rec.listening}
+                disabled={listening || thinking}
                 className="btn-secondary min-h-[56px] px-2 text-base leading-tight"
                 onClick={() => {
                   setLog(null);
-                  rec.start(true);
+                  startVoice(true);
                 }}
               >
                 🎙️ Seguir hablando
@@ -494,7 +559,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
             }}
           />
         </label>
-        {!rec.listening && text.trim() && !question && !log && (
+        {!listening && text.trim() && !question && !log && (
           <button type="button" className="btn-primary min-h-[56px] w-full text-lg" disabled={thinking} aria-busy={thinking} onClick={() => understand(text, asLog)}>
             {thinking ? 'Entendiendo…' : 'Entender lo que dije'}
           </button>

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChefHat, Loader2, Mic, MicOff, Send, Volume2 } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
-import { askAssistant, buildAssistantContext } from '../../services/assistantClient';
+import { askAssistant, askAssistantAudio, buildAssistantContext, type AssistantAnswer } from '../../services/assistantClient';
+import { canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
+import { fallbackLabel } from '../layout/EnginePill';
 import { assistantChips, type AssistantMode, type AssistantSuggestion } from '../../services/localAssistantEngine';
 import { speak, stopSpeaking, useSpeechInput } from '../../hooks/useSpeech';
 import type { FoodItem } from '../../types/nutrition';
@@ -37,6 +39,45 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
   const idRef = useRef(0);
   const onSpeech = useCallback((t: string) => setText(t), []);
   const speech = useSpeechInput(onSpeech, text);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const showReply = (reply: AssistantAnswer) => setMsgs((m) => [...m, { id: ++idRef.current, from: 'asistente', text: reply.text, suggestions: reply.suggestions, light: reply.light }]);
+
+  // 🎙️ con internet: Gemini escucha la pregunta y contesta en un pedido; la burbuja muestra lo que dijiste.
+  const onAudio = async (a: RecordedAudio) => {
+    if (busy) return;
+    setNotice(null);
+    const pendingId = ++idRef.current;
+    setMsgs((m) => [...m, { id: pendingId, from: 'yo', text: '🎙️ …' }]);
+    setBusy(true);
+    try {
+      const ctx = await buildAssistantContext(mode, toDateKey());
+      const r = await askAssistantAudio(a, ctx, { foods });
+      if (!r.ok) {
+        setMsgs((m) => m.filter((x) => x.id !== pendingId));
+        if (r.reason !== 'offline' && r.reason !== 'network') pauseAudioRecording();
+        const why = fallbackLabel(r.reason);
+        setNotice(`No pude procesar el audio${why ? ` (${why})` : ''}. ${speech.supported ? 'Tocá 🎙️ Hablar de nuevo: ahora uso el dictado del celular.' : 'Escribí tu pregunta.'}`);
+        return;
+      }
+      setMsgs((m) => m.map((x) => (x.id === pendingId ? { ...x, text: r.transcript || '🎙️ (audio)' } : x)));
+      showReply(r.reply);
+      setChips(assistantChips(ctx));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const recorder = useAudioRecorder(onAudio);
+
+  const micTap = () => {
+    if (recorder.recording) return recorder.stop();
+    if (speech.listening) return speech.stop();
+    if (busy) return;
+    setNotice(null);
+    recorder.setError(null);
+    if (canRecordAudio()) void recorder.start();
+    else speech.start();
+  };
 
   useEffect(() => {
     if (!open) {
@@ -58,18 +99,23 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
     const question = q.trim();
     if (!question || busy) return;
     if (speech.listening) speech.stop();
+    setNotice(null);
     setText('');
     setMsgs((m) => [...m, { id: ++idRef.current, from: 'yo', text: question }]);
     setBusy(true);
     try {
       const ctx = await buildAssistantContext(mode, toDateKey());
       const reply = await askAssistant(question, ctx, { foods });
-      setMsgs((m) => [...m, { id: ++idRef.current, from: 'asistente', text: reply.text, suggestions: reply.suggestions, light: reply.light }]);
+      showReply(reply);
       setChips(assistantChips(ctx));
     } finally {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!open) recorder.cancel();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <BottomSheet open={open} title="💬 Asistente KCALA" onClose={onClose}>
@@ -143,17 +189,29 @@ export function AssistantSheet({ open, mode, foods, onClose, onOpenRecipes }: As
           </label>
           <button
             type="button"
-            onClick={speech.listening ? speech.stop : speech.start}
-            aria-label={speech.listening ? 'Dejar de escuchar' : 'Hablar'}
-            className={`flex h-[52px] shrink-0 items-center gap-1 rounded-2xl border px-3 text-base font-bold ${speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
+            onClick={micTap}
+            disabled={busy && !recorder.recording}
+            aria-label={recorder.recording ? 'Enviar audio' : speech.listening ? 'Dejar de escuchar' : 'Hablar'}
+            aria-pressed={recorder.recording || speech.listening}
+            className={`flex h-[52px] shrink-0 items-center gap-1 rounded-2xl border px-3 text-base font-bold ${recorder.recording || speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
           >
-            {speech.listening ? <MicOff size={20} /> : <Mic size={20} />} {speech.listening ? 'Listo' : '🎙️ Hablar'}
+            {recorder.recording ? <Send size={20} /> : speech.listening ? <MicOff size={20} /> : <Mic size={20} />} {recorder.recording ? 'Enviar' : speech.listening ? 'Listo' : '🎙️ Hablar'}
           </button>
           <button type="submit" aria-label="Enviar pregunta" disabled={!text.trim() || busy} className="btn-primary h-[52px] w-[52px] shrink-0 p-0">
             <Send size={20} />
           </button>
         </form>
-        {speech.error && <p className="text-base text-[#D97706]">{speech.error}</p>}
+        {recorder.recording && (
+          <div className="flex items-center gap-2" role="status" aria-live="polite">
+            <p className="min-w-0 flex-1 text-base font-semibold text-golden tabular-nums">
+              <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[#DC2626] align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
+            </p>
+            <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[52px] min-w-[52px] shrink-0 items-center justify-center rounded-full border border-line text-xl font-bold text-creamMuted">
+              ✕
+            </button>
+          </div>
+        )}
+        {(speech.error || recorder.error || notice) && <p className="text-base text-[#D97706]">{speech.error ?? recorder.error ?? notice}</p>}
       </div>
     </BottomSheet>
   );

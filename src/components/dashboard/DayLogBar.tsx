@@ -14,7 +14,7 @@ import { EnginePill } from '../layout/EnginePill';
 import { parseChunk, resolveGrams } from '../../utils/naturalLanguageParser';
 import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
-import { audioRecordingSupported, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
+import { canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import { fallbackLabel } from '../layout/EnginePill';
 import { MEAL_STAGES, type FoodItem, type MealStage, type SavedRecipe } from '../../types/nutrition';
 import { defaultTimeForStage, shiftDateKey } from '../../utils/helpers';
@@ -42,14 +42,6 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
 /** Un pedazo no reconocido se muestra corto (alguien pegó 1000 letras sin espacios). */
 const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
 
-/**
- * 🎙️ con internet: graba y manda el audio a Gemini (escucha + entiende en un pedido). Sin internet, o si el servidor
- * no pudo (sin clave, error de Gemini), usa el dictado del celular. Tras una falla del servidor, el dictado queda
- * 10 minutos para no hacer grabar de nuevo en vano.
- */
-let audioOffUntil = 0;
-const canRecordAudio = () => (typeof navigator === 'undefined' || navigator.onLine !== false) && Date.now() >= audioOffUntil && audioRecordingSupported();
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining, onToast, onOpenAssistant }: DayLogBarProps) {
   const [text, setText] = useState('');
@@ -86,7 +78,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
       return;
     }
     // Sin IA: el próximo toque usa el dictado del celular (el texto después sigue por el motor offline).
-    if (r.reason !== 'offline' && r.reason !== 'network') audioOffUntil = Date.now() + 10 * 60 * 1000;
+    if (r.reason !== 'offline' && r.reason !== 'network') pauseAudioRecording();
     const why = fallbackLabel(r.detail ?? r.reason);
     setNotice(
       `No pude procesar el audio${why ? ` (${why})` : ''}. ${speech.supported ? 'Tocá 🎙️ de nuevo y dictalo: ahora uso el dictado del celular.' : 'Escribilo en la caja y tocá enviar.'}`,
