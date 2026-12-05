@@ -576,17 +576,17 @@ export default function App() {
       <AutoBackupNotice />
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
-        <div className="fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+        <div className="pointer-events-none fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
           <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-black/40">{toast}</p>
         </div>
       )}
       {undo && (
-        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
           <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
             <span className="max-w-[180px] truncate">{undo.message}</span>
             <button
               type="button"
-              className="min-h-[40px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
+              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
               onClick={async () => {
                 const { entries: list, kind } = undo;
                 setUndo(null);

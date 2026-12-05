@@ -18,6 +18,8 @@ import { guideLookup, guideSeasonings, splitFoods } from './foodGuide';
 import { COMMON_FOODS, correctWords } from './fuzzyFood';
 import { describeProcessing, namedFoods, processingFor, processingWarnings } from './processing';
 import { PER_UNIT_GRAMS } from '../utils/naturalLanguageParser';
+import { searchCatalog } from '../utils/catalogFoods';
+import { fluidGoal } from './foodGuide';
 
 /**
  * Herramientas del modo Dieta Recetada (v11.1). Todo es local, offline y sin API Key.
@@ -195,8 +197,17 @@ const HIGH_SODIUM = [
 ];
 
 /** ¿Es un producto alto en sodio? ("bizcochitos sin sal" o "bajo en sodio" no cuentan). Sólo sirve para restringir. */
+/**
+ * Texto para buscar sodio: sin "sin sal" ni "bajo en sodio", y sin participios usados como adjetivo ("carne picada",
+ * "cebolla picada": es cómo se cortó, no una picada de fiambres). Un participio sólo cuenta si es el alimento mismo.
+ */
+const sodiumWords = (text: string) =>
+  normalizeText(text)
+    .replace(/\b(sin|bajo en|bajos en|reducido en) [a-z]+/g, ' ')
+    .replace(/(^| )([a-z]+) (picad[oa]s?)(?= |$)/g, '$1$2');
+
 export function isHighSodiumText(text: string): boolean {
-  const words = normalizeText(text).replace(/\b(sin|bajo en|bajos en|reducido en) [a-z]+/g, ' ');
+  const words = sodiumWords(text);
   return / con sal( |$)/.test(` ${words} `) || HIGH_SODIUM.some((k) => new RegExp(`(^| )${k}(s|es)?( |$)`).test(words));
 }
 
@@ -271,7 +282,7 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
 
   if (plan.noAddedSalt || plan.sodiumMg) {
     // "galletitas sin sal" / "bajo en sodio" no cuentan como salados.
-    const words = normalizeText(q).replace(/\b(sin|bajo en|bajos en|reducido en) [a-z]+/g, ' ');
+    const words = sodiumWords(q);
     const salty = HIGH_SODIUM.find((k) => new RegExp(`(^| )${k}(s|es)?( |$)`).test(words));
     if (salty) {
       return {
@@ -313,6 +324,8 @@ export interface PhrasePart {
   understood?: string;
   /** La cantidad pedida pasa 1,5 veces la porción por comida del plan (🟡 "Excede la porción por comida"). */
   overPortion?: boolean;
+  /** Bebida: ml que suma a los líquidos del día (dichos o estimados: 1 vaso = 200 ml). */
+  liquidMl?: number;
 }
 
 export interface PhraseResult {
@@ -333,10 +346,23 @@ export const OVER_PORTION_TITLE = 'Excede la porción por comida';
 /** Momentos del día y comidas: no cambian qué es el alimento. */
 const TIME_PHRASES =
   /(^| )(a la (manana|tarde|noche)|de (manana|tarde|noche)|al medio ?dia|esta (manana|tarde|noche)|en el (desayuno|almuerzo)|en la (cena|merienda|colacion|comida)|para (merendar|desayunar|almorzar|cenar|la cena|el almuerzo|el desayuno|la merienda)|todos los dias|cada dia|hoy)(?= |$)/g;
-/** Formas de cocción neutras (las que importan, como "frita", se conservan). */
-const PREP_PHRASES = /(^| )(al horno|al vapor|a la plancha|crud[oa]s?|hervid[oa]s?|cocid[oa]s?)(?= |$)/g;
+/**
+ * Preparaciones dichas en la frase ("al horno", "pelada", "con doble hervor tirando el agua", "con cáscara"): no son
+ * alimentos (nunca se "corrigen" a otro alimento) y se guardan aparte para controlar el procesamiento que pide la guía.
+ * "frita" no está: es un modificador de riesgo que queda pegado al alimento. "rallado" y "picada" tampoco: son parte del
+ * nombre ("queso rallado", "carne picada").
+ */
+const PREP_PHRASES =
+  /(^| )(al horno|al vapor|a la plancha|a la parrilla|al disco|a la olla|crud[oa]s?|hervid[oa]s?|cocid[oa]s?|asad[oa]s?|horneadas?|horneados?|pelad[oa]s?|cortad[oa]s?|remojad[oa]s?|escurrid[oa]s?|(con |sin )?(su )?cascaras?|(con )?(doble|dos|segundo) (hervor|hervores|coccion|cocciones)|(con )?(un )?hervor|(tirando|tirar|descartando|descartar|cambiando|cambiar|desechando|desechar) (el |la )?(agua|caldo)( de (la )?coccion)?|en (cubos|cubitos|trozos|trocitos|rodajas|tiras)( chic[oa]s| pequen[oa]s)?)(?= |$)/g;
+/** Frases de manera que no cambian el alimento ("de golpe", "de una"). */
+const MANNER_PHRASES = /(^| )(de golpe|de una|de un saque|de un trago|de un tiron|enseguida|recien|tranquilamente|rapidito)(?= |$)/g;
+/** Verbos de comer o tomar al principio ("comí", "tomé", "me comí", "se comió"): no son parte del alimento. */
+const EAT_VERBS =
+  /^(me|se|le|nos|comi|comio|comimos|comieron|come|comer|comeria|comiendo|tome|tomo|tomamos|tomaron|tomar|tomando|bebi|bebio|beber|desayune|almorce|almorzo|merende|merendo|cene|ceno|probe|probo|pique|pico|quiero|queria|quisiera|puedo|podria|puede|podre|voy|va|hay|habia|ademas|tambien|despues|luego|y)$/;
 /** Modificadores clínicos con conector adentro: se mantienen pegados al alimento. */
 const KEEP_TOGETHER = /(^| )(en (lata|latas|conserva|almibar|salmuera)|con (sal|piel|azucar|grasa|hueso))(?= |$)/g;
+/** Marca de preparación dentro de la frase (sobrevive a los conectores). */
+const PREP_MARK = '\u0002';
 /** Conectores entre alimentos. "sin" NO separa: "sin sal" y "sin piel" son parte del alimento. */
 const CONNECTORS = / (y|e|o|u|con|mas|para|al|a la|en|junto con|junto a)(?= )/g;
 /** Cantidades y porciones (se muestran aparte como cantidad). */
@@ -348,6 +374,7 @@ const QUANTITY_WORDS = new Set([
 ]);
 /** Palabras de la pregunta que no son comida. */
 const QUESTION_WORDS = new Set(['quiero', 'puedo', 'puede', 'podria', 'comer', 'come', 'tomar', 'toma', 'le', 'me', 'mi', 'se']);
+const isLeadingFiller = (w: string) => QUESTION_WORDS.has(w) || EAT_VERBS.test(w);
 const ARTICLES = new Set(['un', 'una', 'uno', 'unos', 'unas']);
 const AMOUNT_ACCENTS: Record<string, string> = { porcion: 'porción', porciones: 'porciones' };
 const NUTRIENTS = ['potasio', 'fosforo', 'sodio', 'azucar', 'grasa', 'colesterol', 'purinas', 'fibra'];
@@ -376,38 +403,56 @@ const RESTRICTING_ALIASES: [RegExp, string][] = [
 ];
 
 /** Separa la frase en alimentos, sin cantidades ni momentos del día, conservando los modificadores clínicos. */
-export function splitPhrase(query: string): { text: string; label?: string; amount?: string }[] {
+export function splitPhrase(query: string): { text: string; label?: string; amount?: string; prep?: string[] }[] {
   // "0,5 kg": la coma decimal no separa alimentos (se marca "0dec5", que sobrevive a normalizeText).
   let s = ` ${query.replace(/(\d)[.,](\d)/g, '$1dec$2').split(/[,;+/]/).map(normalizeText).join(' ,, ')} `;
   // "200g" → "200 g", "x4" → "4": la cantidad nunca queda pegada al alimento.
   s = s.replace(/(\d)(?!dec\d)([a-z])/g, '$1 $2').replace(/(^| )x ?(?=\d)/g, ' ');
-  s = s.replace(TIME_PHRASES, ' ').replace(PREP_PHRASES, ' ');
+  s = s.replace(TIME_PHRASES, ' ').replace(MANNER_PHRASES, ' ');
+  s = s.replace(PREP_PHRASES, (m) => ` ${PREP_MARK}${m.trim().replace(/ /g, '_')} `);
   s = s.replace(KEEP_TOGETHER, (m) => m.replace(/(\S) (\S)/, '$1\u0001$2'));
   s = s.replace(CONNECTORS, ' ,,');
   // Para mostrar con las tildes que escribió la persona ("café", no "cafe").
   const original = new Map<string, string>();
   for (const w of query.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w) original.set(normalizeText(w), w);
-  const out: { text: string; label?: string; amount?: string }[] = [];
+  const out: { text: string; label?: string; amount?: string; prep?: string[] }[] = [];
+  let pendingPrep: string[] = [];
   for (const raw of s.split(/,+/)) {
     const words = raw.replace(/\u0001/g, ' ').trim().split(/\s+/).filter(Boolean);
     const amount: string[] = [];
     const food: string[] = [];
+    const prep: string[] = [];
     for (const w of words) {
+      if (w.startsWith(PREP_MARK)) {
+        prep.push(w.slice(1).replace(/_/g, ' '));
+        continue;
+      }
       // Antes o después del alimento ("4 manzanas", "manzana 200 g"): siempre es cantidad, nunca parte del nombre.
       if (QUANTITY_WORDS.has(w) || /^\d+(dec\d+)?$/.test(w)) {
         amount.push(w.replace('dec', ','));
         continue;
       }
-      if (QUESTION_WORDS.has(w) && !food.length) continue;
+      if (isLeadingFiller(w) && !food.length) continue;
       food.push(w);
     }
     while (food.length && ['de', 'del', 'la', 'el', 'los', 'las', 'que'].includes(food[0])) food.shift();
     while (food.length && ['de', 'del', 'la', 'el', 'y', 'con'].includes(food[food.length - 1])) food.pop();
     const text = food.join(' ');
-    if (normalizeText(text).replace(/\s/g, '').length < 2 || out.some((o) => o.text === text)) continue;
+    // Un pedazo que es sólo preparación ("cortada", "con doble hervor tirando el agua") es del alimento anterior.
+    if (normalizeText(text).replace(/\s/g, '').length < 2) {
+      if (prep.length) {
+        const prev = out[out.length - 1];
+        if (prev) prev.prep = [...(prev.prep ?? []), ...prep];
+        else pendingPrep = [...pendingPrep, ...prep];
+      }
+      continue;
+    }
+    if (out.some((o) => o.text === text)) continue;
+    const allPrep = [...pendingPrep, ...prep];
+    pendingPrep = [];
     const shown = amount.filter((w) => !ARTICLES.has(w) || amount.length > 1).length ? amount.map((w) => AMOUNT_ACCENTS[w] ?? w).join(' ') : undefined;
     const label = food.map((w) => original.get(w) ?? w).join(' ');
-    out.push({ text, ...(label !== text ? { label } : {}), ...(shown ? { amount: shown } : {}) });
+    out.push({ text, ...(label !== text ? { label } : {}), ...(shown ? { amount: shown } : {}), ...(allPrep.length ? { prep: allPrep } : {}) });
   }
   return out;
 }
@@ -576,7 +621,9 @@ export function parseAmount(amount?: string): ParsedAmount | null {
   }
   if (unit) {
     const n = num ?? 1;
-    return { kind: 'unidad', value: n, ...(unit.each ? { each: unit.each } : {}), shown: `${fmtN(n)} ${n === 1 ? unit.one : unit.many}` };
+    // Con palabras ("una porción", "media taza") se muestra como lo dijo; con dígitos, normalizado ("2 fetas").
+    const said = words.map((w) => AMOUNT_ACCENTS[w] ?? w).join(' ');
+    return { kind: 'unidad', value: n, ...(unit.each ? { each: unit.each } : {}), shown: digits ? `${fmtN(n)} ${n === 1 ? unit.one : unit.many}` : said };
   }
   if (num == null) return null;
   if (digits && num >= 30) return { kind: 'g', value: num, shown: `${fmtN(num)} g`, assumedGrams: true };
@@ -601,7 +648,10 @@ const GROUP_UNIT: Partial<Record<PlanGroup, number>> = { fruta: 150, verdura: 12
  * Porción por comida para un alimento: la cantidad que el plan indica para ese alimento (o, si no lo nombra, para su
  * grupo) en una comida; si el plan no da gramos, la porción habitual del grupo.
  */
-export function mealPortion(plan: NutritionistPlan, text: string): { amount: number; unit: 'g' | 'ml'; fromPlan: boolean; label?: string } | null {
+/** Porción habitual de un lácteo sólido (queso, ricota) cuando el plan no la escribe. */
+const SOLID_DAIRY_G = 60;
+
+export function mealPortion(plan: NutritionistPlan, text: string, prefer?: 'g' | 'ml'): { amount: number; unit: 'g' | 'ml'; fromPlan: boolean; label?: string } | null {
   const group = classifyGroup(text);
   const comps = plan.meals.flatMap((m) => m.components.map((c) => ({ c, meal: m.label }))).filter(({ c }) => (c.grams ?? c.ml ?? 0) > 0);
   const named = comps.filter(({ c }) => inList(text, [c.label, ...(c.options ?? [])].flatMap(splitFoods)));
@@ -611,21 +661,33 @@ export function mealPortion(plan: NutritionistPlan, text: string): { amount: num
     return { amount: (best.c.grams ?? best.c.ml)!, unit: best.c.grams ? 'g' : 'ml', fromPlan: true, label: `${best.c.label}, ${best.meal.toLowerCase()}` };
   }
   const d = GROUP_PORTION[group];
-  return d ? { ...d, fromPlan: false } : null;
+  if (!d) return null;
+  // Un lácteo pedido en gramos es sólido (queso, ricota): su porción es en gramos y mucho más chica que un vaso de leche.
+  if (group === 'lacteo' && prefer === 'g') return { amount: SOLID_DAIRY_G, unit: 'g', fromPlan: false };
+  return { ...d, fromPlan: false };
 }
 
 /** Peso aproximado de UNA unidad del alimento (tabla de pesos por unidad, la unidad casera dicha o su grupo). */
 function unitWeight(text: string, amt: ParsedAmount, portion: number): number {
   if (amt.each) return amt.each;
   const t = normalizeText(text);
-  return PER_UNIT_GRAMS.find(([re]) => re.test(t))?.[1] ?? GROUP_UNIT[classifyGroup(text)] ?? portion;
+  return PER_UNIT_GRAMS.find(([re]) => re.test(t))?.[1] ?? catalogUnitGrams(t) ?? GROUP_UNIT[classifyGroup(text)] ?? portion;
+}
+
+const singular = (w: string) => w.replace(/(es|s)$/, '');
+/** Peso de "1 unidad" en la tabla de alimentos, sólo si el nombre coincide exacto ("bananas" → "Banana": 120 g). */
+function catalogUnitGrams(t: string): number | null {
+  const words = t.split(' ').map(singular).join(' ');
+  const hit = searchCatalog(t, 5).find((c) => normalizeText(c.name).split(' ').map(singular).join(' ') === words);
+  const unit = hit?.portions.find((x) => /unidad|mediana/.test(normalizeText(x.label)));
+  return unit?.gramsOrMl ?? null;
 }
 
 /** Controla la cantidad pedida contra la porción por comida. Más de 1,5 veces = excede. */
 export function portionCheck(plan: NutritionistPlan, text: string, amt: ParsedAmount): { qty: number; notes: string[]; over: boolean } {
   const notes: string[] = [];
-  if (amt.assumedGrams) notes.push(`Interpretado como ${fmtN(amt.value)} g (si te referís a ${fmtN(amt.value)} unidades, excede la porción).`);
-  const portion = mealPortion(plan, text);
+  if (amt.assumedGrams) notes.push(`Interpretado como ${fmtN(amt.value)} g (si te referís a ${fmtN(amt.value)} unidades, excede la porción permitida).`);
+  const portion = mealPortion(plan, text, amt.kind === 'unidad' ? undefined : amt.kind);
   if (!portion) return { qty: amt.kind === 'unidad' ? amt.value : 1, notes, over: false };
   const each = unitWeight(text, amt, portion.amount);
   const requested = amt.kind === 'unidad' ? amt.value * each : amt.value;
@@ -648,20 +710,92 @@ export function amountQty(amount?: string): number {
   return a.kind === 'unidad' ? a.value : 1;
 }
 
-export function canEatPhrase(query: string, plan: NutritionistPlan): PhraseResult | null {
+/** "sin sal", "sin azúcar", "sin aceite": cumplen la indicación; no deben impedir encontrar el alimento en la guía. */
+const BENIGN_WITHOUT = /(^| )sin (sal( agregada)?|azucar( agregada)?|aceite|grasa|condimentos|manteca|nada)(?= |$)/g;
+/** Bebidas que no son comida: cuentan para los líquidos del día. */
+const DRINK_RE = /^(agua|aguas|soda|te|tes|mate|mates|cafe|cafes|infusion|infusiones|terere|caldo|caldos|sopa|sopas|jugo|jugos|leche|gaseosa|gaseosas|limonada|bebida|bebidas|yogur bebible|licuado|licuados)( |$)/;
+/** ml por unidad dicha sin medida ("2 mates", "un té"): mate 100, lo demás 1 vaso o taza de 200. */
+const drinkUnitMl = (t: string) => (/^mates?( |$)/.test(t) ? 100 : 200);
+
+/** Preparación que pide la guía (procesamiento) contra la que dijo la persona. */
+function preparationVerdict(cond: string, said: string): { ok: boolean; bad?: string } | null {
+  const c = normalizeText(cond);
+  const t = normalizeText(said);
+  const needsDiscard = /(descart|tirar|tira|desech|cambi)[a-z ]{0,25}agua|agua[a-z ]{0,40}(descart|tira|desech)|doble hervor|segundo hervor|volver a hervir|hervir nuevamente/.test(c);
+  const needsBoil = needsDiscard || /herv/.test(c);
+  const needsPeel = /pelad|pelar|sin cascara/.test(c);
+  const needsSoak = /remoj/.test(c);
+  if (!needsBoil && !needsPeel && !needsSoak) return null;
+  const method = t.match(/al horno|hornead[oa]s?|asad[oa]s?|a la plancha|a la parrilla|al disco|frit[oa]s?|crud[oa]s?/)?.[0];
+  const unpeeled = /con (su )?cascaras?/.test(t);
+  if (needsBoil && method) return { ok: false, bad: method };
+  if (needsPeel && unpeeled) return { ok: false, bad: 'con cáscara' };
+  const saidDiscard = /(tirando|tirar|tire|descartando|descartar|cambiando|cambiar|desechando|desechar)( el| la)? (agua|caldo)|doble hervor|dos hervores|segundo hervor|doble coccion/.test(t);
+  const okBoil = !needsBoil || (needsDiscard ? saidDiscard : /herv/.test(t));
+  const okPeel = !needsPeel || /pelad|sin cascara/.test(t);
+  const okSoak = !needsSoak || /remoj/.test(t) || saidDiscard;
+  return { ok: okBoil && okPeel && okSoak };
+}
+
+export interface PhraseOptions {
+  /** Líquidos que ya lleva hoy (ml), para el tope del médico. */
+  fluidsMl?: number;
+}
+
+export function canEatPhrase(query: string, plan: NutritionistPlan, opts: PhraseOptions = {}): PhraseResult | null {
   const vocab = planVocabulary(plan);
+  const goal = fluidGoal(plan);
+  let fluids = opts.fluidsMl ?? 0;
   const parts = splitPhrase(query)
     .map((seg) => {
       // Errores de tipeo: "vanana" → "banana", "arros" → "arroz", "durazn" → "durazno".
       const fixed = correctWords(seg.text, vocab);
-      const p = phrasePart(fixed.fixes.length ? { text: fixed.text, ...(seg.amount ? { amount: seg.amount } : {}) } : seg, plan);
+      let text = fixed.fixes.length ? fixed.text : seg.text;
+      const notes: string[] = [];
+      // "pollo hervido sin sal": "sin sal" cumple la indicación; se busca "pollo" en la guía.
+      const plain = text.replace(BENIGN_WITHOUT, ' ').replace(/\s+/g, ' ').trim();
+      if (plain && plain !== text && canEat(text, plan)?.status === 'no-figura' && canEat(plain, plan) && canEat(plain, plan)!.status !== 'no-figura') {
+        text = plain;
+        notes.push('✅ Sin sal, azúcar ni grasa agregadas: bien.');
+      }
+      let p = phrasePart({ text, ...(text === seg.text && seg.label ? { label: seg.label } : {}), ...(seg.amount ? { amount: seg.amount } : {}) }, plan);
       if (!p) return null;
       const understood = fixed.fixes.length ? { understood: `Entendí: ${capitalize(fixed.text)} (escribiste '${seg.label ?? seg.text}')` } : {};
       const amt = parseAmount(seg.amount);
-      if (!amt) return { ...p, qty: 1, ...understood };
+      const t = normalizeText(text);
+
+      // Bebidas: el agua o el té no son "fuera de guía"; cuentan para el tope (o la meta) de líquidos del día.
+      if (DRINK_RE.test(t)) {
+        const ml = amt ? (amt.kind === 'ml' ? amt.value : amt.kind === 'g' ? amt.value : amt.value * (amt.each ?? drinkUnitMl(t))) : drinkUnitMl(t);
+        if (p.status === 'no-figura') {
+          const ok: SafetyResult = { status: 'permitido', title: 'Líquido permitido', details: [goal ? `Cuenta para tus líquidos del día (${goal.type === 'max' ? 'tope' : 'meta'} ${fmtNum(goal.ml)} ml).` : 'Cuenta para tus líquidos del día.'] };
+          p = { ...p, status: 'permitido', result: ok, indication: ok.details[0] };
+        }
+        const after = fluids + ml;
+        fluids = after;
+        const liquid = { ...p, liquidMl: ml, ...(amt ? { amount: amt.kind === 'g' ? `${fmtNum(ml)} ml` : amt.shown } : {}), qty: 1, extra: [...notes, ...p.extra], ...understood };
+        if (goal?.type === 'max' && p.status !== 'prohibido') {
+          const left = Math.max(0, goal.ml - (after - ml));
+          if (after > goal.ml) {
+            const why = `🚫 Pasaría tu tope de líquidos: son ${fmtNum(ml)} ml y te quedan ${fmtNum(left)} ml de ${fmtNum(goal.ml)} ml por día.`;
+            return { ...liquid, status: 'prohibido' as const, indication: why, result: { status: 'prohibido' as const, title: 'Supera tu tope de líquidos', details: [why, 'No lo tomes sin consultar a tu médico.'] } };
+          }
+          if (after >= goal.ml * 0.8) return { ...liquid, status: 'moderacion' as const, extra: [...liquid.extra, `⚠️ Con esto quedás cerca del tope: ${fmtNum(after)} de ${fmtNum(goal.ml)} ml.`] };
+        }
+        return liquid;
+      }
+
+      // Preparación: la guía pide hervir y tirar el agua, pelar, remojar… ¿lo que dijo cumple?
+      const prepVerdict = p.status === 'moderacion' || p.status === 'procesamiento' ? preparationVerdict(p.result.details.join(' '), [...(seg.prep ?? []), seg.text].join(' ')) : null;
+      if (prepVerdict && !prepVerdict.ok && prepVerdict.bad) {
+        const why = `Así no: ${prepVerdict.bad} no cumple lo que indica tu guía. ${p.result.details[0] ?? ''}`.trim();
+        p = { ...p, status: 'prohibido', indication: why, result: { status: 'prohibido', title: 'NO así como está preparado', details: [why, ...p.result.details.slice(1)] } };
+      } else if (prepVerdict?.ok && seg.prep?.length) notes.push('✅ Preparación correcta: cumple lo que indica tu guía.');
+
+      if (!amt) return { ...p, qty: 1, extra: [...notes, ...p.extra], ...understood };
       // La cantidad se separa ANTES de comparar con la guía y se muestra leída ("200 g", "4 unidades"), nunca cruda.
       const check = portionCheck(plan, p.text, amt);
-      const base = { ...p, amount: amt.shown, qty: check.qty, extra: [...check.notes, ...p.extra], ...understood };
+      const base = { ...p, amount: amt.shown, qty: check.qty, extra: [...check.notes, ...notes, ...p.extra], ...understood };
       if (!check.over || p.status === 'prohibido' || p.status === 'no-figura') return base;
       return {
         ...base,
@@ -678,7 +812,12 @@ export function canEatPhrase(query: string, plan: NutritionistPlan): PhraseResul
 /** Veredicto global de las partes: gana el peor (🔴 > 🟡 > 🟠 > 🟢). */
 export function phraseResultFrom(parts: PhrasePart[]): PhraseResult {
   const has = (...s: SafetyStatus[]) => parts.some((p) => s.includes(p.status));
-  if (has('prohibido')) return { status: 'prohibido', title: PHRASE_TITLES.prohibido, parts };
+  if (has('prohibido')) {
+    // Si todo lo que falla es lo mismo y no es un alimento a evitar (tope de líquidos, preparación), el título lo dice.
+    const titles = [...new Set(parts.filter((p) => p.status === 'prohibido').map((p) => p.result.title))];
+    const specific = titles.length === 1 && !['Limitar o evitar', 'Prohibido por indicación médica'].includes(titles[0]) ? titles[0] : null;
+    return { status: 'prohibido', title: specific ?? PHRASE_TITLES.prohibido, parts };
+  }
   if (has('no-figura')) return { status: 'no-figura', title: PHRASE_TITLES['no-figura'], parts };
   if (has('moderacion', 'procesamiento')) {
     // Sólo se pasa de la cantidad (lo demás está permitido): 🟡 "Excede la porción por comida".

@@ -48,7 +48,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       {children}
       {entry && (
         <div className="undo-banner" role="status" aria-live="polite" data-testid="undo-banner">
-          <p className="min-w-0 flex-1 break-words text-base font-semibold text-cream">{entry.label}</p>
+          <p className="min-w-[9rem] flex-1 text-base font-semibold text-cream">{entry.label}</p>
           <button type="button" disabled={busy} className="btn-primary min-h-[52px] shrink-0 px-3 text-base" onClick={() => void undo()}>
             ↩️ Me equivoqué, deshacer
           </button>

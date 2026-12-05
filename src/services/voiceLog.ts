@@ -2,7 +2,7 @@ import type { FluidKind, Medication, MedicationLog, NutritionistPlan, PlanDish, 
 import { normalizeText } from '../utils/foodSearch';
 import { amountQty, canEatPhrase, splitPhrase, type PhraseResult, type SafetyStatus } from './clinicalTools';
 import { checkPhraseForDay, dailyLimits, rubroOfGroup, type BalanceItem, type RubroId } from './dayBalance';
-import { guideLookup } from './foodGuide';
+import { fluidGoal, guideLookup } from './foodGuide';
 import { fuzzyMatchFood } from './fuzzyFood';
 import { daySchedule, toMin } from './medications';
 import { breakClauses, findLiquidMl } from '../utils/dictation';
@@ -46,7 +46,7 @@ export function questionFood(text: string): string {
     .replace(/,/g, ' ')
     .replace(/\b(che|decime|a ver|hoy|ahora|esta noche|manana|mi (mama|papa|abuela|abuelo)|la abuela|el abuelo|el paciente|la paciente)\b/g, ' ')
     .replace(/\b(se puede|puedo|puede|podra|podria|podre|esta permitido|esta bien|es bueno|hace mal|le hace mal|me hace mal|tiene que|debe|que cantidad de|que cantidad|cuanto|cuanta|cuantos|cuantas)\b/g, ' ')
-    .replace(/\b(comer|tomar|merendar|desayunar|almorzar|cenar|le|me|yo|ella|el|la|lo|los|las|de|del|si|no|un poco de)\b/g, ' ')
+    .replace(/\b(comer|tomar|merendar|desayunar|almorzar|cenar|le|me|yo|ella|el|la|lo|los|las|de|del|si|no|un poco mas de|un poco de|mas|otro|otra|otros|otras)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -85,9 +85,49 @@ function planGrams(plan: NutritionistPlan, food: string): number | undefined {
  * Responde una pregunta: semáforo de cada alimento + la cantidad que indica el médico + cuánto le queda hoy, cruzado
  * con lo ya registrado. No registra nada.
  */
-export function answerQuestion(text: string, plan: NutritionistPlan, today: BalanceItem[]): { result: PhraseResult; answers: QuestionAnswer[]; speech: string } | null {
+/** "¿Cuánta agua me queda?", "¿Cuánto líquido puedo tomar todavía?", "¿Cuánto me falta tomar?". */
+const FLUID_LEFT_RE = /\b(cuant[oa]s?|que cantidad)\b.*\b(agua|liquidos?|tomar|vasos?)\b.*\b(queda|quedan|resta|falta|faltan|todavia|mas|hoy|por dia|al dia)\b|\b(agua|liquidos?)\b.*\b(me|le) (queda|quedan|falta|faltan)\b/;
+
+export function isFluidLeftQuestion(text: string): boolean {
+  return FLUID_LEFT_RE.test(plain(text));
+}
+
+/** Cuánto líquido le queda hoy según la indicación (tope o mínimo) y lo que ya anotó. */
+export function fluidLeftAnswer(plan: NutritionistPlan, fluidsMl: number): { result: PhraseResult; answers: QuestionAnswer[]; speech: string } {
+  const goal = fluidGoal(plan);
+  const had = Math.max(0, Math.round(fluidsMl));
+  let status: SafetyStatus = 'permitido';
+  let portion = 'Tu indicación no pone un número de líquidos por día: consultalo con tu médico.';
+  let todayText = `Hoy llevás ${thousandsMl(had)} anotados.`;
+  const warnings: string[] = [];
+  if (goal?.type === 'max') {
+    portion = `Tope de ${thousandsMl(goal.ml)} por día (cuenta agua, mate, té, infusiones, caldos y sopas)`;
+    const left = goal.ml - had;
+    if (left <= 0) {
+      status = 'prohibido';
+      todayText = left === 0 ? `Hoy llevás ${thousandsMl(had)}: ya llegaste a tu tope. No tomes más líquido hoy.` : `Hoy llevás ${thousandsMl(had)}: te pasaste ${thousandsMl(-left)} del tope. No tomes más líquido hoy.`;
+      warnings.push('⚠️ Si tenés mucha sed, consultalo con tu médico.');
+    } else {
+      status = left <= goal.ml * 0.2 ? 'moderacion' : 'permitido';
+      todayText = `Hoy llevás ${thousandsMl(had)}: te quedan ${thousandsMl(left)} para el resto del día.`;
+      if (status === 'moderacion') warnings.push('⚠️ Estás cerca del tope: repartí lo que queda en tragos chicos.');
+    }
+  } else if (goal?.type === 'min') {
+    portion = `Mínimo de ${thousandsMl(goal.ml)} por día`;
+    const left = goal.ml - had;
+    todayText = left > 0 ? `Hoy llevás ${thousandsMl(had)}: te faltan ${thousandsMl(left)} para llegar al mínimo.` : `Hoy llevás ${thousandsMl(had)}: ya cumpliste el mínimo.`;
+  }
+  const title = status === 'prohibido' ? 'Ya no te quedan líquidos por hoy' : status === 'moderacion' ? 'Te queda poco líquido por hoy' : 'Líquidos de hoy';
+  const result: PhraseResult = { status, title, parts: [{ text: 'líquidos', label: 'Líquidos', status, indication: portion, extra: [], result: { status, title, details: [] }, qty: 1 }] };
+  const answers: QuestionAnswer[] = [{ label: 'Líquidos', status, portion, today: todayText, warnings }];
+  const speech = [portion + '.', todayText, ...warnings.map((w) => w.replace('⚠️ ', ''))].join(' ');
+  return { result, answers, speech };
+}
+
+export function answerQuestion(text: string, plan: NutritionistPlan, today: BalanceItem[], opts: { fluidsMl?: number } = {}): { result: PhraseResult; answers: QuestionAnswer[]; speech: string } | null {
+  if (isFluidLeftQuestion(text) && (fluidGoal(plan) || opts.fluidsMl != null)) return fluidLeftAnswer(plan, opts.fluidsMl ?? 0);
   const food = questionFood(text);
-  const result = checkPhraseForDay(food, plan, today);
+  const result = checkPhraseForDay(food, plan, today, { fluidsMl: opts.fluidsMl });
   if (!result) return null;
   const limits = dailyLimits(plan);
   const registered = today.filter((i) => i.eaten);
@@ -97,7 +137,8 @@ export function answerQuestion(text: string, plan: NutritionistPlan, today: Bala
     const l = rid ? limits.get(rid) : undefined;
     const hit = plan.foodGuide?.length ? guideLookup(plan, p.text, group) : null;
     const bits: string[] = [];
-    if (p.status === 'prohibido') bits.push('No recomendado: tu guía indica evitarlo');
+    // El "no" dice el motivo real cuando es por el tope de líquidos o por la preparación, no sólo "evitarlo".
+    if (p.status === 'prohibido') bits.push(/^(🚫|Así no)/.test(p.indication) ? p.indication.replace(/^🚫\s*/, '').replace(/\.$/, '') : 'No recomendado: tu guía indica evitarlo');
     else if (p.status === 'no-figura') bits.push('No figura en la guía: consultá al médico antes de sumarlo');
     else {
       if ((group === 'proteina' || group === 'legumbre') && plan.proteinPortion) bits.push(capitalize(plan.proteinPortion.replace(/\.$/, '')));
@@ -122,6 +163,10 @@ export function answerQuestion(text: string, plan: NutritionistPlan, today: Bala
             ? `Ya registraste ${porc(count)} de ${name} hoy (${list}): te ${rest === 1 ? 'queda 1 porción' : `quedan ${porc(rest)}`}.`
             : `Ya registraste ${porc(count)} de ${name} hoy (${list}): ya cubriste tu porción diaria.`;
     } else if (p.status !== 'prohibido' && p.status !== 'no-figura') todayText = 'Tu guía no pone un tope diario con número para esto.';
+    if (p.liquidMl != null && opts.fluidsMl != null) {
+      const goal = fluidGoal(plan);
+      if (goal?.type === 'max') todayText = goal.ml - opts.fluidsMl > 0 ? `Hoy llevás ${thousandsMl(opts.fluidsMl)} de líquidos: te quedan ${thousandsMl(goal.ml - opts.fluidsMl)}.` : `Hoy llevás ${thousandsMl(opts.fluidsMl)} de líquidos: ya llegaste a tu tope.`;
+    }
     const warnings = p.extra.filter((x) => x.startsWith('⚠️'));
     return { label: p.label, status: p.status, portion: bits.join(' · '), today: todayText, warnings };
   });
@@ -252,7 +297,40 @@ function matchMedication(item: string, meds: Medication[]): Medication | null {
 }
 
 /** Toma que se marca: la pendiente más cercana a la hora actual (o la más cercana si ya estaban todas). */
-function medTime(m: Medication, ctx: VoiceContext): string {
+/**
+ * Hora que nombró al decir qué toma fue ("la de las 12", "a las 8 de la noche", "la del mediodía"), en minutos; si dijo
+ * sólo la hora sin "de la mañana/tarde/noche" ("las 8"), vale tanto 8:00 como 20:00 y se elige la que exista.
+ */
+export function medHourHints(said: string): number[] {
+  const t = plain(said);
+  const PERIOD: [RegExp, number][] = [
+    [/\b(mediodia|almuerzo)\b/, 12 * 60],
+    [/\b(manana|desayuno|ayunas?|levantarme|levanto)\b/, 8 * 60],
+    [/\b(tarde|merienda)\b/, 17 * 60],
+    [/\b(noche|cena|acostarme|dormir)\b/, 21 * 60],
+  ];
+  const period = PERIOD.find(([re]) => re.test(t))?.[1] ?? null;
+  const h = t.match(/\b(?:las?|a la|de la)\s+(\d{1,2})(?:(?:[:.]|\s?y\s?)(\d{1,2}|media|cuarto))?\b/) ?? t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(?:hs?|horas?)\b/);
+  if (h) {
+    const hour = Number(h[1]);
+    if (hour > 24) return period != null ? [period] : [];
+    const min = h[2] === 'media' ? 30 : h[2] === 'cuarto' ? 15 : h[2] ? Number(h[2]) : 0;
+    const base = (hour % 24) * 60 + min;
+    if (hour >= 13 || hour === 0) return [base];
+    if (period != null) return [period >= 17 * 60 && hour < 12 ? base + 12 * 60 : period === 12 * 60 && hour < 6 ? base + 12 * 60 : base];
+    return hour === 12 ? [base] : [base, base + 12 * 60];
+  }
+  return period != null ? [period] : [];
+}
+
+function medTime(m: Medication, ctx: VoiceContext, said?: string): string {
+  const hints = said ? medHourHints(said) : [];
+  if (hints.length && m.times.length) {
+    const dist = (time: string) => Math.min(...hints.map((h) => Math.abs(toMin(time) - h)));
+    const best = [...m.times].sort((a, b) => dist(a) - dist(b))[0];
+    // Dijo una hora que no está en sus horarios: se toma la más cercana sólo si está a menos de 3 h.
+    if (dist(best) <= 180) return best;
+  }
   const now = toMin(ctx.now);
   const sched = daySchedule([m], ctx.medLogs ?? [], ctx.date, now, ctx.date);
   const pending = sched.filter((s) => s.status === 'pendiente');
@@ -268,6 +346,9 @@ function medTime(m: Medication, ctx: VoiceContext): string {
  * Separa lo dicho en comidas (cada una en su comida del día), líquidos (en ml) y remedios tomados. Entiende 1ra y 3ra
  * persona ("desayuné" / "desayunó"), con o sin tildes, y varias comidas en una misma frase.
  */
+/** Frases de estado o síntoma, que nunca son comida. */
+const STATE_RE = /^(?:me |le |se |la |lo |nos )?(?:siento|siente|senti|sintio|sentia|duele|duelen|dolio|dolieron|estoy|esta|estuve|estuvo|ando|anda|tengo|tiene|tuve|tuvo|quede|quedo)\b|^(?:muy |re |medio |un poco )?(?:cansad[oa]s?|maread[oa]s?|agotad[oa]s?|decaid[oa]s?|debil|hinchad[oa]s?|con nauseas?|con fiebre|mal|bien|regular|mejor|peor)$/;
+
 export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): VoiceLog {
   // Dictado sin comas: "desayunó té con galletitas tomó la pastilla" → cláusulas separadas antes de cada verbo.
   const t = ` ${breakClauses(plain(text))} `;
@@ -292,11 +373,13 @@ export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): Voice
       .map((x) => x.trim().replace(LEAD, '').replace(/^(de|del|el|la|un|una)\s+(?=\w)/, (w) => (/^(un|una)\s/.test(w) ? w : '')).trim())
       .filter((x) => x.length >= 2 && !/^(hoy|y|nada|algo)$/.test(x));
     for (const item of items) {
+      // "me siento mareada", "me duele el pecho", "estoy cansada": cómo está, no una comida (el aviso lo da la hoja).
+      if (STATE_RE.test(item)) continue;
       const med = matchMedication(item, ctx.meds);
       if (med || MED_WORDS.test(item)) {
         const pick = med ?? (ctx.meds.filter((m) => m.active && m.id != null).length === 1 ? ctx.meds.find((m) => m.active && m.id != null)! : null);
         if (pick) {
-          if (!out.meds.some((x) => x.medicationId === pick.id)) out.meds.push({ medicationId: pick.id!, name: pick.name, time: medTime(pick, ctx) });
+          if (!out.meds.some((x) => x.medicationId === pick.id)) out.meds.push({ medicationId: pick.id!, name: pick.name, time: medTime(pick, ctx, item) });
         } else out.notes.push(`No entendí qué remedio: "${item}". Marcalo en Medicación de hoy.`);
         continue;
       }
@@ -324,6 +407,36 @@ export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): Voice
 
 /** Total de ml de los líquidos dichos. */
 export const voiceLiquidsMl = (log: VoiceLog) => log.liquids.reduce((a, l) => a + l.ml, 0);
+
+export interface LiquidVerdict {
+  status: SafetyStatus;
+  /** Aviso del tope o del mínimo de líquidos (vacío si no corresponde). */
+  warning: string;
+}
+
+/**
+ * Semáforo de cada líquido dicho contra el tope diario de la indicación, sumando en orden a lo que ya tomó hoy: el que
+ * lo pasa queda en rojo y el que deja al 80 % o más, en amarillo. Con mínimo (o sin indicación) no se frena nada.
+ */
+export function liquidCapVerdicts(liquids: Pick<VoiceLiquid, 'ml' | 'status'>[], fluidsMl: number, plan: NutritionistPlan): LiquidVerdict[] {
+  const goal = fluidGoal(plan);
+  let acc = Math.max(0, fluidsMl);
+  return liquids.map((l) => {
+    acc += l.ml;
+    if (l.status === 'prohibido') return { status: 'prohibido', warning: '' };
+    if (!goal || goal.type !== 'max') return { status: l.status, warning: '' };
+    const cap = goal.ml;
+    if (acc > cap) {
+      const before = acc - l.ml;
+      const left = Math.max(0, cap - before);
+      return { status: 'prohibido', warning: `🚫 Pasaría tu tope de líquidos: quedarías en ${thousandsMl(acc)} de ${thousandsMl(cap)} por día (${left ? `te quedaban ${thousandsMl(left)}` : 'ya habías llegado al tope'}).` };
+    }
+    if (acc >= cap * 0.8) return { status: 'moderacion', warning: `⚠️ Con esto quedás en ${thousandsMl(acc)} de ${thousandsMl(cap)}: te quedan ${thousandsMl(cap - acc)} para el resto del día.` };
+    return { status: l.status, warning: '' };
+  });
+}
+
+const thousandsMl = (ml: number) => `${Math.round(ml).toLocaleString('es-AR')} ml`;
 
 export { amountQty };
 
@@ -356,14 +469,14 @@ export function voiceLogFromSemantic(sp: SemanticParse, ctx: VoiceContext): Voic
     const bev = plain(l.name);
     const drink = DRINKS.find(([re]) => re.test(bev));
     const status: SafetyStatus = canEatPhrase(bev, ctx.plan)?.status === 'prohibido' ? 'prohibido' : 'permitido';
-    out.liquids.push({ text: capitalize(`${l.name} · ${l.ml} ml`), ml: l.ml, kind: drink?.[1] ?? 'agua', status });
+    out.liquids.push({ text: capitalize(l.name), ml: l.ml, kind: drink?.[1] ?? 'agua', status });
   }
   const active = ctx.meds.filter((m) => m.active && m.id != null);
   for (const md of sp.medications) {
     if (!md.taken) continue;
     const pick = matchMedication(md.spokenName, ctx.meds) ?? (active.length === 1 ? active[0] : null);
     if (pick) {
-      if (!out.meds.some((x) => x.medicationId === pick.id)) out.meds.push({ medicationId: pick.id!, name: pick.name, time: medTime(pick, ctx) });
+      if (!out.meds.some((x) => x.medicationId === pick.id)) out.meds.push({ medicationId: pick.id!, name: pick.name, time: medTime(pick, ctx, `${md.spokenName} ${md.timeContext ?? ''}`) });
     } else out.unnamedMeds!.push(md.timeContext ? `${md.spokenName} (${md.timeContext})` : md.spokenName); // se elige en la tarjeta o queda "Medicación tomada"
   }
   out.mood = sp.moodAndSymptoms ? moodFromSemantic(sp.moodAndSymptoms) : null;
@@ -371,6 +484,6 @@ export function voiceLogFromSemantic(sp: SemanticParse, ctx: VoiceContext): Voic
 }
 
 /** Elige la toma que corresponde de un remedio (para el selector "¿Cuál tomó?"). */
-export function voiceMedFor(m: Medication, ctx: VoiceContext): VoiceMed {
-  return { medicationId: m.id!, name: m.name, time: medTime(m, ctx) };
+export function voiceMedFor(m: Medication, ctx: VoiceContext, said?: string): VoiceMed {
+  return { medicationId: m.id!, name: m.name, time: medTime(m, ctx, said) };
 }

@@ -85,8 +85,8 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan, t
 
 /** El semáforo de Hoy cruza la pregunta con lo ya registrado hoy (cupo diario). */
 function TodaySafetyCheck({ plan, date }: { plan: NutritionistPlan; date: string }) {
-  const { items } = useTodayItems(plan, date);
-  return <SafetyCheckCard plan={plan} today={items} />;
+  const { items, fluidsMl } = useTodayItems(plan, date);
+  return <SafetyCheckCard plan={plan} today={items} fluidsMl={fluidsMl} />;
 }
 
 /** "Lo que toca ahora": el remedio atrasado o la próxima comida, con la acción en un toque. */

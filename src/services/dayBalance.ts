@@ -250,8 +250,17 @@ export function dayBalance(plan: NutritionistPlan, items: BalanceItem[], opts: {
       count: ml,
       limit: goal.ml,
       level,
-      message: goal.type === 'min' ? (ml >= goal.ml ? `Llegaste al mínimo (${goal.ml} ml).` : `${ml} de ${goal.ml} ml mínimo · te faltan ${goal.ml - ml} ml.`) : `${ml} de ${goal.ml} ml máximo.`,
-      causes: [],
+      message:
+        goal.type === 'min'
+          ? ml >= goal.ml
+            ? `Llegaste al mínimo (${mlAR(goal.ml)}).`
+            : `${mlAR(ml)} de ${mlAR(goal.ml)} mínimo · te faltan ${mlAR(goal.ml - ml)}.`
+          : ml > goal.ml
+            ? `${mlAR(ml)} de ${mlAR(goal.ml)} máximo · te pasaste ${mlAR(ml - goal.ml)}.`
+            : ml === goal.ml
+              ? `${mlAR(ml)} de ${mlAR(goal.ml)} máximo · llegaste al tope.`
+              : `${mlAR(ml)} de ${mlAR(goal.ml)} máximo · te quedan ${mlAR(goal.ml - ml)}.`,
+      causes: goal.type === 'max' && ml > goal.ml ? [`líquidos: ${mlAR(ml)} de ${mlAR(goal.ml)}`] : [],
       basis: `indicación: ${goal.type === 'min' ? 'mínimo' : 'máximo'} ${goal.ml} ml por día`,
     });
   }
@@ -261,11 +270,13 @@ export function dayBalance(plan: NutritionistPlan, items: BalanceItem[], opts: {
   if (off.length) rubros.push({ id: 'fuera-guia', label: LABELS['fuera-guia'], count: off.length, level: 'off-guide', message: `No figuran en la hoja del médico: ${off.map((i) => i.name).join(', ')}.`, causes: off.map(cause) });
 
   const over = rubros.filter((r) => r.level === 'over');
-  const full = rubros.filter((r) => r.level === 'full' && r.limit != null);
+  const full = rubros.filter((r) => r.level === 'full' && r.limit != null && r.id !== 'liquidos');
+  const nearFluids = rubros.find((r) => r.id === 'liquidos' && r.level === 'full');
   if (over.length)
     return { status: 'exceso', title: `⚠️ Atención: la suma de las comidas de hoy supera el límite diario de ${joinY(over.map((r) => r.label.toLowerCase()))} indicado por el médico (${over.flatMap((r) => r.causes).join('; ')}).`, rubros };
   if (off.length) return { status: 'fuera-guia', title: `Hay alimentos que no figuran en la hoja del médico (${off.map((i) => i.name).join(', ')}). Quedan registrados en tu historial del día.`, rubros };
-  if (full.length) return { status: 'limite', title: `Ya cubriste tu cupo diario de ${joinY(full.map((r) => r.label.toLowerCase()))}. Si agregás otra porción hoy, vas a superar lo indicado.`, rubros };
+  if (full.length) return { status: 'limite', title: `Ya cubriste tu cupo diario de ${joinY(full.map((r) => r.label.toLowerCase()))}. Si agregás otra porción hoy, vas a superar lo indicado.${nearFluids ? ` Líquidos: ${nearFluids.message}` : ''}`, rubros };
+  if (nearFluids) return { status: 'limite', title: `Estás cerca de tu tope de líquidos: ${nearFluids.message} Repartí lo que queda en el resto del día.`, rubros };
   return { status: 'dentro', title: 'Con estas comidas no superás ningún límite del día recetado por el médico.', rubros };
 }
 
@@ -276,8 +287,8 @@ export const balanceIssues = (b: DayBalance) => b.rubros.filter((r) => r.level =
  * "¿Puede comer esto?" contra lo ya registrado hoy: cantidad por vez y por día de la guía, y si con esto se pasa del
  * cupo diario ("ya comiste pollo en el desayuno").
  */
-export function checkPhraseForDay(query: string, plan: NutritionistPlan, today: BalanceItem[]): PhraseResult | null {
-  const r = canEatPhrase(query, plan);
+export function checkPhraseForDay(query: string, plan: NutritionistPlan, today: BalanceItem[], opts: { fluidsMl?: number } = {}): PhraseResult | null {
+  const r = canEatPhrase(query, plan, opts);
   if (!r) return null;
   const limits = dailyLimits(plan);
   const registered = today.filter((i) => i.eaten);
@@ -288,7 +299,7 @@ export function checkPhraseForDay(query: string, plan: NutritionistPlan, today: 
     if (!rid || !l) return p;
     const extra = [...p.extra];
     let warn = false;
-    if (l.perServing != null && p.qty > l.perServing && !p.overPortion) {
+    if (l.perServing != null && p.qty > l.perServing) {
       extra.push(`⚠️ Tu guía indica hasta ${fmtQty(l.perServing)} por vez: ${fmtQty(p.qty)} es más de lo indicado.`);
       warn = true;
     }
@@ -337,4 +348,8 @@ export function balanceHistory(plan: NutritionistPlan, planDays: PlanDay[], extr
     out.push({ date, status: b.status, issues: balanceIssues(b) });
   }
   return out;
+}
+
+function mlAR(ml: number): string {
+  return `${Math.round(ml).toLocaleString('es-AR')} ml`;
 }

@@ -8,9 +8,10 @@ import { balanceIssues, checkPhraseForDay, dayBalance, dayItems, type BalanceIte
 import { COMMON_FOODS } from '../../services/fuzzyFood';
 import { setMedicationStatus } from '../../services/medications';
 import { effectiveMeals } from '../../services/planGenerator';
-import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, voiceLogFromSemantic, voiceMedFor, type VoiceLog } from '../../services/voiceLog';
+import { answerQuestion, isQuestion, liquidCapVerdicts, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, voiceLogFromSemantic, voiceMedFor, type VoiceLog } from '../../services/voiceLog';
 import { moodSummary } from '../../utils/llmGrounding';
 import { EnginePill, fallbackLabel } from '../layout/EnginePill';
+import { urgentHealthReply } from '../../services/localAssistantEngine';
 import { audioRecordingSupported, canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import type { ParsedMood } from '../../utils/fullDayParser';
 import { requestSemanticParse } from '../../services/parseLogClient';
@@ -338,7 +339,7 @@ const toEditable = (log: VoiceLog): EditableLog => {
 /** Hoja de voz/texto: escucha, entiende y muestra tarjetas para confirmar; si es una pregunta, responde sin guardar. */
 export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: NutritionistPlan; date: string; voice: boolean; onClose: () => void }) {
   const rec = useSpeechRecognition();
-  const { items, dishes } = useTodayItems(plan, date);
+  const { items, dishes, fluidsMl } = useTodayItems(plan, date);
   const meds = useLiveQuery(() => db.medications.toArray(), []);
   const medLogs = useLiveQuery(() => db.medicationLogs.where('date').equals(date).toArray(), [date]);
   const offer = useUndo();
@@ -407,14 +408,27 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const text = rec.text;
-  const question = !asLog && !!text.trim() && isQuestion(text);
-  const answer = useMemo(() => (question && !listening && !thinking ? answerQuestion(text, plan, items) : null), [question, listening, thinking, text, plan, items]);
+  // Lo urgente va antes que cualquier semáforo: "me duele el pecho" → 107; "¿tomo dos juntas?" → no; "estoy mareada" → consejo.
+  const health = useMemo(
+    () => (!listening && !thinking && text.trim() ? urgentHealthReply(text, { mode: 'prescribed', plan, fluidsMl, hasMeds: !!meds?.some((m) => m.active) }) : null),
+    [listening, thinking, text, plan, fluidsMl, meds],
+  );
+  const question = !asLog && !health && !!text.trim() && isQuestion(text);
+  const answer = useMemo(() => (question && !listening && !thinking ? answerQuestion(text, plan, items, { fluidsMl }) : null), [question, listening, thinking, text, plan, items, fluidsMl]);
 
   const understand = async (src = text, forceLog = false) => {
     if (!src.trim() || thinking) return;
     if (!forceLog && isQuestion(src)) {
       setLog(null);
       return;
+    }
+    // "Me duele el pecho" / "estoy mareada" sin nada para registrar: sólo el aviso.
+    if (!forceLog && urgentHealthReply(src, { mode: 'prescribed', plan, fluidsMl, hasMeds: false })) {
+      const local = parseDailyVoiceOrTextLog(src, vctxNow());
+      if (!local.foods.length && !local.liquids.length && !local.meds.length) {
+        setLog(null);
+        return;
+      }
     }
     const vctx = vctxNow();
     // Nivel 1: comprensión semántica (Gemini). Nivel 2 (offline) SÓLO sin conexión, con error de red/HTTP o si el
@@ -440,7 +454,9 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
       return r;
     });
   }, [log, items, plan, date]);
-  const hasRed = foodVerdicts.some((r) => r?.status === 'prohibido') || !!log?.liquids.some((l) => l.status === 'prohibido');
+  // Cada líquido contra el tope del día, sumando lo ya anotado (agua + líquidos de los platos) y los anteriores de la lista.
+  const liquidVerdicts = useMemo(() => liquidCapVerdicts(log?.liquids ?? [], fluidsMl, plan), [log, fluidsMl, plan]);
+  const hasRed = foodVerdicts.some((r) => r?.status === 'prohibido') || liquidVerdicts.some((v) => v.status === 'prohibido');
   const empty = !log || (!log.foods.length && !log.liquids.length && !log.meds.length && !log.mood && !log.unnamedMeds.length);
 
   const saveAll = async () => {
@@ -565,6 +581,16 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
           </button>
         )}
 
+        {health && (
+          <div role="alert" data-testid="health-reply" className={`space-y-2 rounded-xl border-2 px-3 py-3 text-base font-semibold text-cream ${health.light === 'rojo' ? 'border-red-400 bg-red-500/15' : 'border-amber-300 bg-amber-400/15'}`}>
+            <p className="break-words">{health.text}</p>
+            {canSpeak() && (
+              <button type="button" className="btn-secondary min-h-[52px] w-full" onClick={() => speak(health.text.replace(/^[🚨🔴🟡]\s*/u, ''))}>
+                🔊 Escuchar
+              </button>
+            )}
+          </div>
+        )}
         {answer && (
           <div className="space-y-2" data-testid="voice-answer">
             <PhraseResultView result={answer.result} />
@@ -651,16 +677,22 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
             {log.liquids.length > 0 && (
               <section aria-label="Líquidos" className="space-y-2">
                 <h3 className="text-lg font-bold text-cream">💧 Líquidos</h3>
-                {log.liquids.map((l) => (
-                  <div key={l.key} data-liquid-status={l.status} className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 ${SAFETY_STYLE[l.status].box}`}>
-                    <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
-                      {SAFETY_STYLE[l.status].emoji} {l.text} · {l.ml} ml
-                    </p>
+                {log.liquids.map((l, i) => {
+                  const v = liquidVerdicts[i] ?? { status: l.status, warning: '' };
+                  return (
+                  <div key={l.key} data-liquid-status={v.status} className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 ${SAFETY_STYLE[v.status].box}`}>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-base font-bold text-cream">
+                        {SAFETY_STYLE[v.status].emoji} {l.text} · {l.ml.toLocaleString('es-AR')} ml
+                      </p>
+                      {v.warning && <p className="mt-1 break-words text-base text-cream" data-testid="liquid-warning">{v.warning}</p>}
+                    </div>
                     <button type="button" aria-label={`Quitar ${l.text}`} className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, liquids: log.liquids.filter((x) => x.key !== l.key) })}>
                       <X size={22} />
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </section>
             )}
             {log.meds.length > 0 && (
@@ -699,7 +731,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                         type="button"
                         className="chip chip-off min-h-[52px] max-w-full whitespace-normal break-words text-left"
                         onClick={() => {
-                          const vm = voiceMedFor(m, { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes });
+                          const vm = voiceMedFor(m, { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes }, log.unnamedMeds[0]);
                           setLog({ ...log, meds: [...log.meds, { ...vm, key: Date.now() }], unnamedMeds: log.unnamedMeds.slice(1) });
                         }}
                       >
