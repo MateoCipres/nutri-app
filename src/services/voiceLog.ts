@@ -6,7 +6,9 @@ import { guideLookup } from './foodGuide';
 import { fuzzyMatchFood } from './fuzzyFood';
 import { daySchedule, toMin } from './medications';
 import { breakClauses, findLiquidMl } from '../utils/dictation';
-import type { LlmParse } from '../../api/parse-log';
+import type { SemanticParse } from '../../api/parse-log';
+import type { ParsedMood } from '../utils/fullDayParser';
+import { moodFromSemantic } from '../utils/llmGrounding';
 import { capitalize, classifyGroup, isGenericLabel, isPlaceholder } from './planGenerator';
 
 /**
@@ -169,6 +171,11 @@ export interface VoiceLog {
   meds: VoiceMed[];
   /** Lo que no se pudo entender (se muestra para que lo corrijan). */
   notes: string[];
+  /** v12.2 (IA): cómo dice que está ("se siente más o menos"), para el registro de bienestar. */
+  mood?: ParsedMood | null;
+  /** v12.2 (IA): dijo que tomó un remedio sin nombrarlo y hay varios cargados: se elige en la tarjeta. */
+  unnamedMeds?: string[];
+  engine?: 'ia' | 'local';
 }
 
 export interface VoiceContext {
@@ -323,35 +330,46 @@ export { amountQty };
 // Nivel 1 (IA del servidor) → misma tarjeta clínica
 // ---------------------------------------------------------------------------
 
-const MOMENT_KIND: Record<string, MealKind | null> = { Desayuno: 'desayuno', Colación: 'colacion', Almuerzo: 'almuerzo', Merienda: 'merienda', Cena: 'cena', Snack: null };
+const SLOT_KIND: Record<string, MealKind | null> = { desayuno: 'desayuno', almuerzo: 'almuerzo', merienda: 'merienda', cena: 'cena', snack: 'colacion' };
 
 /**
- * Convierte lo que estructuró el LLM (/api/parse-log) en el mismo VoiceLog que arma el parser offline: así el
- * semáforo de la guía, el balance del día y los topes de líquidos se aplican igual, sin confiar en el modelo.
+ * Convierte lo que entendió la IA (/api/parse-log) en el mismo VoiceLog que arma el parser offline: la comprensión es
+ * de la IA (no se re-interpreta), pero cada alimento y cada componente pasa por el semáforo de la guía del médico, el
+ * balance del día y los topes de líquidos. Nada se recomienda ni se agrega.
  */
-export function voiceLogFromLlm(llm: LlmParse, ctx: VoiceContext): VoiceLog {
-  const out: VoiceLog = { foods: [], liquids: [], meds: [], notes: [] };
+export function voiceLogFromSemantic(sp: SemanticParse, ctx: VoiceContext): VoiceLog {
+  const out: VoiceLog = { foods: [], liquids: [], meds: [], notes: [], mood: null, unnamedMeds: [], engine: 'ia' };
   const fallback = nearestPendingMeal(ctx);
-  for (const m of llm.meals) {
+  const hasSnack = ctx.meals.some((m) => m.id === 'colacion' || /colaci/i.test(m.label));
+  for (const m of sp.meals) {
     if (!(m.quantity > 0)) continue;
-    const kind = MOMENT_KIND[m.moment] ?? null;
-    const meal = kind ? mealFor(kind, ctx.meals) : fallback;
+    const kind = SLOT_KIND[m.slot] ?? null;
+    const meal = kind && (kind !== 'colacion' || hasSnack) ? mealFor(kind, ctx.meals) : fallback;
     const qty = m.quantity === 1 ? '' : `${String(m.quantity).replace('.', ',')} `;
-    const unit = m.unit === 'g' || m.unit === 'ml' ? `${m.unit} de ` : m.unit === 'feta' ? `fetas de ` : m.unit === 'pedacito' ? `pedacitos de ` : '';
-    out.foods.push({ ...meal, text: `${qty}${unit}${m.query}`.trim() });
+    // Base + todos sus componentes con "con": el semáforo evalúa cada uno contra la guía.
+    const comps = m.components.map((c) => c.query);
+    const text = `${qty}${m.baseFoodQuery}${comps.length ? ` con ${comps.join(', ')}` : ''}`.trim();
+    out.foods.push({ ...meal, text });
   }
-  for (const l of llm.liquids) {
-    const bev = plain(l.beverage);
+  for (const l of sp.liquids) {
+    const bev = plain(l.name);
     const drink = DRINKS.find(([re]) => re.test(bev));
     const status: SafetyStatus = canEatPhrase(bev, ctx.plan)?.status === 'prohibido' ? 'prohibido' : 'permitido';
-    out.liquids.push({ text: capitalize(`${l.beverage} · ${l.totalMl} ml`), ml: l.totalMl, kind: drink?.[1] ?? 'agua', status });
+    out.liquids.push({ text: capitalize(`${l.name} · ${l.ml} ml`), ml: l.ml, kind: drink?.[1] ?? 'agua', status });
   }
   const active = ctx.meds.filter((m) => m.active && m.id != null);
-  for (const name of llm.medications) {
-    const pick = matchMedication(name, ctx.meds) ?? (active.length === 1 ? active[0] : null);
+  for (const md of sp.medications) {
+    if (!md.taken) continue;
+    const pick = matchMedication(md.spokenName, ctx.meds) ?? (active.length === 1 ? active[0] : null);
     if (pick) {
       if (!out.meds.some((x) => x.medicationId === pick.id)) out.meds.push({ medicationId: pick.id!, name: pick.name, time: medTime(pick, ctx) });
-    } else out.notes.push(`No entendí qué remedio: "${name}". Marcalo en Medicación de hoy.`);
+    } else out.unnamedMeds!.push(md.timeContext ? `${md.spokenName} (${md.timeContext})` : md.spokenName); // se elige en la tarjeta o queda "Medicación tomada"
   }
+  out.mood = sp.moodAndSymptoms ? moodFromSemantic(sp.moodAndSymptoms) : null;
   return out;
+}
+
+/** Elige la toma que corresponde de un remedio (para el selector "¿Cuál tomó?"). */
+export function voiceMedFor(m: Medication, ctx: VoiceContext): VoiceMed {
+  return { medicationId: m.id!, name: m.name, time: medTime(m, ctx) };
 }

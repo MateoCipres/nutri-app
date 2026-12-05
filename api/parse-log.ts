@@ -3,8 +3,10 @@
  *
  * - El LLM SÓLO estructura la frase (qué, cuánto, cuándo). Las calorías y macros NO salen del modelo: el cliente
  *   "aterriza" cada ítem contra su base local de +1.500 alimentos, los combos guardados y las reglas médicas.
- * - Lee la clave SÓLO del servidor: process.env.GROQ_API_KEY (llama-3.3-70b-versatile, JSON mode) o
- *   process.env.GEMINI_API_KEY (gemini-2.5-flash, responseMimeType JSON). Nunca VITE_*: no llega al bundle.
+ * - Comprensión semántica (no reglas palabra por palabra): relato en 1ra/3ra persona, correcciones, artefactos del
+ *   dictado ("barra" = "/"), platos compuestos con sus componentes, remedios aunque no se nombren, ánimo y síntomas.
+ * - Lee la clave SÓLO del servidor: process.env.GEMINI_API_KEY (gemini-2.5-flash, JSON con responseSchema) y, de
+ *   respaldo, process.env.GROQ_API_KEY (llama-3.3-70b-versatile, JSON mode). Nunca VITE_*: no llega al bundle.
  * - Sin clave, con error o con demasiados pedidos: 200 { fallback: true } y la app usa su parser offline.
  * - Rate limit en memoria: 60 pedidos por hora por IP. temperature 0.1.
  */
@@ -19,38 +21,74 @@ export interface ParseLogBody {
   savedMeals: string[];
   /** Nombres de la medicación cargada ("Losartán 50 mg"). */
   medications: string[];
+  /** Hora local "HH:mm" del celular (para ubicar lo que no dice cuándo). */
+  localTime: string | null;
 }
 
-export const MOMENTS = ['Desayuno', 'Colación', 'Almuerzo', 'Merienda', 'Cena', 'Snack'] as const;
-export const UNITS = ['unidad', 'pedacito', 'feta', 'porcion', 'plato', 'g', 'ml', 'cucharada', 'cucharadita', 'vaso', 'taza'] as const;
-export type Moment = (typeof MOMENTS)[number];
+export const SLOTS = ['desayuno', 'almuerzo', 'merienda', 'cena', 'snack'] as const;
+export type Slot = (typeof SLOTS)[number];
+export const MOOD_LEVELS = ['muy_bien', 'bien', 'normal', 'regular', 'mal'] as const;
+export type MoodLevel = (typeof MOOD_LEVELS)[number];
+export const ENERGY_LEVELS = ['alta', 'normal', 'baja'] as const;
+export type EnergyLevel = (typeof ENERGY_LEVELS)[number];
+/** Familias de alimentos (las mismas del catálogo de KCALA): el aterrizaje nunca cruza de una a otra. */
+export const FOOD_CATEGORIES = [
+  'panaderia', 'rapida', 'casera', 'carnes', 'huevos', 'verduras', 'frutas', 'lacteos', 'cereales', 'pastas', 'legumbres',
+  'frutos_secos', 'grasas', 'dulces', 'snacks', 'helados', 'bebidas', 'infusiones', 'alcohol', 'fitness', 'internacional',
+] as const;
+export type FoodCategory = (typeof FOOD_CATEGORIES)[number];
 
-export interface LlmMealItem {
-  moment: Moment;
+export interface SemanticComponent {
   query: string;
+  grams: number;
+  category: FoodCategory | null;
+}
+export interface SemanticMeal {
+  slot: Slot;
+  displayName: string;
+  baseFoodQuery: string;
+  /** Familia del alimento base (para no confundir una medialuna con una carne al buscar en la base). */
+  baseCategory: FoodCategory | null;
   quantity: number;
-  unit: (typeof UNITS)[number];
-  estimatedGrams: number | null;
-  modifications: { add: string[]; remove: string[]; multiplier: number | null } | null;
+  unit: string;
+  explicitGrams: number | null;
+  components: SemanticComponent[];
 }
-export interface LlmLiquid {
-  beverage: string;
-  totalMl: number;
-  containerType: string;
+export interface SemanticLiquid {
+  name: string;
+  ml: number;
+  slot: Slot | null;
 }
-export interface LlmHabits {
-  sleepHours: number | null;
-  dailySteps: number | null;
-  workoutNote: string | null;
+export interface SemanticMedication {
+  spokenName: string;
+  taken: boolean;
+  timeContext: string | null;
+}
+export interface SemanticMood {
+  moodLevel: MoodLevel | null;
+  energyLevel: EnergyLevel | null;
+  spokenPhrase: string | null;
+  notes: string | null;
+}
+export interface SemanticActivity {
+  type: string;
+  durationMinutes: number | null;
+  notes: string | null;
+}
+export interface SemanticVitals {
   weightKg: number | null;
-  moodLabel: string | null;
-  moodNote: string | null;
+  sleepHours: number | null;
+  steps: number | null;
 }
-export interface LlmParse {
-  meals: LlmMealItem[];
-  liquids: LlmLiquid[];
-  medications: string[];
-  habits: LlmHabits;
+/** Lo que entendió el modelo. Las kcal y los macros NUNCA salen de acá: los calcula el cliente con su base. */
+export interface SemanticParse {
+  engine: 'gemini' | 'groq';
+  meals: SemanticMeal[];
+  liquids: SemanticLiquid[];
+  medications: SemanticMedication[];
+  moodAndSymptoms: SemanticMood | null;
+  activities: SemanticActivity[];
+  vitals: SemanticVitals;
 }
 
 interface Req {
@@ -76,7 +114,7 @@ export function clientIp(req: Req): string {
 export const RATE_LIMIT = 60;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 export const TEMPERATURE = 0.1;
-export const MAX_TOKENS = 1200;
+export const MAX_TOKENS = 2048;
 
 const hits = new Map<string, number[]>();
 
@@ -110,49 +148,99 @@ export function parseBody(raw: unknown): ParseLogBody | null {
   const b = body as Record<string, unknown>;
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, 1500) : '';
   if (!text) return null;
-  return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals: strList(b.savedMeals, 50, 60), medications: strList(b.medications, 30, 60) };
+  const localTime = typeof b.localTime === 'string' && /^\d{1,2}:\d{2}$/.test(b.localTime) ? b.localTime : null;
+  return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals: strList(b.savedMeals, 50, 60), medications: strList(b.medications, 30, 60), localTime };
 }
 
 export function systemPrompt(mode: ParseMode): string {
-  return `Sos el lector de registros de comida de KCALA, una app argentina de nutrición. Convertís lo que una persona dice o escribe (español rioplatense, a veces dictado por voz sin comas, en 1ra o 3ra persona: "comí", "comió") en un JSON ESTRICTO. No calculás calorías: sólo identificás qué, cuánto y cuándo.
-${mode === 'prescribed' ? 'La persona sigue una dieta indicada por su médico; anotá exactamente lo que dice, sin juzgar.' : 'Modo deportivo/estándar.'}
+  return `Sos el motor de comprensión de lenguaje natural de KCALA, una app argentina de nutrición y cuidado de la salud. Recibís lo que una persona dijo o escribió (español rioplatense, a menudo dictado por voz, sin puntuación, con muletillas y correcciones) y devolvés lo que QUISO DECIR, estructurado en JSON. No calculás calorías ni nutrientes: sólo entendés qué, cuánto, cuándo y cómo está.
+${mode === 'prescribed' ? 'Quien habla suele ser una persona mayor o su cuidador/a en una dieta indicada por el médico. Registrá fielmente lo que se dice; no juzgues, no recomiendes, no agregues nada que no se haya dicho.' : 'Modo estándar (control de comidas y entrenamiento).'}
 
-Formato EXACTO (sin texto fuera del JSON):
-{"meals":[{"moment":"Desayuno|Colación|Almuerzo|Merienda|Cena|Snack","query":"nombre limpio del alimento o del combo guardado","quantity":number,"unit":"unidad|pedacito|feta|porcion|plato|g|ml|cucharada|cucharadita|vaso|taza","estimatedGrams":number,"modifications":{"add":["..."],"remove":["..."],"multiplier":number|null}|null}],
- "liquids":[{"beverage":"agua|mate|té|café|soda|caldo|...","totalMl":number,"containerType":"mate|sorbo|vaso|taza|botella|termo|shaker|lata|ml"}],
- "medications":["nombre del remedio tomado"],
- "habits":{"sleepHours":number|null,"dailySteps":number|null,"workoutNote":string|null,"weightKg":number|null,"moodLabel":string|null,"moodNote":string|null}}
+CÓMO ENTENDER (principios, no palabras sueltas):
+1. Relato y persona: puede hablar en 1ra persona ("comí") o contar lo de otra persona en 3ra ("José tomó", "mamá almorzó"). Todo lo contado se registra igual, para la persona de la app. Ignorá muletillas ("sí, porque", "y bueno", "este", "o sea", "viste").
+2. Correcciones: si la persona se corrige ("dos, no, perdón, fueron tres"; "unas medialunas... dos precisamente"), vale SÓLO la última versión. Nunca dupliques un alimento por haberlo nombrado dos veces al corregirse.
+3. Artefactos del dictado: el reconocimiento de voz a veces escribe signos dichos en voz alta ("barra" = "/", "coma", "punto", "guion"). "merienda barra snack" significa "merienda o snack" (un momento del día), NO un alimento. Sólo es una barrita si habla claramente de comerla ("una barrita de cereal", "una barra de proteína").
+4. Momento del día (slot): usá el que se dice o se deduce del relato ("a la mañana", "al mediodía" = almuerzo, "a la tarde" = merienda, "a la noche" = cena, "de snack"/"de colación"/"entre comidas" = snack). Si se pide mover algo a un momento ("eso agregalo en la merienda"), respetalo. Si no hay ninguna pista, usá la hora local que te paso.
+5. Platos y alimentos compuestos: un plato que se come junto es UNA sola comida. "baseFoodQuery" es el alimento principal en singular y genérico (como figura en una tabla de alimentos: "medialuna", "medallón de carne de hamburguesa", "milanesa de carne", "churrasco"), "quantity" cuántas unidades de ese base, y "components" TODO lo demás que lleva (rellenos, agregados, pan, guarniciones dichas en la misma frase) con gramos realistas por el total. Ejemplos:
+   - "dos medialunas con queso derretido adentro" → base "medialuna" ×2 (categoría panaderia) + components [{"query":"queso","grams":40,"category":"lacteos"}].
+   - "una hamburguesa con doble bife, lechuga, tomate, paleta y queso" → displayName "Hamburguesa doble con lechuga, tomate, paleta y queso", base "medallón de carne de hamburguesa" ×2 (carnes) + components pan de hamburguesa 70 g, lechuga 15 g, tomate 30 g, paleta 20 g, queso 20 g. Ningún componente nombrado se pierde.
+   - "un churrasquito con puré" → base "churrasco" ×1 (carnes, diminutivo = porción chica ~120 g en explicitGrams) + components [{"query":"puré de papa","grams":200}].
+   - "café con leche" o "arroz con pollo" (nombres de plato conocidos) → un solo base con ese nombre, sin components.
+6. explicitGrams = gramos TOTALES del alimento base (todas las unidades juntas), sólo si la persona dice el peso o el tamaño cambia la porción; si no, null y la app usa la porción típica. Porciones argentinas realistas de referencia (también para los gramos de cada componente): medialuna 55 g, factura 55 g, galletita de agua 8 g, feta de queso o fiambre 20 g, milanesa 150 g, churrasco 180 g, medallón de hamburguesa 110 g, empanada 110 g, huevo 55 g, porción de puré 200 g, plato de fideos 250 g, cucharada 15 g, puñado 30 g. Diminutivos ("churrasquito", "un poquito") = porción más chica.
+7. Líquidos ("liquids"): bebidas sin calorías relevantes: agua, soda, mate, tereré, té, café solo, infusiones, caldo. 1 mate cebado = 100 ml, 1 vaso = 200 ml, medio vaso = 100 ml, taza = 200 ml, botella = 500 ml, termo = 1000 ml. Si dice la capacidad ("un termo de mate de 800 ml") esa capacidad manda (800, no 1800). "dos mates" = 200 ml. Leche, jugo, gaseosa, yogur bebible, batidos, cerveza y vino van en "meals" con unit "ml" y explicitGrams = ml.
+8. Medicación: cada vez que diga que tomó (o no tomó) un remedio, pastilla, gotas, insulina, aunque no lo nombre ("tomó este medicamento", "la pastilla de la presión"). spokenName = cómo lo nombró; si coincide con la medicación cargada, usá ese nombre exacto. timeContext = cuándo, si lo dice ("ahora", "a la mañana").
+9. Ánimo y síntomas ("moodAndSymptoms"): traducí cómo dice que se siente a la escala, sin perder nada:
+   - moodLevel: "bárbaro", "joya", "re bien", "espléndido" → muy_bien; "bien", "contento", "tranquilo" → bien; "normal", "como siempre" → normal; "más o menos", "tirando", "medio flojo", "medio bajoneado", "regular", "ahí anda" → regular; "mal", "decaído", "re mal", "triste", "angustiado" → mal.
+   - energyLevel: "con pilas", "con mucha energía" → alta; "cansado", "sin ganas", "flojo", "decaído", "sin fuerzas", "con sueño" → baja.
+   - spokenPhrase: la frase textual con la que lo dijo ("se siente más o menos"). notes: síntomas o molestias dichas ("dolor de cabeza", "le cayó pesado", "mareos"), en castellano claro. null si no habla de cómo está.
+10. Actividad ("activities"): caminatas, gimnasio, bici, yoga, etc. type en castellano simple ("caminata", "gimnasio: pecho y tríceps"). durationMinutes si lo dice; "un ratito" ≈ 15, "una hora" = 60; si no hay pista, null.
+11. vitals: peso en kg (25–350; "76,4" = 76.4), horas de sueño, pasos. null si no se dice.
+12. Nunca inventes alimentos, remedios ni síntomas que no se dijeron. Si algo no se entiende, omitilo. Cantidades siempre > 0.
 
-Reglas:
-- Un ítem por alimento. "dos medialunas con queso adentro" = 2 unidades "medialuna" + 1 ítem "queso" (2 fetas). Nunca inventes alimentos que no se nombraron.
-- Hamburguesas, lomitos y sándwiches: UN solo ítem con la descripción completa en "query" ("hamburguesa doble con huevo, lechuga, tomate, paleta y queso"); "doble bife" = doble.
-- Si nombra un combo guardado (${'`'}savedMeals${'`'}), usá su nombre exacto en "query" y poné los cambios en modifications ("sin banana" → remove, "con leche" → add, "doble" → multiplier 2).
-- Gramos realistas: 1 pedacito/cuadradito de chocolate = 10 g, 1 feta de queso o fiambre = 20 g, 1 medialuna = 55 g, 1 factura = 55 g, 1 galletita = 8 g, 1 barrita de proteína = 50 g, 1 empanada = 110 g, 1 milanesa = 150 g, 1 huevo = 55 g, 1 cucharada = 15 g, 1 cucharadita = 5 g, 1 puñado = 30 g.
-- "liquids" es SÓLO para bebidas sin calorías relevantes (agua, soda, mate, té, café solo, infusiones, caldo). Leche, jugo, gaseosa, cerveza, vino, yogur bebible o batidos van en "meals" con unit "ml".
-- Mililitros: 1 mate (cebado) = 100 ml; 1 sorbo = 30 ml; 1 vaso = 200 ml; 1 taza = 200 ml; botella = 500 ml; termo = 1000 ml; shaker = 600 ml. Si dice la capacidad ("un termo de mate de 800 ml", "dos botellas de 500 ml"), totalMl = cantidad × capacidad dicha (800; 1000). NUNCA sumes la capacidad por defecto y la dicha. "dos mates" = 200 ml.
-- Momento: usá el que dice ("a la tarde como snack" → Snack; "a la tarde" → Merienda; "cené" → Cena). Si no dice, elegilo según el verbo o el orden del relato.
-- "medications": sólo si dice que tomó un remedio/pastilla. Si coincide con la lista cargada, usá ese nombre.
-- habits: horas de sueño, pasos, entreno ("pecho y tríceps"), peso en kg (25–350; "76,4" = 76.4), cómo se siente. null si no lo dice.
-- Si una parte no se entiende, omitila. Cantidades siempre > 0.`;
+Devolvé SÓLO el JSON con esta forma exacta:
+{"meals":[{"slot":"desayuno|almuerzo|merienda|cena|snack","displayName":"...","baseFoodQuery":"...","baseCategory":"${FOOD_CATEGORIES.join('|')}|null","quantity":number,"unit":"unidad|porcion|plato|feta|g|ml|cucharada|vaso|taza","explicitGrams":number|null,"components":[{"query":"...","grams":number,"category":"...|null"}]}],
+ "liquids":[{"name":"agua|mate|té|café|soda|caldo|...","ml":number,"slot":"desayuno|almuerzo|merienda|cena|snack|null"}],
+ "medications":[{"spokenName":"...","taken":true,"timeContext":"..."|null}],
+ "moodAndSymptoms":{"moodLevel":"muy_bien|bien|normal|regular|mal|null","energyLevel":"alta|normal|baja|null","spokenPhrase":"..."|null,"notes":"..."|null}|null,
+ "activities":[{"type":"...","durationMinutes":number|null,"notes":"..."|null}],
+ "vitals":{"weightKg":number|null,"sleepHours":number|null,"steps":number|null}}`;
 }
 
 export function userPrompt(b: ParseLogBody): string {
-  return `Combos guardados: ${JSON.stringify(b.savedMeals)}\nMedicación cargada: ${JSON.stringify(b.medications)}\n\nTexto: """${b.text}"""`;
+  return `Hora local: ${b.localTime ?? 'desconocida'}\nCombos guardados (si nombra uno, usá ese nombre exacto como baseFoodQuery): ${JSON.stringify(b.savedMeals)}\nMedicación cargada: ${JSON.stringify(b.medications)}\n\nTexto: """${b.text}"""`;
 }
 
+/** Esquema para el modo JSON estricto de Gemini (responseSchema). */
+const S = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra });
+const NS = (type: string, extra: Record<string, unknown> = {}) => ({ type, nullable: true, ...extra });
+export const RESPONSE_SCHEMA = S('OBJECT', {
+  properties: {
+    meals: S('ARRAY', {
+      items: S('OBJECT', {
+        properties: {
+          slot: S('STRING', { enum: [...SLOTS] }),
+          displayName: S('STRING'),
+          baseFoodQuery: S('STRING'),
+          baseCategory: NS('STRING', { enum: [...FOOD_CATEGORIES] }),
+          quantity: S('NUMBER'),
+          unit: S('STRING'),
+          explicitGrams: NS('NUMBER'),
+          components: S('ARRAY', { items: S('OBJECT', { properties: { query: S('STRING'), grams: S('NUMBER'), category: NS('STRING', { enum: [...FOOD_CATEGORIES] }) }, required: ['query', 'grams'] }) }),
+        },
+        required: ['slot', 'displayName', 'baseFoodQuery', 'quantity', 'unit', 'components'],
+      }),
+    }),
+    liquids: S('ARRAY', { items: S('OBJECT', { properties: { name: S('STRING'), ml: S('NUMBER'), slot: NS('STRING', { enum: [...SLOTS] }) }, required: ['name', 'ml'] }) }),
+    medications: S('ARRAY', { items: S('OBJECT', { properties: { spokenName: S('STRING'), taken: S('BOOLEAN'), timeContext: NS('STRING') }, required: ['spokenName', 'taken'] }) }),
+    moodAndSymptoms: NS('OBJECT', {
+      properties: { moodLevel: NS('STRING', { enum: [...MOOD_LEVELS] }), energyLevel: NS('STRING', { enum: [...ENERGY_LEVELS] }), spokenPhrase: NS('STRING'), notes: NS('STRING') },
+    }),
+    activities: S('ARRAY', { items: S('OBJECT', { properties: { type: S('STRING'), durationMinutes: NS('NUMBER'), notes: NS('STRING') }, required: ['type'] }) }),
+    vitals: S('OBJECT', { properties: { weightKg: NS('NUMBER'), sleepHours: NS('NUMBER'), steps: NS('NUMBER') } }),
+  },
+  required: ['meals', 'liquids', 'medications', 'activities'],
+});
+
 // ---------------------------------------------------------------------------
-// Validación de la respuesta del modelo (nunca se confía a ciegas)
+// Validación de la respuesta del modelo (nunca se confía a ciegas en tipos y rangos)
 // ---------------------------------------------------------------------------
 
 const num = (v: unknown, min: number, max: number): number | null => {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : typeof v === 'number' ? v : NaN;
   return Number.isFinite(n) && n >= min && n <= max ? n : null;
 };
-const str = (v: unknown, len: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, len) : null);
-const MOMENT_ALIASES: Record<string, Moment> = { desayuno: 'Desayuno', colacion: 'Colación', 'colación': 'Colación', almuerzo: 'Almuerzo', merienda: 'Merienda', cena: 'Cena', snack: 'Snack' };
+const str = (v: unknown, len: number): string | null => (typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== 'null' ? v.trim().slice(0, len) : null);
+const plainKey = (v: unknown) => String(v ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '_').trim();
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | null => {
+  const k = plainKey(v);
+  return (list as readonly string[]).includes(k) ? (k as T) : null;
+};
+const SLOT_ALIASES: Record<string, Slot> = { colacion: 'snack', 'media_manana': 'snack', 'media_tarde': 'merienda', mediodia: 'almuerzo', noche: 'cena', manana: 'desayuno' };
+const slotOf = (v: unknown): Slot | null => oneOf(v, SLOTS) ?? SLOT_ALIASES[plainKey(v)] ?? null;
+const arr = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []);
 
 /** Coerciona el JSON del modelo al formato esperado y descarta lo inválido (cantidades ≤ 0, NaN, textos vacíos). */
-export function sanitizeLlmParse(raw: unknown): LlmParse | null {
+export function sanitizeSemanticParse(raw: unknown, engine: SemanticParse['engine'] = 'gemini'): SemanticParse | null {
   let o = raw;
   if (typeof o === 'string') {
     const m = o.match(/\{[\s\S]*\}/);
@@ -163,43 +251,56 @@ export function sanitizeLlmParse(raw: unknown): LlmParse | null {
       return null;
     }
   }
-  if (!o || typeof o !== 'object') return null;
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
   const r = o as Record<string, unknown>;
-  const meals: LlmMealItem[] = [];
-  for (const it of Array.isArray(r.meals) ? r.meals.slice(0, 40) : []) {
-    if (!it || typeof it !== 'object') continue;
-    const x = it as Record<string, unknown>;
-    const query = str(x.query, 120);
-    const quantity = num(x.quantity, 0.01, 50) ?? 1;
-    if (!query) continue;
-    const moment = MOMENT_ALIASES[String(x.moment ?? '').toLowerCase()] ?? 'Snack';
-    const unitRaw = String(x.unit ?? 'unidad').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    const unit = (UNITS as readonly string[]).includes(unitRaw) ? (unitRaw as LlmMealItem['unit']) : 'unidad';
-    const mods = x.modifications && typeof x.modifications === 'object' ? (x.modifications as Record<string, unknown>) : null;
-    const modifications = mods ? { add: strList(mods.add, 10, 60), remove: strList(mods.remove, 10, 60), multiplier: num(mods.multiplier, 0.1, 10) } : null;
-    meals.push({ moment, query, quantity, unit, estimatedGrams: num(x.estimatedGrams, 0.5, 3000), modifications: modifications && (modifications.add.length || modifications.remove.length || modifications.multiplier) ? modifications : null });
+  const meals: SemanticMeal[] = [];
+  for (const x of arr(r.meals, 40)) {
+    const base = str(x.baseFoodQuery, 120) ?? str(x.displayName, 120);
+    if (!base) continue;
+    const components: SemanticComponent[] = [];
+    for (const c of arr(x.components, 15)) {
+      const q = str(c.query, 80);
+      const g = num(c.grams, 0.5, 2000);
+      if (q && g) components.push({ query: q, grams: Math.round(g), category: oneOf(c.category, FOOD_CATEGORIES) });
+    }
+    meals.push({
+      slot: slotOf(x.slot) ?? 'snack',
+      displayName: str(x.displayName, 160) ?? base,
+      baseFoodQuery: base,
+      baseCategory: oneOf(x.baseCategory, FOOD_CATEGORIES),
+      quantity: num(x.quantity, 0.01, 50) ?? 1,
+      unit: str(x.unit, 20)?.toLowerCase() ?? 'unidad',
+      explicitGrams: num(x.explicitGrams, 0.5, 3000),
+      components,
+    });
   }
-  const liquids: LlmLiquid[] = [];
-  for (const it of Array.isArray(r.liquids) ? r.liquids.slice(0, 20) : []) {
-    if (!it || typeof it !== 'object') continue;
-    const x = it as Record<string, unknown>;
-    const beverage = str(x.beverage, 60);
-    const totalMl = num(x.totalMl, 1, 6000);
-    if (beverage && totalMl) liquids.push({ beverage, totalMl: Math.round(totalMl), containerType: str(x.containerType, 30) ?? '' });
+  const liquids: SemanticLiquid[] = [];
+  for (const x of arr(r.liquids, 20)) {
+    const name = str(x.name, 60);
+    const ml = num(x.ml, 1, 6000);
+    if (name && ml) liquids.push({ name, ml: Math.round(ml), slot: slotOf(x.slot) });
   }
-  const h = r.habits && typeof r.habits === 'object' ? (r.habits as Record<string, unknown>) : {};
+  const medications: SemanticMedication[] = [];
+  for (const x of arr(r.medications, 10)) {
+    const spokenName = str(x.spokenName, 80);
+    if (spokenName) medications.push({ spokenName, taken: x.taken !== false, timeContext: str(x.timeContext, 60) });
+  }
+  const m = r.moodAndSymptoms && typeof r.moodAndSymptoms === 'object' ? (r.moodAndSymptoms as Record<string, unknown>) : null;
+  const mood: SemanticMood | null = m ? { moodLevel: oneOf(m.moodLevel, MOOD_LEVELS), energyLevel: oneOf(m.energyLevel, ENERGY_LEVELS), spokenPhrase: str(m.spokenPhrase, 160), notes: str(m.notes, 240) } : null;
+  const activities: SemanticActivity[] = [];
+  for (const x of arr(r.activities, 10)) {
+    const type = str(x.type, 80);
+    if (type) activities.push({ type, durationMinutes: num(x.durationMinutes, 1, 600), notes: str(x.notes, 160) });
+  }
+  const v = r.vitals && typeof r.vitals === 'object' ? (r.vitals as Record<string, unknown>) : {};
   return {
+    engine,
     meals,
     liquids,
-    medications: strList(r.medications, 10, 60),
-    habits: {
-      sleepHours: num(h.sleepHours, 0.25, 20),
-      dailySteps: num(h.dailySteps, 1, 150000),
-      workoutNote: str(h.workoutNote, 120),
-      weightKg: num(h.weightKg, 25, 350),
-      moodLabel: str(h.moodLabel, 60),
-      moodNote: str(h.moodNote, 200),
-    },
+    medications,
+    moodAndSymptoms: mood && (mood.moodLevel || mood.energyLevel || mood.spokenPhrase || mood.notes) ? mood : null,
+    activities,
+    vitals: { weightKg: num(v.weightKg, 25, 350), sleepHours: num(v.sleepHours, 0.25, 20), steps: num(v.steps, 1, 150000) },
   };
 }
 
@@ -243,7 +344,7 @@ export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch): P
 }
 
 export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch): Promise<string | null> {
-  const models = [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'].filter(Boolean) as string[];
+  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest'].filter(Boolean) as string[])];
   for (const model of models) {
     const out = await withTimeout(async (signal) => {
       const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -253,14 +354,14 @@ export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch):
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt(b) }] }],
-          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json' },
+          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, thinkingConfig: { thinkingBudget: 0 } },
         }),
       });
-      if (res.status === 404) return undefined; // modelo no disponible para esta clave: probar el siguiente
+      if (res.status === 404 || res.status === 400) return undefined; // modelo no disponible (o sin esa opción): probar el siguiente
       if (!res.ok) return null;
       const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
       return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() || null;
-    }, 9000).catch(() => null);
+    }, 12000).catch(() => null);
     if (out !== undefined) return out;
   }
   return null;
@@ -275,10 +376,16 @@ export async function handleParseLog(raw: unknown, ip: string, env: Record<strin
   if (!b) return { status: 200, body: { fallback: true } };
   if (!rateLimit(ip)) return { status: 200, body: { fallback: true, reason: 'limite' } };
   try {
-    const text = (groq ? await askGroq(b, groq, f).catch(() => null) : null) ?? (gemini ? await askGemini(b, gemini, f).catch(() => null) : null);
-    const parsed = text ? sanitizeLlmParse(text) : null;
+    // Gemini primero (esquema JSON estricto); Groq sólo si no hay clave de Gemini o Gemini no respondió.
+    let engine: SemanticParse['engine'] = 'gemini';
+    let text = gemini ? await askGemini(b, gemini, f).catch(() => null) : null;
+    if (!text && groq) {
+      engine = 'groq';
+      text = await askGroq(b, groq, f).catch(() => null);
+    }
+    const parsed = text ? sanitizeSemanticParse(text, engine) : null;
     if (!parsed) return { status: 200, body: { fallback: true } };
-    return { status: 200, body: { parsed, engine: groq ? 'groq' : 'gemini' } };
+    return { status: 200, body: { ...parsed, engine } };
   } catch {
     return { status: 200, body: { fallback: true } };
   }

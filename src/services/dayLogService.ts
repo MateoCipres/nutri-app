@@ -151,12 +151,17 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
       }
     }
 
-    // Cómo me siento (etiquetas + nota literal)
-    if (p.mood) {
+    // Cómo me siento (etiquetas + nota literal). Un remedio confirmado sin identificar ("tomó este medicamento") no
+    // inventa cuál fue: queda anotado acá, con la hora, para que lo vea quien lo cuida.
+    const genericMeds = (p.medications ?? []).filter((m) => m.confirmed !== false && m.medicationId == null && m.generic);
+    const medNote = genericMeds.length ? `💊 Medicación tomada (${now}${genericMeds[0].timeContext ? `, ${genericMeds[0].timeContext}` : ''})` : null;
+    if (p.mood || medNote) {
       const cur = (await db.wellbeingLogs.where('date').equals(date).last()) ?? null;
-      const note = [cur?.note, p.mood.note].filter(Boolean).join(' · ');
-      const moods = [...new Set([...(cur?.moods ?? []), ...p.mood.tags])];
-      const row = { date, feeling: p.mood.feeling, note: note || undefined, moods, createdAt: cur?.createdAt ?? Date.now() };
+      const note = [cur?.note, p.mood?.note, medNote].filter(Boolean).join(' · ');
+      const feeling = p.mood?.feeling ?? cur?.feeling ?? 'bien';
+      const tags = p.mood?.tags ?? [];
+      const moods = [...new Set([...(cur?.moods ?? []), ...tags])];
+      const row = { date, feeling, note: note || undefined, moods, createdAt: cur?.createdAt ?? Date.now() };
       if (cur?.id != null) {
         await db.wellbeingLogs.put({ ...row, id: cur.id });
         undo.wellbeing = { id: cur.id, prev: cur };
@@ -169,7 +174,7 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
 
   // Remedios: "tomó la pastilla de la presión" marca la toma pendiente más vieja que ya tocaba (o la más cercana).
   for (const pm of p.medications ?? []) {
-    if (pm.medicationId == null) continue;
+    if (pm.medicationId == null || pm.confirmed === false) continue;
     const med = await db.medications.get(pm.medicationId);
     if (!med?.active) continue;
     const logs = await db.medicationLogs.where('date').equals(date).toArray();

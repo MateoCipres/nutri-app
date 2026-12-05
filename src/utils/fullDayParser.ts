@@ -1,3 +1,4 @@
+import type { EnergyLevel, MoodLevel } from '../../api/parse-log';
 import type { FoodItem, MealStage, SavedRecipe, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
 import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
 import { macrosFor, splitPhrase } from './naturalLanguageParser';
@@ -41,6 +42,11 @@ export interface ParsedMood {
   tags: string[];
   feeling: WellbeingFeeling;
   note: string;
+  /** v12.2 (IA): ánimo y energía en la escala de la app, y la frase tal como se dijo ("se siente más o menos"). */
+  level?: MoodLevel | null;
+  energy?: EnergyLevel | null;
+  spokenPhrase?: string | null;
+  symptoms?: string | null;
 }
 
 export interface DayLogParse {
@@ -57,7 +63,7 @@ export interface DayLogParse {
   unknown: string[];
   /** Remedios que dijo haber tomado ("la pastilla de la presión", "el losartán"). */
   medications: ParsedMedication[];
-  /** Quién lo entendió: el LLM del servidor (Nivel 1) o el parser offline (Nivel 2). */
+  /** Quién lo entendió: la IA del servidor (Nivel 1, semántico) o el parser offline (Nivel 2). */
   engine?: 'ia' | 'local';
 }
 
@@ -66,6 +72,12 @@ export interface ParsedMedication {
   name: string;
   /** Medicamento cargado en Perfil → Medicación (si se reconoció). */
   medicationId?: number;
+  /** v12.2: dijo que tomó un remedio sin nombrarlo ("tomó este medicamento"): se confirma en la revisión. */
+  generic?: boolean;
+  /** Cuándo, si lo dijo ("ahora", "a la mañana"). */
+  timeContext?: string | null;
+  /** Casilla de la revisión: false = no guardar esta toma. */
+  confirmed?: boolean;
 }
 
 export interface DayLogContext {

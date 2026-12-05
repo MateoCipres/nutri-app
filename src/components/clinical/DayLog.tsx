@@ -8,9 +8,12 @@ import { balanceIssues, checkPhraseForDay, dayBalance, dayItems, type BalanceIte
 import { COMMON_FOODS } from '../../services/fuzzyFood';
 import { setMedicationStatus } from '../../services/medications';
 import { effectiveMeals } from '../../services/planGenerator';
-import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, voiceLogFromLlm, type VoiceLog } from '../../services/voiceLog';
-import { requestLlmParse } from '../../services/parseLogClient';
-import type { ClinicalExtra, DayBalanceStatus, NutritionistPlan, PlanMeal } from '../../types/nutrition';
+import { answerQuestion, isQuestion, nearestPendingMeal, parseDailyVoiceOrTextLog, questionFood, voiceLogFromSemantic, voiceMedFor, type VoiceLog } from '../../services/voiceLog';
+import { moodSummary } from '../../utils/llmGrounding';
+import { EnginePill } from '../layout/EnginePill';
+import type { ParsedMood } from '../../utils/fullDayParser';
+import { requestSemanticParse } from '../../services/parseLogClient';
+import type { ClinicalExtra, DayBalanceStatus, NutritionistPlan, PlanMeal, WellbeingLog } from '../../types/nutrition';
 import { searchFoods } from '../../utils/foodSearch';
 import { currentTimeHHmm } from '../../utils/helpers';
 import { canListen, canSpeak, speak, useSpeechRecognition } from '../../utils/speech';
@@ -310,11 +313,22 @@ interface EditableLog {
   liquids: (VoiceLog['liquids'][number] & { key: number })[];
   meds: (VoiceLog['meds'][number] & { key: number })[];
   notes: string[];
+  mood: ParsedMood | null;
+  unnamedMeds: string[];
+  engine: 'ia' | 'local';
 }
 
 const toEditable = (log: VoiceLog): EditableLog => {
   let k = 0;
-  return { foods: log.foods.map((f) => ({ ...f, key: k++ })), liquids: log.liquids.map((l) => ({ ...l, key: k++ })), meds: log.meds.map((m) => ({ ...m, key: k++ })), notes: log.notes };
+  return {
+    foods: log.foods.map((f) => ({ ...f, key: k++ })),
+    liquids: log.liquids.map((l) => ({ ...l, key: k++ })),
+    meds: log.meds.map((m) => ({ ...m, key: k++ })),
+    notes: log.notes,
+    mood: log.mood ?? null,
+    unnamedMeds: log.unnamedMeds ?? [],
+    engine: log.engine ?? 'local',
+  };
 };
 
 /** Hoja de voz/texto: escucha, entiende y muestra tarjetas para confirmar; si es una pregunta, responde sin guardar. */
@@ -347,12 +361,12 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
       return;
     }
     const vctx = { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes };
-    // Nivel 1: IA del servidor (si hay clave e internet); Nivel 2: parser offline. Nunca se muestra un error técnico.
+    // Nivel 1: comprensión semántica (Gemini). Nivel 2 (offline) SÓLO sin conexión, con error de red/HTTP o si el
+    // servidor responde { fallback: true }. Lo que entendió la IA nunca se reemplaza por el motor local.
     setThinking(true);
-    const llm = await requestLlmParse({ text: src, mode: 'prescribed', savedMeals: [], medications: (meds ?? []).filter((m) => m.active).map((m) => m.name) }).catch(() => null);
+    const r = await requestSemanticParse({ text: src, mode: 'prescribed', savedMeals: [], medications: (meds ?? []).filter((m) => m.active).map((m) => m.name), localTime: vctx.now });
     setThinking(false);
-    const fromLlm = llm ? voiceLogFromLlm(llm, vctx) : null;
-    const parsed = fromLlm && (fromLlm.foods.length || fromLlm.liquids.length || fromLlm.meds.length) ? fromLlm : parseDailyVoiceOrTextLog(src, vctx);
+    const parsed: VoiceLog = r.ok ? voiceLogFromSemantic(r.parse, vctx) : { ...parseDailyVoiceOrTextLog(src, vctx), engine: 'local' };
     setLog(toEditable(parsed));
     setConfirmRed(false);
   };
@@ -371,7 +385,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
     });
   }, [log, items, plan, date]);
   const hasRed = foodVerdicts.some((r) => r?.status === 'prohibido') || !!log?.liquids.some((l) => l.status === 'prohibido');
-  const empty = !log || (!log.foods.length && !log.liquids.length && !log.meds.length);
+  const empty = !log || (!log.foods.length && !log.liquids.length && !log.meds.length && !log.mood && !log.unnamedMeds.length);
 
   const saveAll = async () => {
     if (!log || busy || empty) return;
@@ -392,11 +406,29 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
         medPrev.push({ id: m.medicationId, time: m.time, status: prev?.status ?? null, ...(prev?.takenAt ? { takenAt: prev.takenAt } : {}) });
         await setMedicationStatus(m.medicationId, date, m.time, 'tomado', time);
       }
-      const n = log.foods.length + log.liquids.length + log.meds.length;
+      // Ánimo y síntomas: se suman al bienestar de hoy (sin borrar lo que había).
+      let wellbeing: { id: number; prev: WellbeingLog | null } | null = null;
+      // Un remedio que no se identificó no se inventa: queda "Medicación tomada" con la hora, en el bienestar de hoy.
+      const medNote = log.unnamedMeds.length ? `💊 Medicación tomada (${currentTimeHHmm()}): «${log.unnamedMeds.join(' · ')}»` : null;
+      if (log.mood || medNote) {
+        const mood = log.mood;
+        const cur = (await db.wellbeingLogs.where('date').equals(date).last()) ?? null;
+        const note = [cur?.note, mood?.note, medNote].filter(Boolean).join(' · ');
+        const row: WellbeingLog = { date, feeling: mood?.feeling ?? cur?.feeling ?? 'bien', ...(note ? { note } : {}), moods: [...new Set([...(cur?.moods ?? []), ...(mood?.tags ?? [])])], createdAt: cur?.createdAt ?? Date.now() };
+        if (cur?.id != null) {
+          await db.wellbeingLogs.put({ ...row, id: cur.id });
+          wellbeing = { id: cur.id, prev: cur };
+        } else wellbeing = { id: (await db.wellbeingLogs.add(row)) as number, prev: null };
+      }
+      const n = log.foods.length + log.liquids.length + log.meds.length + log.unnamedMeds.length + (log.mood ? 1 : 0);
       offer(`Guardaste ${n} ${n === 1 ? 'cosa' : 'cosas'} en tu día.`, async () => {
         await db.clinicalExtras.bulkDelete(extraIds);
         await db.waterLogs.bulkDelete(waterIds);
         for (const m of medPrev) await setMedicationStatus(m.id, date, m.time, m.status, m.takenAt);
+        if (wellbeing) {
+          if (wellbeing.prev) await db.wellbeingLogs.put(wellbeing.prev);
+          else await db.wellbeingLogs.delete(wellbeing.id);
+        }
       });
       onClose();
     } finally {
@@ -500,6 +532,9 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
 
         {log && (
           <div className="space-y-3" data-testid="voice-cards">
+            <div className="flex justify-end">
+              <EnginePill engine={log.engine} />
+            </div>
             {log.foods.length > 0 && (
               <section aria-label="Comidas" className="space-y-2">
                 <h3 className="text-lg font-bold text-cream">🍽️ Comidas</h3>
@@ -574,6 +609,52 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                     </button>
                   </div>
                 ))}
+              </section>
+            )}
+            {log.unnamedMeds.length > 0 && (
+              <section aria-label="¿Qué remedio tomó?" className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="flex-1 text-lg font-bold text-cream">💊 Medicación tomada</h3>
+                  <button type="button" aria-label="Quitar medicación tomada" className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, unnamedMeds: [] })}>
+                    <X size={22} />
+                  </button>
+                </div>
+                <p className="text-sm text-cream">
+                  Dijo: «{log.unnamedMeds.join(' · ')}».{' '}
+                  {(meds ?? []).some((m) => m.active && m.id != null) ? '¿Cuál fue? Si no lo sabés, se guarda como "Medicación tomada".' : 'Se guarda como "Medicación tomada" con la hora.'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {(meds ?? [])
+                    .filter((m) => m.active && m.id != null && !log.meds.some((x) => x.medicationId === m.id))
+                    .map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className="chip chip-off min-h-[52px] max-w-full whitespace-normal break-words text-left"
+                        onClick={() => {
+                          const vm = voiceMedFor(m, { plan, meals, meds: meds ?? [], medLogs: medLogs ?? [], date, now: currentTimeHHmm(), dishes });
+                          setLog({ ...log, meds: [...log.meds, { ...vm, key: Date.now() }], unnamedMeds: log.unnamedMeds.slice(1) });
+                        }}
+                      >
+                        {m.name}
+                      </button>
+                    ))}
+                </div>
+              </section>
+            )}
+            {log.mood && (
+              <section aria-label="Estado de ánimo / Síntomas" className="space-y-2">
+                <h3 className="text-lg font-bold text-cream">🧠 Estado de ánimo / Síntomas</h3>
+                <div className="flex items-center gap-2 rounded-xl border-2 border-line px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p data-testid="mood-summary" className="break-words text-base font-bold text-cream">{moodSummary(log.mood)}</p>
+                    {log.mood.energy && <p className="text-sm text-cream">Energía: {log.mood.energy}</p>}
+                    {log.mood.symptoms && <p className="text-sm text-cream">Síntomas: {log.mood.symptoms}</p>}
+                  </div>
+                  <button type="button" aria-label="Quitar estado de ánimo" className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, mood: null })}>
+                    <X size={22} />
+                  </button>
+                </div>
               </section>
             )}
             {log.notes.map((n) => (

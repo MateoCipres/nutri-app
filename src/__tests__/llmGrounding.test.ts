@@ -1,95 +1,226 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LlmParse } from '../../api/parse-log';
-import { groundLlmParse } from '../utils/llmGrounding';
-import { resetLlmAvailability, understandDayLog } from '../services/parseLogClient';
-import { ctx, find, known, ml, noneOf, unknownItems } from './dictationHelpers';
+import { describe, expect, it, vi } from 'vitest';
+import type { SemanticParse } from '../../api/parse-log';
+import { groundFood, groundSemanticParse, moodSummary, setPartGrams, SEMANTIC_MIN } from '../utils/llmGrounding';
+import { requestSemanticParse, understandDayLog } from '../services/parseLogClient';
+import { ctx, find, items, known, ml, noneOf, stageOf, unknownItems } from './dictationHelpers';
 
-const habits = { sleepHours: null, dailySteps: null, workoutNote: null, weightKg: null, moodLabel: null, moodNote: null };
-const reported: LlmParse = {
+/**
+ * v12.2 · Comprensión semántica (Gemini) + aterrizaje en la base local.
+ * Las salidas de Gemini están simuladas tal como las devuelve con el prompt de producción: lo que se prueba es que la
+ * app CONFÍA en esa comprensión (no la re-interpreta con palabras clave) y calcula kcal / Na / K desde su base.
+ */
+
+const vitals = { weightKg: null, sleepHours: null, steps: null };
+const none = { meals: [], liquids: [], medications: [], moodAndSymptoms: null, activities: [], vitals };
+
+// Escenario 1: "Comí unas medialunas de snacks dos precisamente con queso derretido adentro y de cena comí una
+// hamburguesa con doble bife lechuga tomate Paleta y queso y tomé un termo de mate de 800 ml también en la merienda
+// barra snack así que eso puedes agregarlo ahí"
+const escenario1: SemanticParse = {
+  ...none,
+  engine: 'gemini',
   meals: [
-    { moment: 'Snack', query: 'medialuna', quantity: 2, unit: 'unidad', estimatedGrams: 110, modifications: null },
-    { moment: 'Snack', query: 'queso', quantity: 2, unit: 'feta', estimatedGrams: 40, modifications: null },
-    { moment: 'Cena', query: 'hamburguesa doble con huevo, lechuga, tomate, paleta y queso', quantity: 1, unit: 'unidad', estimatedGrams: 420, modifications: null },
-    // El modelo inventa calorías o nombres raros: no importa, se aterriza contra la base o queda "No reconocido".
-    { moment: 'Cena', query: 'polvo mágico lunar', quantity: 1, unit: 'porcion', estimatedGrams: 50, modifications: null },
+    { slot: 'snack', displayName: 'Medialunas con queso derretido', baseFoodQuery: 'medialuna', baseCategory: 'panaderia', quantity: 2, unit: 'unidad', explicitGrams: null, components: [{ query: 'queso', grams: 40, category: 'lacteos' }] },
+    {
+      slot: 'cena',
+      displayName: 'Hamburguesa doble con lechuga, tomate, paleta y queso',
+      baseFoodQuery: 'medallón de carne de hamburguesa',
+      baseCategory: 'carnes',
+      quantity: 2,
+      unit: 'unidad',
+      explicitGrams: null,
+      components: [
+        { query: 'pan de hamburguesa', grams: 70, category: 'panaderia' },
+        { query: 'lechuga', grams: 15, category: 'verduras' },
+        { query: 'tomate', grams: 30, category: 'verduras' },
+        { query: 'paleta', grams: 20, category: 'carnes' },
+        { query: 'queso', grams: 20, category: 'lacteos' },
+      ],
+    },
   ],
-  liquids: [{ beverage: 'mate', totalMl: 800, containerType: 'termo' }],
-  medications: ['pastilla de la presión'],
-  habits: { ...habits, weightKg: 76.4, sleepHours: 7 },
+  liquids: [{ name: 'mate', ml: 800, slot: 'merienda' }],
 };
 
-describe('Aterrizaje del JSON del LLM contra la base local', () => {
-  const p = groundLlmParse(reported, ctx);
+// Escenario 2: "Sí, porque José ahora tomó este medicamento y bueno, y ahora se siente más o menos"
+const escenario2: SemanticParse = {
+  ...none,
+  engine: 'gemini',
+  medications: [{ spokenName: 'este medicamento', taken: true, timeContext: 'ahora' }],
+  moodAndSymptoms: { moodLevel: 'regular', energyLevel: null, spokenPhrase: 'se siente más o menos', notes: null },
+};
 
-  it('las kcal salen de la base, no del modelo', () => {
-    const m = find(p, /^Medialuna/)!;
-    expect(m.grams).toBe(110);
-    expect(m.food!.calories).toBeGreaterThan(0);
-    expect(m.calories).toBe(Math.round((m.food!.calories / m.food!.baseAmount) * 110));
+// Escenario 3: "A la mañana tomé dos mates con tres galletitas de agua sin sal y caminé un ratito"
+const escenario3: SemanticParse = {
+  ...none,
+  engine: 'gemini',
+  meals: [{ slot: 'desayuno', displayName: 'Galletitas de agua sin sal', baseFoodQuery: 'galletita de agua sin sal', baseCategory: 'panaderia', quantity: 3, unit: 'unidad', explicitGrams: null, components: [] }],
+  liquids: [{ name: 'mate', ml: 200, slot: 'desayuno' }],
+  activities: [{ type: 'caminata', durationMinutes: 15, notes: 'un ratito' }],
+};
+
+describe('Escenario 1: medialunas con queso, hamburguesa completa y termo de 800 ml', () => {
+  const p = groundSemanticParse(escenario1, ctx);
+
+  it('2 medialunas con queso: UN solo ítem con sus componentes, en Snack', () => {
+    const m = find(p, /^Medialunas con queso/)!;
+    expect(m).toBeTruthy();
+    expect(m.ingredients!.map((x) => x.foodName).join(' | ')).toMatch(/Medialuna/);
+    expect(m.ingredients!.map((x) => x.foodName).join(' | ')).toMatch(/Queso/);
+    expect(m.ingredients![0].totalGramsOrMl).toBeGreaterThanOrEqual(100); // 2 unidades
+    expect(stageOf(p, /^Medialunas/)).toBe('Snack');
   });
 
-  it('platos armados con el constructor determinístico (≈ 850–950 kcal)', () => {
+  it('CERO barrita proteica ("merienda barra snack" es un artefacto del dictado)', () => {
+    expect(noneOf(p, /barr/i, /prote/i)).toEqual([]);
+    expect(unknownItems(p)).toEqual([]);
+  });
+
+  it('hamburguesa doble con los 5 componentes + 2 medallones, en Cena', () => {
     const h = find(p, /^Hamburguesa doble/)!;
-    expect(h.calories).toBeGreaterThanOrEqual(850);
-    expect(h.calories).toBeLessThanOrEqual(950);
+    expect(h.ingredients).toHaveLength(6);
+    const ings = h.ingredients!.map((x) => x.foodName).join(' | ');
+    for (const re of [/hamburguesa/i, /Pan/, /Lechuga/, /Tomate/, /Paleta/, /Queso/]) expect(ings).toMatch(re);
+    expect(h.ingredients![0].totalGramsOrMl).toBeGreaterThanOrEqual(200); // doble bife
+    expect(h.calories).toBeGreaterThan(600);
+    expect(stageOf(p, /^Hamburguesa/)).toBe('Cena');
     expect(noneOf(p, /Milanesa/, /Lomito/, /Empanada/)).toEqual([]);
   });
 
-  it('lo que no está en la base queda "No reconocido", sin calorías', () => {
-    expect(unknownItems(p).map((i) => i.raw).join()).toMatch(/polvo/);
-    expect(unknownItems(p)[0].calories).toBe(0);
+  it('termo de mate de 800 ml = 800 ml (una sola vez)', () => {
+    expect(ml(p, /Mate/)).toBe(800);
+    expect(p.liquids).toHaveLength(1);
   });
 
-  it('líquidos, remedios y hábitos', () => {
-    expect(ml(p, /Mate/)).toBe(800);
-    expect(p.medications).toHaveLength(1);
-    expect(p.weightKg).toBe(76.4);
-    expect(p.sleepHours).toBe(7);
+  it('kcal, sodio y potasio salen de la base (no del modelo)', () => {
+    const h = find(p, /^Hamburguesa doble/)!;
+    expect(h.calories).toBe(Math.round(h.ingredients!.reduce((a, x) => a + x.calories, 0)));
+    expect(h.sodiumMg).toBeGreaterThan(0);
     expect(p.engine).toBe('ia');
   });
 
-  it('bebida con calorías que vino como líquido va a comidas en ml', () => {
-    const g = groundLlmParse({ meals: [], liquids: [{ beverage: 'leche', totalMl: 1000, containerType: 'ml' }], medications: [], habits }, ctx);
-    expect(find(g, /^Leche/)!.grams).toBe(1000);
-  });
-
-  it('combo guardado con modificaciones (multiplicador)', () => {
-    const recipe = { id: 3, name: 'Mi batido', servings: 1, ingredients: [{ foodId: 1, foodName: 'Banana', portionLabel: '1 unidad', totalGramsOrMl: 120, calories: 107, protein: 1.3, carbs: 27, fat: 0.4 }], totalCalories: 107, totalProtein: 1.3, totalCarbs: 27, totalFat: 0.4, createdAt: 0 };
-    const g = groundLlmParse({ meals: [{ moment: 'Desayuno', query: 'Mi batido', quantity: 1, unit: 'unidad', estimatedGrams: null, modifications: { add: [], remove: [], multiplier: 2 } }], liquids: [], medications: [], habits }, { ...ctx, recipes: [recipe as never] });
-    expect(known(g)[0].calories).toBe(214);
+  it('cambiar los gramos de un componente recalcula todo', () => {
+    const h = find(p, /^Hamburguesa doble/)!;
+    const qi = h.ingredients!.findIndex((x) => /Queso/.test(x.foodName));
+    const mas = setPartGrams(h, qi, 60);
+    expect(mas.ingredients![qi].totalGramsOrMl).toBe(60);
+    expect(mas.calories).toBeGreaterThan(h.calories);
+    expect(mas.sodiumMg!).toBeGreaterThan(h.sodiumMg!);
+    expect(setPartGrams(h, null, h.grams * 2).calories).toBeGreaterThan(h.calories * 1.9);
   });
 });
 
-describe('Cliente: Nivel 1 → Nivel 2 sin errores', () => {
-  afterEach(() => resetLlmAvailability());
-
-  it('servidor sin clave ({ available: false }): usa el parser offline', async () => {
-    const f = vi.fn(async () => new Response(JSON.stringify({ available: false }))) as unknown as typeof fetch;
-    const p = await understandDayLog('tomé dos mates', ctx, 'standard', f);
-    expect(p.engine).toBe('local');
-    expect(ml(p, /Mate/)).toBe(200);
-    expect(f).toHaveBeenCalledTimes(1);
+describe('Escenario 2: 3ra persona, remedio sin nombre y ánimo coloquial', () => {
+  it('sin remedios cargados: tarjeta genérica "Medicación tomada"', () => {
+    const p = groundSemanticParse(escenario2, ctx);
+    expect(p.medications).toHaveLength(1);
+    expect(p.medications[0]).toMatchObject({ name: 'Medicación tomada', generic: true, timeContext: 'ahora' });
   });
 
-  it('POST responde { fallback: true }: parser offline', async () => {
-    const f = vi.fn(async (_u: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === 'POST' ? { fallback: true } : { available: true }))) as unknown as typeof fetch;
+  it('con un solo remedio activo: es ese', () => {
+    const p = groundSemanticParse(escenario2, { ...ctx, medications: [{ id: 7, name: 'Losartán 50 mg', active: true }] });
+    expect(p.medications[0]).toMatchObject({ name: 'Losartán 50 mg', medicationId: 7 });
+  });
+
+  it('«se siente más o menos» → Ánimo: Regular, con la frase original', () => {
+    const p = groundSemanticParse(escenario2, ctx);
+    expect(p.mood).toBeTruthy();
+    expect(p.mood!.level).toBe('regular');
+    expect(p.mood!.tags).toContain('Ánimo: Regular');
+    expect(moodSummary(p.mood!)).toBe('Ánimo: Regular («se siente más o menos»)');
+    expect(items(p)).toEqual([]);
+  });
+});
+
+describe('Escenario 3: dos mates, tres galletitas sin sal y caminata', () => {
+  const p = groundSemanticParse(escenario3, ctx);
+
+  it('200 ml de mate', () => expect(ml(p, /Mate/)).toBe(200));
+
+  it('3 galletitas de agua SIN SAL (la variante, no la común), en Desayuno', () => {
+    const g = find(p, /Galletit/)!;
+    expect(g).toBeTruthy();
+    expect(g.name).toMatch(/sin sal/i);
+    expect(g.grams).toBeGreaterThanOrEqual(15);
+    expect(g.grams).toBeLessThanOrEqual(40);
+    expect(stageOf(p, /Galletit/)).toBe('Desayuno');
+  });
+
+  it('caminata de ~15 minutos', () => {
+    expect(p.workouts).toHaveLength(1);
+    expect(p.workouts[0].label).toMatch(/[Cc]aminata/);
+    expect(p.workouts[0].durationMin).toBe(15);
+  });
+});
+
+describe('Aterrizaje semántico: nunca cruza categorías', () => {
+  it('una carne nunca se aterriza en una panificación (ni al revés)', () => {
+    const pool = { foods: [] };
+    const carne = groundFood('medallón de carne de hamburguesa', 'carnes', pool);
+    expect(carne).toBeTruthy();
+    expect(carne!.food.name).not.toMatch(/Pan|Medialuna|Barrita/);
+    expect(groundFood('polvo mágico lunar', 'snacks', pool)).toBeNull();
+  });
+
+  it('el umbral semántico es 0,75', () => expect(SEMANTIC_MIN).toBe(0.75));
+
+  it('lo que no está en la base queda ⚠️ No reconocido, sin calorías, y no se pierde', () => {
+    const p = groundSemanticParse({ ...none, engine: 'gemini', meals: [{ slot: 'cena', displayName: 'Polvo mágico lunar', baseFoodQuery: 'polvo mágico lunar', baseCategory: null, quantity: 1, unit: 'porcion', explicitGrams: null, components: [] }] }, ctx);
+    expect(unknownItems(p)).toHaveLength(1);
+    expect(unknownItems(p)[0].calories).toBe(0);
+    expect(known(p)).toEqual([]);
+  });
+
+  it('bebida con calorías que vino como líquido va a comidas en ml', () => {
+    const g = groundSemanticParse({ ...none, engine: 'gemini', liquids: [{ name: 'leche', ml: 250, slot: 'desayuno' }] }, ctx);
+    expect(find(g, /^Leche/)!.grams).toBe(250);
+    expect(g.liquids).toEqual([]);
+  });
+});
+
+describe('Cliente: el motor offline SÓLO sin IA disponible', () => {
+  const ok = (sp: SemanticParse) => vi.fn(async () => new Response(JSON.stringify(sp))) as unknown as typeof fetch;
+
+  it('Gemini respondió: se usa SU comprensión, aunque el parser local entendería otra cosa', async () => {
+    const frase = 'Comí unas medialunas de snacks dos precisamente con queso derretido adentro y de cena comí una hamburguesa con doble bife lechuga tomate Paleta y queso y tomé un termo de mate de 800 ml también en la merienda barra snack así que eso puedes agregarlo ahí';
+    const p = await understandDayLog(frase, ctx, 'standard', ok(escenario1));
+    expect(p.engine).toBe('ia');
+    expect(noneOf(p, /barr/i)).toEqual([]);
+    expect(find(p, /^Hamburguesa doble/)!.ingredients).toHaveLength(6);
+  });
+
+  it('Gemini respondió vacío: NO se completa con palabras clave', async () => {
+    const p = await understandDayLog('comí una banana', ctx, 'standard', ok({ ...none, engine: 'gemini' }));
+    expect(p.engine).toBe('ia');
+    expect(items(p)).toEqual([]);
+  });
+
+  it('{ fallback: true }: motor offline', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ fallback: true }))) as unknown as typeof fetch;
     const p = await understandDayLog('comí una banana', ctx, 'standard', f);
     expect(p.engine).toBe('local');
     expect(find(p, /Banana/)).toBeTruthy();
   });
 
-  it('red caída: parser offline', async () => {
-    const f = vi.fn(async () => {
-      throw new Error('offline');
+  it('HTTP 500, red caída o respuesta ilegible: motor offline', async () => {
+    expect(await requestSemanticParse({ text: 'x', mode: 'standard', savedMeals: [], medications: [] }, vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toEqual({ ok: false, reason: 'http' });
+    const thrown = vi.fn(async () => {
+      throw new Error('red');
     }) as unknown as typeof fetch;
-    const p = await understandDayLog('comí una banana', ctx, 'standard', f);
+    expect(await requestSemanticParse({ text: 'x', mode: 'standard', savedMeals: [], medications: [] }, thrown)).toEqual({ ok: false, reason: 'network' });
+    expect(await requestSemanticParse({ text: 'x', mode: 'standard', savedMeals: [], medications: [] }, vi.fn(async () => new Response('<html>')) as unknown as typeof fetch)).toEqual({ ok: false, reason: 'invalid' });
+    const p = await understandDayLog('tomé dos mates', ctx, 'standard', thrown);
     expect(p.engine).toBe('local');
+    expect(ml(p, /Mate/)).toBe(200);
   });
 
-  it('con IA: usa el JSON aterrizado', async () => {
-    const f = vi.fn(async (_u: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === 'POST' ? { parsed: reported } : { available: true }))) as unknown as typeof fetch;
-    const p = await understandDayLog('frase', ctx, 'standard', f);
-    expect(p.engine).toBe('ia');
-    expect(ml(p, /Mate/)).toBe(800);
+  it('sin conexión (navigator.onLine === false): ni siquiera llama al servidor', async () => {
+    const f = vi.fn() as unknown as typeof fetch;
+    vi.stubGlobal('navigator', { onLine: false });
+    try {
+      expect(await requestSemanticParse({ text: 'x', mode: 'standard', savedMeals: [], medications: [] }, f)).toEqual({ ok: false, reason: 'offline' });
+      expect(f).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -5,7 +5,8 @@ import { parsePrescription, effectiveMeals } from './planGenerator';
 import { canEatPhrase } from './clinicalTools';
 import { fuzzyMatchFood, correctWords, COMMON_FOODS } from './fuzzyFood';
 import { checkPhraseForDay, dailyLimits, dayBalance, dayItems, balanceHistory, balanceIssues } from './dayBalance';
-import { answerQuestion, isQuestion, parseDailyVoiceOrTextLog, questionFood, voiceLiquidsMl } from './voiceLog';
+import { answerQuestion, isQuestion, parseDailyVoiceOrTextLog, questionFood, voiceLiquidsMl, voiceLogFromSemantic } from './voiceLog';
+import { moodSummary } from '../utils/llmGrounding';
 import { buildClinicalSummary } from './medications';
 import { addClinicalExtra, saveDayBalance } from '../hooks/useClinical';
 import { GUIDE_RESPONSE } from './__fixtures__/renalGuide';
@@ -197,5 +198,41 @@ describe('Auditoría v12.1: lo comido de verdad reemplaza a lo propuesto', () =>
   it('un tercer pollo sí supera el tope de 2 porciones de carne por día', () => {
     const extras: ClinicalExtra[] = ['m1', 'm2', 'm4'].map((m) => ({ ...extra('pollo', 'X'), mealId: m, status: 'permitido' as const }));
     expect(dayBalance(plan, dayItems(plan, [], extras), { scope: 'comido' }).rubros.find((r) => r.id === 'proteina')!.level).toBe('over');
+  });
+});
+
+describe('Dieta Recetada con IA (v12.2): se confía en la comprensión y se valida contra la guía', () => {
+  const ctx = { plan, meals, meds: MEDS, date: '2026-12-05', now: '18:00' };
+  const vitals = { weightKg: null, sleepHours: null, steps: null };
+  const jose = {
+    engine: 'gemini' as const,
+    meals: [],
+    liquids: [],
+    medications: [{ spokenName: 'este medicamento', taken: true, timeContext: 'ahora' }],
+    moodAndSymptoms: { moodLevel: 'regular' as const, energyLevel: null, spokenPhrase: 'se siente más o menos', notes: null },
+    activities: [],
+    vitals,
+  };
+
+  it('"José ahora tomó este medicamento… se siente más o menos": remedio marcado + Ánimo: Regular', () => {
+    const log = voiceLogFromSemantic(jose, ctx);
+    expect(log.engine).toBe('ia');
+    expect(log.meds).toEqual([expect.objectContaining({ medicationId: 7, name: 'Losartán 50 mg' })]);
+    expect(moodSummary(log.mood!)).toBe('Ánimo: Regular («se siente más o menos»)');
+  });
+
+  it('con varios remedios no se adivina: se elige en la tarjeta (o queda "Medicación tomada")', () => {
+    const two = [...MEDS, { ...MEDS[0], id: 8, name: 'Calcitriol' }];
+    const log = voiceLogFromSemantic(jose, { ...ctx, meds: two });
+    expect(log.meds).toEqual([]);
+    expect(log.unnamedMeds).toEqual(['este medicamento (ahora)']);
+  });
+
+  it('cada componente de un plato pasa por el semáforo de la guía (el texto lleva base + componentes)', () => {
+    const log = voiceLogFromSemantic(
+      { ...jose, medications: [], moodAndSymptoms: null, meals: [{ slot: 'cena', displayName: 'Hamburguesa con queso', baseFoodQuery: 'medallón de carne de hamburguesa', baseCategory: 'carnes', quantity: 1, unit: 'unidad', explicitGrams: null, components: [{ query: 'queso', grams: 20, category: 'lacteos' }] }] },
+      ctx,
+    );
+    expect(log.foods).toEqual([expect.objectContaining({ mealLabel: 'Cena', text: 'medallón de carne de hamburguesa con queso' })]);
   });
 });

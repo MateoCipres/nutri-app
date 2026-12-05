@@ -9,6 +9,8 @@ import { understandDayLog } from '../../services/parseLogClient';
 import { searchFoods } from '../../utils/foodSearch';
 import { catalogToFood, searchCatalog } from '../../utils/catalogFoods';
 import { itemFor } from '../../utils/mealResolver';
+import { ENERGY_LABEL, moodSummary, setPartGrams } from '../../utils/llmGrounding';
+import { EnginePill } from '../layout/EnginePill';
 import { parseChunk, resolveGrams } from '../../utils/naturalLanguageParser';
 import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
@@ -147,6 +149,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
       <DayLogPreviewSheet
         parse={preview}
         foods={foods}
+        medications={meds ?? []}
         onClose={() => setPreview(null)}
         onSave={async (p) => {
           const u = await saveDayLog(p, { date, clinical, weightKg });
@@ -197,6 +200,7 @@ function regram(it: ResolvedItem, grams: number): ResolvedItem {
       portionLabel: `${g} ${it.food.unitType}`,
     };
   }
+  if (it.parts) return setPartGrams(it, null, g);
   if (it.ingredients && it.grams > 0) {
     const f = g / it.grams;
     const ings = it.ingredients.map((x) => ({ ...x, totalGramsOrMl: Math.round(x.totalGramsOrMl * f), calories: Math.round(x.calories * f), protein: r1(x.protein * f), carbs: r1(x.carbs * f), fat: r1(x.fat * f) }));
@@ -287,9 +291,29 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const Row = ({ children }: { children: ReactNode }) => <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5">{children}</div>;
+const Row = ({ children, below }: { children: ReactNode; below?: ReactNode }) =>
+  below ? (
+    <div className="rounded-xl border border-line bg-surfaceHover px-3 py-1.5">
+      <div className="flex min-h-[52px] items-center gap-2">{children}</div>
+      {below}
+    </div>
+  ) : (
+    <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5">{children}</div>
+  );
 
-export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { parse: DayLogParse | null; foods?: FoodItem[]; onClose: () => void; onSave: (p: DayLogParse) => Promise<void> }) {
+export function DayLogPreviewSheet({
+  parse,
+  foods = [],
+  medications = [],
+  onClose,
+  onSave,
+}: {
+  parse: DayLogParse | null;
+  foods?: FoodItem[];
+  medications?: { id?: number; name: string; active?: boolean }[];
+  onClose: () => void;
+  onSave: (p: DayLogParse) => Promise<void>;
+}) {
   const [p, setP] = useState<DayLogParse | null>(parse);
   const [picking, setPicking] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -332,6 +356,9 @@ export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { par
       }
     >
       <div className="space-y-5 text-base">
+        <div className="flex justify-end">
+          <EnginePill engine={p.engine ?? 'local'} />
+        </div>
         {p.meals.length > 0 && (
           <Section title={`🍽️ Comidas · ${totalKcal.toLocaleString('es-AR')} kcal`}>
             {p.meals.map((m, mi) => (
@@ -353,14 +380,35 @@ export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { par
                       onRemove={() => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
                     />
                   ) : (
-                  <Row key={`${ii}-${it.raw}`}>
+                  <Row
+                    key={`${ii}-${it.raw}`}
+                    below={
+                      it.parts && it.ingredients ? (
+                        <ul className="mt-1 space-y-1 border-t border-line pt-1.5" aria-label={`Ingredientes de ${it.name}`} data-testid="ingredient-breakdown">
+                          {it.ingredients.map((ing, gi) => (
+                            <li key={`${gi}-${ing.foodName}`} className="flex flex-wrap items-center gap-2">
+                              <span className="min-w-0 flex-1 break-words text-sm text-cream">
+                                {ing.foodName} <span className="text-xs text-creamMuted tabular-nums">· {ing.calories} kcal</span>
+                              </span>
+                              <NumField
+                                value={ing.totalGramsOrMl}
+                                unit={it.parts![gi]?.food.unitType ?? 'g'}
+                                label={`Gramos de ${ing.foodName}`}
+                                onChange={(n) => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.map((x, j) => (j === ii ? setPartGrams(x, gi, n) : x)) })) }))}
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      ) : undefined
+                    }
+                  >
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold leading-tight text-cream">{it.name}</p>
                       <p className="text-xs text-creamMuted tabular-nums">
                         {it.calories} kcal · P {fmt(it.protein)} · C {fmt(it.carbs)} · G {fmt(it.fat)}
                         {it.note ? ` · ${it.note}` : ''}
                       </p>
-                      {it.ingredients && it.ingredients.length > 1 && <p className="text-xs text-creamMuted">{it.ingredients.map((x) => x.foodName).join(' + ')}</p>}
+                      {it.ingredients && it.ingredients.length > 1 && !it.parts && <p className="text-xs text-creamMuted">{it.ingredients.map((x) => x.foodName).join(' + ')}</p>}
                     </div>
                     <NumField
                       value={it.grams}
@@ -380,16 +428,48 @@ export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { par
           </Section>
         )}
         {(p.medications ?? []).length > 0 && (
-          <Section title="💊 Remedios tomados">
-            {p.medications.map((m, i) => (
-              <Row key={`${i}-${m.raw}`}>
-                <div className="min-w-0 flex-1">
-                  <p className="break-words font-semibold text-cream">{m.name}</p>
-                  <p className="text-xs text-creamMuted">{m.medicationId != null ? 'Se marca como tomado en tu medicación de hoy' : 'No está cargado en Medicación: queda anotado sólo en esta revisión'}</p>
-                </div>
-                <RemoveBtn label={m.name} onClick={() => update((d) => ({ ...d, medications: d.medications.filter((_, k) => k !== i) }))} />
-              </Row>
-            ))}
+          <Section title="💊 Medicación">
+            {p.medications.map((m, i) => {
+              const active = medications.filter((x) => x.active !== false && x.id != null);
+              return (
+                <Row key={`${i}-${m.raw}`}>
+                  <label className="flex min-h-[48px] min-w-[48px] items-center justify-center">
+                    <input
+                      type="checkbox"
+                      className="h-6 w-6 accent-golden"
+                      checked={m.confirmed !== false}
+                      aria-label={`Confirmar ${m.name}`}
+                      onChange={(e) => update((d) => ({ ...d, medications: d.medications.map((x, k) => (k === i ? { ...x, confirmed: e.target.checked } : x)) }))}
+                    />
+                  </label>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words font-semibold text-cream">{m.medicationId != null ? (active.find((x) => x.id === m.medicationId)?.name ?? m.name) : m.name}</p>
+                    {m.generic && active.length > 0 && (
+                      <select
+                        className="field mt-1 min-h-[48px] w-full text-base"
+                        aria-label="¿Qué remedio fue?"
+                        value={m.medicationId ?? ''}
+                        onChange={(e) => {
+                          const id = e.target.value ? Number(e.target.value) : undefined;
+                          update((d) => ({ ...d, medications: d.medications.map((x, k) => (k !== i ? x : { ...x, medicationId: id })) }));
+                        }}
+                      >
+                        <option value="">¿Qué remedio fue?</option>
+                        {active.map((x) => (
+                          <option key={x.id} value={x.id}>
+                            {x.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <p className="text-xs text-creamMuted">
+                      {m.medicationId != null ? 'Se marca como tomado en tu medicación de hoy' : m.generic ? 'Si no elegís cuál, queda anotado "Medicación tomada" con la hora' : 'No está cargado en Medicación: queda anotado sólo en esta revisión'}
+                    </p>
+                  </div>
+                  <RemoveBtn label={m.name} onClick={() => update((d) => ({ ...d, medications: d.medications.filter((_, k) => k !== i) }))} />
+                </Row>
+              );
+            })}
           </Section>
         )}
         {p.repeatYesterday.length > 0 && (
@@ -435,7 +515,7 @@ export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { par
           </Section>
         )}
         {p.workouts.length > 0 && (
-          <Section title="🏋️ Gimnasio">
+          <Section title="🏃 Actividad">
             {p.workouts.map((w, i) => (
               <Row key={`${i}-${w.raw}`}>
                 <div className="min-w-0 flex-1">
@@ -458,11 +538,13 @@ export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { par
           </Section>
         )}
         {p.mood && (
-          <Section title="🧠 Cómo me siento">
+          <Section title="🧠 Estado de ánimo / Síntomas">
             <Row>
               <div className="min-w-0 flex-1">
-                <p className="font-semibold text-cream">{p.mood.tags.join(' · ')}</p>
-                {p.mood.note && <p className="text-xs text-creamMuted">“{p.mood.note}”</p>}
+                <p data-testid="mood-summary" className="break-words font-semibold text-cream">{moodSummary(p.mood)}</p>
+                {p.mood.energy && <p className="text-xs text-creamMuted">Energía: {ENERGY_LABEL[p.mood.energy]}</p>}
+                {p.mood.symptoms && <p className="text-xs text-creamMuted">Síntomas: {p.mood.symptoms}</p>}
+                {!p.mood.level && p.mood.note && <p className="text-xs text-creamMuted">“{p.mood.note}”</p>}
               </div>
               <RemoveBtn label="cómo me siento" onClick={() => update((d) => ({ ...d, mood: null }))} />
             </Row>
@@ -470,7 +552,7 @@ export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { par
         )}
         {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.map(shortUnknown).join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
         {unresolved > 0 && <p className="text-sm text-creamMuted">Lo marcado con ⚠️ no se guarda hasta que elijas el alimento.</p>}
-        {p.engine === 'ia' && <p className="text-xs text-creamMuted">✨ Entendido con IA · calorías y macros de tu base de alimentos</p>}
+        {p.engine === 'ia' && <p className="text-xs text-creamMuted">Calorías, macros y minerales salen de tu base de alimentos.</p>}
         {empty && <p className="text-sm text-creamMuted">No queda nada para guardar.</p>}
         {error && <p className="text-sm text-cream">{error}</p>}
       </div>
