@@ -1,14 +1,18 @@
+import { resolveGeminiApiKey } from '../../db/seedData';
 import { ActivityGoalsCard, CalorieCyclingCard, OutOfHomeDaysCard, ReadingSizeCard } from './PreferenceCards';
 import { ModeSelectorCard } from '../clinical/ClinicalViews';
 import { MedicationManager } from '../clinical/Medication';
-import { ClipboardList, PencilLine } from 'lucide-react';
+import { ClipboardList, Inbox, PencilLine } from 'lucide-react';
 import { ReminderSettingsCard } from './ReminderSettingsCard';
 import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
+import { ClinicalShareActions } from '../clinical/ClinicalShare';
+import { DoctorSummaryButton, ShoppingListButton } from '../clinical/ClinicalTools';
+import { APP_VERSION_LABEL } from '../../services/appVersion';
+import { fluidGoal } from '../../services/foodGuide';
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Save } from 'lucide-react';
 import { db } from '../../db/database';
-import { DEFAULT_GEMINI_API_KEY } from '../../db/seedData';
 import { calculateGoalsFromProfile, parseLocaleNumber, type GoalResult } from '../../services/nutritionMath';
 import { useGoalData } from '../../hooks/useGoalData';
 import { GoalDotsCalendar } from '../progress/GoalDotsCalendar';
@@ -24,6 +28,8 @@ interface ProfileGoalsViewProps {
   openNewMed?: boolean;
   onMedsOpened?: () => void;
   onPlanWizard?: (initial: NutritionistPlan | null) => void;
+  /** Recibir un plan nuevo de un familiar (QR, código o archivo). */
+  onReceivePlan?: () => void;
 }
 
 const GOALS: { id: GoalType; label: string }[] = [
@@ -32,7 +38,7 @@ const GOALS: { id: GoalType; label: string }[] = [
   { id: 'superavit', label: 'Superávit' },
 ];
 
-export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = false, onMedsOpened, onPlanWizard }: ProfileGoalsViewProps) {
+export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = false, onMedsOpened, onPlanWizard, onReceivePlan }: ProfileGoalsViewProps) {
   const clinical = profile.appMode === 'recetada';
   const modeCard = <ModeSelectorCard profile={profile} hasPlan={!!plan} onNeedPlan={() => onPlanWizard?.(null)} />;
   const goalData = useGoalData(profile, goals);
@@ -132,15 +138,15 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
       {clinical && (
         <>
           {modeCard}
-          <section className="card space-y-3 p-4" aria-label="Mi plan">
+          <section className="card space-y-3 p-4" aria-label="Dieta Recetada: mi plan">
             <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
-              <ClipboardList size={16} className="text-golden" /> Mi plan
+              <ClipboardList size={16} className="text-golden" /> Dieta Recetada · Mi plan
             </h2>
             {plan ? (
               <>
                 <p className="font-bold text-cream">{plan.name}</p>
                 <p className="text-xs text-creamMuted">
-                  {plan.meals.length} comidas · {plan.prohibited.length} prohibidos{plan.maxLiquidsMl ? ` · líquidos máx. ${plan.maxLiquidsMl} ml` : ''}
+                  {plan.meals.length} comidas · {plan.prohibited.length} prohibidos{fluidGoal(plan) ? ` · líquidos ${fluidGoal(plan)!.type === 'min' ? 'mín.' : 'máx.'} ${fluidGoal(plan)!.ml} ml` : ''}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" className="btn-secondary text-sm" onClick={() => onPlanWizard?.(plan)}>
@@ -150,14 +156,29 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
                     Plan nuevo
                   </button>
                 </div>
+                <ShoppingListButton plan={plan} />
+                <DoctorSummaryButton plan={plan} />
+                <ClinicalShareActions plan={plan} />
+                {onReceivePlan && (
+                  <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={onReceivePlan}>
+                    <Inbox size={18} /> Recibir plan de un familiar
+                  </button>
+                )}
               </>
             ) : (
-              <button type="button" className="btn-primary w-full" onClick={() => onPlanWizard?.(null)}>
-                Cargar mi plan 📋
-              </button>
+              <>
+                <button type="button" className="btn-primary w-full" onClick={() => onPlanWizard?.(null)}>
+                  Cargar mi plan 📋
+                </button>
+                {onReceivePlan && (
+                  <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={onReceivePlan}>
+                    <Inbox size={18} /> Recibir plan de un familiar
+                  </button>
+                )}
+              </>
             )}
           </section>
-          <MedicationManager autoOpen={openNewMed} onAutoOpened={onMedsOpened} />
+          <MedicationManager autoOpen={openNewMed} onAutoOpened={onMedsOpened} apiKey={resolveGeminiApiKey(profile)} />
         </>
       )}
 
@@ -249,9 +270,6 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
         <p className="text-sm text-creamMuted">
           Pegá tu API Key gratuita de Google AI Studio para leer etiquetas con Gemini. Se guarda sólo en este celular.
         </p>
-        {DEFAULT_GEMINI_API_KEY && !apiKey.trim() && (
-          <p className="text-sm text-golden">Gemini ya está activo con la clave de fábrica de la app. Cargá la tuya sólo si querés reemplazarla.</p>
-        )}
         <div className="flex gap-2">
           <input
             aria-label="API Key de Gemini"
@@ -291,6 +309,10 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
       <BackupSection />
 
       <AboutKcalaCard />
+
+      <p className="pb-2 text-center text-xs font-semibold tracking-wide text-creamMuted tabular-nums" data-testid="app-version">
+        {APP_VERSION_LABEL}
+      </p>
     </div>
   );
 }

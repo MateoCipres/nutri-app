@@ -1,0 +1,175 @@
+/**
+ * Auto-actualización inmediata de la PWA (v11.2).
+ * El service worker se genera con skipWaiting + clientsClaim (vite.config.ts): cada deploy nuevo se instala y toma el
+ * control solo. Este gestor:
+ *  - busca versión nueva al iniciar, cada 60 s mientras la app está abierta, al volver a primer plano y al recuperar el foco;
+ *  - recarga UNA sola vez apenas el SW nuevo toma el control (controllerchange), sin que haya que cerrar la app;
+ *  - nunca corta lo que se está haciendo: con un modal abierto, un archivo subiéndose / leyéndose o un campo de texto en
+ *    edición, la recarga espera y se hace apenas se cierra el modal, termina la subida o se sale del campo.
+ */
+
+export const CHECK_EVERY_MS = 60_000;
+
+export interface UpdateDeps {
+  sw: {
+    readonly controller: unknown;
+    addEventListener(type: 'controllerchange', fn: () => void): void;
+    register(url: string, opts: { scope: string }): Promise<{ update(): Promise<unknown> }>;
+  };
+  doc: { readonly visibilityState: string; addEventListener(type: string, fn: () => void, opts?: boolean | AddEventListenerOptions): void };
+  win: { addEventListener(type: string, fn: () => void): void; setInterval(fn: () => void, ms: number): unknown };
+  reload: () => void;
+  /** ¿Hay un campo de texto en edición? (en la app: el elemento con foco es un input / textarea / editable). */
+  isEditing?: () => boolean;
+  /** Para diferir el reintento al salir de un campo (en pruebas, inmediato). */
+  defer?: (fn: () => void) => void;
+}
+
+export interface UpdateManager {
+  start(swUrl?: string): Promise<void>;
+  /** Bloquea la recarga mientras dura algo que no se puede cortar (modal, subida). Devuelve cómo liberarlo. */
+  hold(reason: string): () => void;
+  /** Hay una versión nueva esperando para recargar. */
+  isPending(): boolean;
+  onPending(fn: (pending: boolean) => void): () => void;
+  /** Recarga ya, aunque haya algo abierto (lo pide la persona desde el aviso). */
+  reloadNow(): void;
+  /** Busca una versión nueva en el servidor. */
+  check(): void;
+}
+
+export function createUpdateManager(deps: UpdateDeps): UpdateManager {
+  const holds = new Map<number, string>();
+  let nextHold = 1;
+  let pending = false;
+  let reloading = false;
+  let started = false;
+  let reg: { update(): Promise<unknown> } | null = null;
+  const listeners = new Set<(p: boolean) => void>();
+  const editing = deps.isEditing ?? (() => false);
+  const defer = deps.defer ?? ((fn: () => void) => setTimeout(fn, 0));
+
+  const doReload = () => {
+    if (reloading) return;
+    reloading = true;
+    deps.reload();
+  };
+
+  /** Recarga si hay versión nueva y nada que la frene; si algo la frena, avisa y espera. */
+  const tryReload = () => {
+    if (!pending || reloading) return;
+    if (holds.size > 0 || editing()) {
+      listeners.forEach((fn) => fn(true));
+      return;
+    }
+    doReload();
+  };
+
+  const check = () => {
+    if (reg) void reg.update().catch(() => undefined);
+  };
+
+  return {
+    async start(swUrl = '/sw.js') {
+      if (started) return;
+      started = true;
+      // Sin controlador previo es la primera instalación (clientsClaim): no hay versión vieja que reemplazar.
+      const hadController = !!deps.sw.controller;
+      deps.sw.addEventListener('controllerchange', () => {
+        if (!hadController) return;
+        pending = true;
+        tryReload();
+      });
+      // Al salir de un campo de texto, si había una recarga esperando, se hace.
+      deps.doc.addEventListener('focusout', () => defer(tryReload), true);
+      deps.doc.addEventListener('visibilitychange', () => {
+        if (deps.doc.visibilityState !== 'visible') return;
+        if (pending) tryReload();
+        else check();
+      });
+      deps.win.addEventListener('focus', () => (pending ? tryReload() : check()));
+      try {
+        reg = await deps.sw.register(swUrl, { scope: '/' });
+        check();
+        deps.win.setInterval(check, CHECK_EVERY_MS);
+      } catch {
+        /* sin service worker (navegador viejo o modo privado): la app sigue igual */
+      }
+    },
+    hold(reason) {
+      const id = nextHold++;
+      holds.set(id, reason);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holds.delete(id);
+        tryReload();
+      };
+    },
+    isPending: () => pending,
+    onPending(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    reloadNow: doReload,
+    check,
+  };
+}
+
+/** Un campo de texto con foco (escribir no se corta por una actualización). */
+export function isTextEditing(doc: Document = document): boolean {
+  const el = doc.activeElement as HTMLElement | null;
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = (el as HTMLInputElement).type;
+  return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(type);
+}
+
+// ---------------------------------------------------------------------------
+// Instancia de la app
+// ---------------------------------------------------------------------------
+
+let manager: UpdateManager | null = null;
+
+function appManager(): UpdateManager | null {
+  if (manager) return manager;
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
+  manager = createUpdateManager({
+    sw: navigator.serviceWorker,
+    doc: document,
+    win: { addEventListener: (t, fn) => window.addEventListener(t, fn), setInterval: (fn, ms) => window.setInterval(fn, ms) },
+    reload: () => window.location.reload(),
+    isEditing: () => isTextEditing(),
+  });
+  return manager;
+}
+
+export function startServiceWorker(swUrl = '/sw.js') {
+  if (import.meta.env.DEV) return;
+  void appManager()?.start(swUrl);
+}
+
+/** Frena la recarga automática mientras dura algo que no se puede cortar. Sin service worker, no hace nada. */
+export function holdUpdates(reason: string): () => void {
+  return appManager()?.hold(reason) ?? (() => undefined);
+}
+
+/** Envuelve una tarea (subida / lectura de archivo) para que una actualización no la corte. */
+export async function withUpdateHold<T>(reason: string, task: () => Promise<T>): Promise<T> {
+  const release = holdUpdates(reason);
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
+
+export const isUpdateReady = () => appManager()?.isPending() ?? false;
+export const onUpdateReady = (fn: (ready: boolean) => void) => appManager()?.onPending(fn) ?? (() => undefined);
+export function reloadToUpdate() {
+  const m = appManager();
+  if (m) m.reloadNow();
+  else window.location.reload();
+}

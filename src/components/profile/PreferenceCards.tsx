@@ -93,7 +93,7 @@ export function CalorieCyclingCard({ profile, targetCalories }: { profile: UserP
   );
 }
 
-/** Tamaño de lectura: Normal (16 px) o Grande (18 px), pensado para familiares. */
+/** Tamaño de letra: Normal (16 px), Grande (18 px) o Extra Grande (20 px), pensado para adultos mayores. */
 export function ReadingSizeCard({ profile }: { profile: UserProfile }) {
   const size = profile.textSize ?? 'normal';
   return (
@@ -102,12 +102,13 @@ export function ReadingSizeCard({ profile }: { profile: UserProfile }) {
         <Type size={20} className="text-golden" /> Apariencia y accesibilidad
       </h2>
       <div>
-        <p className="field-label">Tamaño de lectura</p>
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="Tamaño de lectura">
+        <p className="field-label">Tamaño de letra</p>
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="Tamaño de letra">
           {(
             [
               ['normal', 'Normal'],
               ['grande', 'Grande'],
+              ['extra', 'Extra Grande'],
             ] as const
           ).map(([v, label]) => (
             <button
@@ -116,7 +117,7 @@ export function ReadingSizeCard({ profile }: { profile: UserProfile }) {
               role="radio"
               aria-checked={size === v}
               onClick={() => patchProfile(() => ({ textSize: v }))}
-              className={`min-h-[44px] rounded-lg font-bold ${v === 'grande' ? 'text-lg' : 'text-sm'} ${size === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              className={`min-h-[52px] rounded-lg px-1 font-bold leading-tight ${v === 'extra' ? 'text-lg' : v === 'grande' ? 'text-base' : 'text-sm'} ${size === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
             >
               {label}
             </button>

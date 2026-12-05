@@ -1,3 +1,4 @@
+import { holdUpdates } from '../../services/swUpdate';
 import { useEffect, type ReactNode } from 'react';
 import { BookOpen, Camera, ChartLine, ChefHat, Dumbbell, MessageCircle, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
 
@@ -32,7 +33,7 @@ interface MobileShellProps {
 export function MobileShell({ tab, onTabChange, children, clinical = false, onAssistant }: MobileShellProps) {
   const tabs = clinical ? CLINICAL_TABS : TABS;
   return (
-    <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-hidden">
+    <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-clip">
       <header className="flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <p className="flex min-w-0 flex-1 items-baseline gap-2 leading-none">
           <span className="text-base font-black tracking-[0.18em] text-golden">KCALA</span>
@@ -44,7 +45,7 @@ export function MobileShell({ tab, onTabChange, children, clinical = false, onAs
           </button>
         )}
       </header>
-      <main className="px-4 pt-3">{children}</main>
+      <main className="screen-content px-4 pt-3">{children}</main>
 
       <nav
         aria-label="Navegación principal"
@@ -79,6 +80,35 @@ export function MobileShell({ tab, onTabChange, children, clinical = false, onAs
   );
 }
 
+// Bloqueo del scroll de fondo con contador: con dos hojas abiertas que se cierran en otro orden, el viejo
+// "guardar y restaurar overflow" dejaba la página trabada en 'hidden'. Ahora se libera al cerrarse la última.
+let scrollLocks = 0;
+export function lockPageScroll(): () => void {
+  scrollLocks += 1;
+  document.documentElement.style.overflowY = 'hidden';
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    scrollLocks = Math.max(0, scrollLocks - 1);
+    if (scrollLocks === 0) {
+      document.documentElement.style.overflowY = '';
+      document.body.style.overflow = '';
+    }
+  };
+}
+
+/**
+ * Red de seguridad: si no hay ninguna hoja abierta, html y body no pueden quedar con overflow hidden
+ * (ej. después de importar un plan por enlace o de una recarga a mitad de un modal).
+ */
+export function releaseStrayScrollLock(): void {
+  if (scrollLocks > 0) return;
+  document.documentElement.style.overflowY = '';
+  document.documentElement.style.overflow = '';
+  document.body.style.overflow = '';
+}
+
 interface BottomSheetProps {
   open: boolean;
   title: string;
@@ -92,14 +122,16 @@ export function BottomSheet({ open, title, onClose, children, footer }: BottomSh
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const release = lockPageScroll();
+    // Con un modal abierto (edición, escaneo, revisión) una actualización espera a que se cierre.
+    const releaseUpdate = holdUpdates(`modal: ${title}`);
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      release();
+      releaseUpdate();
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open, onClose, title]);
 
   if (!open) return null;
 

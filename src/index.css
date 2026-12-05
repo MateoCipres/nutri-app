@@ -6,12 +6,48 @@
   color-scheme: dark;
 }
 
+/*
+ * Scroll con 1 dedo (v11.1). Antes html y body tenían overflow-x: hidden + overscroll-behavior-y: none:
+ * eso convertía al body en un contenedor de scroll SIN nada que scrollear y le cortaba el encadenamiento al documento,
+ * así que en el celular el dedo "scrolleaba" el body y el gesto moría ahí (sólo andaba el pinch-zoom).
+ * Reglas: el único que scrollea es el documento (html). body y #root recortan lo horizontal con `clip`, que NO crea
+ * un contenedor de scroll. overscroll-behavior sólo en html (evita el "tirar para recargar" sin cortar nada).
+ * Lo controla e2e/scroll.spec.ts.
+ */
+html,
+body,
+#root {
+  touch-action: pan-x pan-y;
+  min-height: 100dvh;
+}
+
+html {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+}
+
+body,
+#root {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+/*
+ * v11.3 (Android Chrome / PWA instalada): el contenido de las pestañas y las tarjetas (comidas incluidas) declaran
+ * pan-y explícito, así el arrastre vertical de 1 dedo siempre lo toma el navegador. Las filas con scroll horizontal
+ * de adentro siguen andando (Chrome las resuelve en su propio contenedor). Ningún contenedor de pestaña lleva
+ * height: 100vh/100dvh con overflow: hidden: lo controla e2e/scroll.spec.ts.
+ */
+.screen-content,
+.card {
+  touch-action: pan-y;
+}
+
 html,
 body {
   background-color: #1c1c1c;
   color: #fff8e6;
-  overflow-x: hidden;
-  overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
 }
@@ -56,4 +92,68 @@ input[type='time']::-webkit-calendar-picker-indicator {
   .chip-on {
     @apply border-golden bg-golden text-charcoal;
   }
+}
+
+/*
+ * v11.6 — Hoy en Dieta Recetada, pensado para adultos mayores: texto de 18 px, títulos de 22 px y botones de al menos
+ * 52 px (todo en rem, así escala con "Tamaño de letra"). Los grises claros sobre el fondo oscuro superan 7:1 (AAA).
+ */
+.clinical-today {
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+.clinical-today .text-sm,
+.clinical-today .text-base {
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+.clinical-today .text-xs {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+.clinical-today h2 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+.clinical-today .text-lg {
+  font-size: 1.25rem;
+}
+.clinical-today .btn-primary,
+.clinical-today .btn-secondary {
+  min-height: 3.25rem;
+}
+
+/* Barra fija "Hablar / Escribir": arriba de la navegación (h-16) y del borde seguro; el espaciador deja libre el final. */
+.voice-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(4rem + env(safe-area-inset-bottom));
+  z-index: 30;
+  padding: 0.5rem 0;
+  background: rgba(28, 28, 28, 0.96);
+  border-top: 1px solid #333333;
+}
+.voice-bar-spacer {
+  height: calc(var(--voice-bar-h, 5rem) + 0.5rem);
+}
+
+/* "↩️ Me equivoqué, deshacer": 8 s, arriba de la barra de voz (y por encima de las hojas). */
+.undo-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 1.5rem);
+  max-width: 26.5rem;
+  bottom: calc(4rem + var(--voice-bar-h, 5rem) + 0.5rem + env(safe-area-inset-bottom));
+  z-index: 60;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  border: 2px solid #f5b700;
+  background: #262626;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }

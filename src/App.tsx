@@ -14,6 +14,10 @@ import { useMedicationReminders } from './hooks/useMedicationReminders';
 import { isClinical, setAppMode, useActivePlan } from './hooks/useClinical';
 import type { NutritionistPlan } from './types/nutrition';
 import { readSharedContent } from './services/sharedContent';
+import { pageStorage, readPendingImport, runPendingImport } from './services/pendingImport';
+import { ImportedPlanNotice } from './components/clinical/ImportedPlanNotice';
+import { ReceivePlanSheet } from './components/clinical/ReceivePlan';
+import type { ReceivedPlan } from './services/clinicalTransfer';
 import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -29,7 +33,7 @@ import { decodeFoodShare } from './utils/foodShare';
 import { useReminders } from './hooks/useReminders';
 import { useWeeklyCheckIn } from './hooks/useWeeklyCheckIn';
 import { markSupplementTaken } from './services/supplementStock';
-import { MobileShell, type TabId } from './components/layout/MobileShell';
+import { MobileShell, releaseStrayScrollLock, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
 import { MealStageSection } from './components/dashboard/MealStageSection';
 import { AddEntryModal } from './components/dashboard/AddEntryModal';
@@ -86,6 +90,15 @@ export default function App() {
     setUndo({ entries: list, message: list.length === 1 ? `Eliminado: ${list[0].foodName}` : 'Comida eliminada' });
   };
   const [importDraft, setImportDraft] = useState<FoodDraft | null>(null);
+  // Aviso grande al importar un plan por enlace.
+  const [imported, setImported] = useState<{ planName: string; meds: number } | null>(null);
+  /** Plan recibido de un familiar (enlace, QR, código o archivo): aviso grande y a Hoy. */
+  const showImported = useCallback((r: ReceivedPlan) => {
+    setTab('diario');
+    setDate(toDateKey());
+    window.scrollTo(0, 0);
+    setImported(r);
+  }, []);
   // Contenido compartido desde otra app (Web Share Target).
   const [sharedInput, setSharedInput] = useState<{ text?: string; photo?: File | null } | null>(null);
   const [sharedImage, setSharedImage] = useState<File | null>(null);
@@ -103,10 +116,26 @@ export default function App() {
     const action = params.get('action');
     const importFood = params.get('importFood');
     const shared = params.get('shared');
-    if (!action && !importFood && !shared) return;
+    const clinicalPlan = readPendingImport(window.location, pageStorage());
+    if (!action && !importFood && !shared && !clinicalPlan) return;
     startupActionHandled = true;
-    window.history.replaceState(null, '', window.location.pathname);
     const today = toDateKey();
+    if (clinicalPlan) {
+      // Plan enviado por un familiar: queda activo en modo Dieta Recetada, offline y sin pedir ninguna API Key.
+      // La URL y sessionStorage se limpian recién cuando el plan quedó guardado (una recarga a mitad no lo pierde).
+      runPendingImport({ loc: window.location, storage: pageStorage(), history: window.history }).then((r) => {
+        if (!r) return;
+        if (!r.ok) return setToast(r.error);
+        setTab('diario');
+        setDate(toDateKey());
+        window.scrollTo(0, 0);
+        releaseStrayScrollLock();
+        setImported({ planName: r.planName, meds: r.medsAdded + r.medsUpdated });
+      });
+      return;
+    }
+    // Se limpia la URL enseguida: recargar o volver atrás no repite la importación.
+    window.history.replaceState(null, '', window.location.pathname);
     if (shared) {
       // Web Share Target: el service worker dejó la imagen/texto en Cache Storage; se lee una vez y se borra.
       readSharedContent().then((content) => {
@@ -167,6 +196,7 @@ export default function App() {
   const clinical = isClinical(profile);
   const [planWizard, setPlanWizard] = useState<{ initial: NutritionistPlan | null } | null>(null);
   const [openNewMed, setOpenNewMed] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
   useEffect(() => {
     if (!profile) return;
     if (clinical && (tab === 'alimentos' || tab === 'escanear' || tab === 'entrenos')) setTab('diario');
@@ -206,9 +236,12 @@ export default function App() {
     [habitRaw, date],
   );
 
-  // Tamaño de lectura: escala la tipografía base (16 → 18 px); todo el diseño está en rem.
+  // Tamaño de letra: escala la tipografía base (16 → 18 → 20 px) con --font-scale; todo el diseño está en rem.
   useEffect(() => {
-    document.documentElement.style.fontSize = profile?.textSize === 'grande' ? '112.5%' : '';
+    const scale = profile?.textSize === 'extra' ? 1.25 : profile?.textSize === 'grande' ? 1.125 : 1;
+    const root = document.documentElement;
+    root.style.setProperty('--font-scale', String(scale));
+    root.style.fontSize = scale === 1 ? '' : 'calc(100% * var(--font-scale))';
   }, [profile?.textSize]);
 
   const closeAdd = useCallback(() => {
@@ -260,22 +293,16 @@ export default function App() {
         <ClinicalToday
           plan={activePlan ?? null}
           topSlot={
-            <DayLogBar
-              date={toDateKey()}
-              clinical
-              foods={foods}
-              recipes={recipes}
-              weightKg={lastWeight?.weightKg ?? profile.weightKg}
-              remaining={null}
-              onToast={setToast}
-              onOpenAssistant={() => setAssistantOpen(true)}
-            />
+            <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setAssistantOpen(true)}>
+              💬 Preguntarle al Asistente
+            </button>
           }
           onLoadPlan={() => setPlanWizard({ initial: null })}
           onManageMeds={() => {
             setTab('perfil');
             setOpenNewMed(true);
           }}
+          onReceivePlan={() => setReceiveOpen(true)}
         />
       )}
       {tab === 'recetas' && clinical && (
@@ -445,6 +472,7 @@ export default function App() {
           openNewMed={openNewMed}
           onMedsOpened={() => setOpenNewMed(false)}
           onPlanWizard={(initial) => setPlanWizard({ initial })}
+          onReceivePlan={() => setReceiveOpen(true)}
         />
       )}
       <PlanWizard
@@ -456,7 +484,9 @@ export default function App() {
           setToast(m);
           setTab('diario');
         }}
+        onImported={showImported}
       />
+      <ReceivePlanSheet open={receiveOpen} onClose={() => setReceiveOpen(false)} onImported={showImported} />
 
       <AddEntryModal
         open={addStage !== null}
@@ -525,6 +555,16 @@ export default function App() {
       />
       <EntryActionsSheet target={entryActions} onClose={() => setEntryActions(null)} onDone={setToast} onDelete={deleteWithUndo} />
       <ImportFoodSheet draft={importDraft} onClose={() => setImportDraft(null)} onDone={setToast} />
+      <ImportedPlanNotice
+        info={imported}
+        onClose={() => {
+          setImported(null);
+          releaseStrayScrollLock();
+          setTab('diario');
+          setDate(toDateKey());
+          window.scrollTo(0, 0);
+        }}
+      />
       <UpdateBanner />
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (

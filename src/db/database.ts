@@ -24,6 +24,9 @@ import {
   type ExerciseLog,
   type DailySteps,
   type DailySleep,
+  type ToleranceLog,
+  type PlanFavorite,
+  type ClinicalExtra,
   type OnlineFoodCache,
 } from '../types/nutrition';
 
@@ -49,6 +52,9 @@ export class NutritionDB extends Dexie {
   exerciseLogs!: Table<ExerciseLog, number>;
   dailySteps!: Table<DailySteps, number>;
   dailySleep!: Table<DailySleep, number>;
+  toleranceLogs!: Table<ToleranceLog, number>;
+  planFavorites!: Table<PlanFavorite, number>;
+  clinicalExtras!: Table<ClinicalExtra, number>;
   onlineFoodCache!: Table<OnlineFoodCache, number>;
 
   constructor() {
@@ -112,9 +118,14 @@ export class NutritionDB extends Dexie {
       dailySteps: '++id, &date',
       dailySleep: '++id, &date',
     });
-    // v12: caché offline de la búsqueda mundial (Open Food Facts / USDA). Sólo una tabla nueva;
-    // sodio, potasio, etiqueta de líquidos y ánimo son campos opcionales sin índice.
-    this.version(12).stores({ onlineFoodCache: '++id, &key, query, barcode, createdAt' });
+    // v12 (app v11.1): tolerancia por comida del modo Dieta Recetada. Sólo una tabla nueva: no toca ningún dato.
+    this.version(12).stores({ toleranceLogs: '++id, date, mealId' });
+    // v13 (app v11.5): combinaciones favoritas del armador de comidas. Sólo una tabla nueva: no toca ningún dato.
+    this.version(13).stores({ planFavorites: '++id, planId, createdAt' });
+    // v14 (app v11.6): alimentos y comidas cargadas a mano en Dieta Recetada. Sólo una tabla nueva: no toca ningún dato.
+    this.version(14).stores({ clinicalExtras: '++id, date, mealId' });
+    // v15 (app v12): caché offline de la búsqueda mundial (Open Food Facts / USDA). Sólo una tabla nueva: no toca ningún dato.
+    this.version(15).stores({ onlineFoodCache: '++id, &key, query, barcode, createdAt' });
   }
 }
 

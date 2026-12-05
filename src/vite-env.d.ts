@@ -1,10 +1,5 @@
 /// <reference types="vite/client" />
 
-interface ImportMetaEnv {
-  readonly VITE_GEMINI_API_KEY?: string;
-}
-
-interface ImportMeta {
-  readonly env: ImportMetaEnv;
-}
+/** Versión de la app (package.json), la inyecta vite.config.ts. */
+declare const __APP_VERSION__: string;
 /// <reference types="vite-plugin-pwa/react" />

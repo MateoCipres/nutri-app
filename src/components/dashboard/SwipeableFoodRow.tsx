@@ -57,8 +57,9 @@ export function SwipeableFoodRow({ children, onSwipeLeft, onSwipeRight, label }:
           const mx = e.clientX - s.x;
           const my = e.clientY - s.y;
           if (!horizontal.current) {
-            if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) return reset();
-            if (Math.abs(mx) < 10) return;
+            // El eje vertical es del scroll: sólo se toma el gesto si es claramente horizontal.
+            if (Math.abs(my) > 10 && Math.abs(my) >= Math.abs(mx)) return reset();
+            if (!(Math.abs(mx) > 15 && Math.abs(mx) > Math.abs(my) * 1.5)) return;
             horizontal.current = true;
             setDragging(true);
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

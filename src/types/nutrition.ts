@@ -90,11 +90,15 @@ export interface SavedRecipe {
   cookedWeightG?: number;
 }
 
+/** Tipo de líquido registrado (v11.1, opcional: los registros viejos son agua). */
+export type FluidKind = 'agua' | 'mate' | 'te' | 'infusion' | 'caldo';
+
 export interface WaterLog {
   id?: number;
   date: string;
   time: string;
   ml: number;
+  kind?: FluidKind;
   /** v12: qué se tomó ("Mate", "Agua", "Té"…), si se registró por texto o voz. */
   label?: string;
 }
@@ -178,7 +182,7 @@ export interface UserProfile {
   /** v7: ciclado calórico (más calorías los días con entreno registrado). */
   calorieCycling?: CalorieCycling;
   /** v7: tamaño de lectura. */
-  textSize?: 'normal' | 'grande';
+  textSize?: 'normal' | 'grande' | 'extra';
   /** v9: modo de la app. Sin valor = estándar (entrenamiento). */
   appMode?: AppMode;
   /** v10: días habituales fuera de casa (0 = domingo … 6 = sábado). */
@@ -327,12 +331,19 @@ export interface PlanComponent {
   options?: string[];
 }
 
+/** Métodos de cocción que KCALA sabe explicar (el profesional puede limitarlos). */
+export type CookingMethod = 'hervido' | 'a la plancha' | 'al horno' | 'al vapor';
+
 export interface PlanMeal {
   id: string;
   /** Desayuno, Almuerzo, Colación, Merienda, Cena… */
   label: string;
   time?: string;
   components: PlanComponent[];
+  /** Preparación paso a paso (v11.1). Sin números: la pantalla los numera. */
+  cookingSteps?: string[];
+  /** 'profesional' = escrita en la indicación (o corregida a mano): se muestra tal cual. 'kcala' = armada por la app. */
+  cookingStepsSource?: 'profesional' | 'kcala';
 }
 
 export interface NutritionistPlan {
@@ -344,7 +355,35 @@ export interface NutritionistPlan {
   noAddedSalt: boolean;
   /** Tope diario de líquidos en ml (si lo indica). */
   maxLiquidsMl?: number;
+  /** Meta MÍNIMA diaria de líquidos en ml ("2 LITROS MÍNIMO"). */
+  minLiquidsMl?: number;
+  /** Cómo se lee la cifra de líquidos de la indicación: 'min' = meta a alcanzar, 'max' = tope (planes viejos: 'max'). */
+  fluidTargetType?: 'min' | 'max';
   prohibited: string[];
+  /** Alimentos que la indicación permite expresamente (v11.1; opcional, los planes viejos no lo tienen). */
+  allowed?: string[];
+  /** Métodos de cocción que permite la indicación (vacío o ausente = los 4 de siempre). */
+  cookingMethods?: CookingMethod[];
+  /** Reemplazos equivalentes que escribió el profesional ("120 g merluza ↔ 120 g pechuga sin piel"). Valen en los dos sentidos. */
+  authorizedSubstitutions?: AuthorizedSubstitution[];
+  /** Procesamiento obligatorio que indica el profesional (pelar, remojar, hervir y tirar el agua…), por alimento. */
+  processingRules?: ProcessingRule[];
+  /** Guía por grupos de alimentos (tabla "Mejor elección" / "Con moderación" / "Limitar o evitar"), tal cual la receta. */
+  foodGuide?: FoodGuideGroup[];
+  /** Condimentos que la receta permite expresamente (los únicos que pueden aparecer en los pasos de cocina). */
+  allowedSeasonings?: string[];
+  /** Porción de proteína indicada ("porción chica, tamaño de la palma de la mano"). */
+  proteinPortion?: string;
+  /** Reglas generales de la guía (las de arriba de la tabla), textuales. */
+  generalRules?: string[];
+  /** Bloque "Tus indicaciones personales". */
+  personal?: PersonalIndications;
+  /** La persona eligió sumar a los platos los alimentos "Con moderación / Con cuidado" (con su condición). Por defecto, no. */
+  includeModeration?: boolean;
+  /** Colación de media mañana (v11.5): se suma sola salvo que la persona la saque (false). */
+  snack?: boolean;
+  /** Lista de compras: productos ya comprados ("aaaa-mm-dd|clave", la fecha es el inicio de la semana). */
+  shoppingChecked?: string[];
   meals: PlanMeal[];
   notes?: string;
   active: boolean;
@@ -358,6 +397,98 @@ export interface PlanDishItem {
   food: string;
   grams?: number;
   ml?: number;
+  /** Si se cambió por un equivalente del médico: lo que había antes (para poder volver). */
+  substitutedFrom?: { food: string; grams?: number; ml?: number };
+}
+
+/** Alimento "Con moderación / Con cuidado" de la guía, con la condición exacta ("hasta 1 porción por día"). */
+export interface GuideModeration {
+  food: string;
+  condition: string;
+}
+
+/** Alimento "Limitar o evitar" de la guía, con el motivo si la receta lo da ("tiene potasio"). */
+export interface GuideAvoid {
+  food: string;
+  reason?: string;
+}
+
+/** Una fila de la tabla de la guía clínica por grupos de alimentos. */
+export interface FoodGuideGroup {
+  /** Nombre del grupo tal cual la receta ("Verduras y hortalizas"). */
+  group: string;
+  /** "Mejor elección". */
+  allowed: string[];
+  /** "Con moderación / Con cuidado". */
+  conditionalOrModeration: GuideModeration[];
+  /** "Limitar o evitar". */
+  avoid: GuideAvoid[];
+  /** Nota de la profesional para ese grupo, si la hay. */
+  note?: string;
+}
+
+export type NutrientRestriction = 'sin-restriccion' | 'restringido';
+
+/** "Tus indicaciones personales" (campos impresos o completados a mano). */
+export interface PersonalIndications {
+  /** Texto de líquidos tal cual ("2 LITROS MINIMO"). */
+  liquidsText?: string;
+  potassium?: NutrientRestriction;
+  phosphorus?: NutrientRestriction;
+  nextControl?: string;
+  other?: string[];
+}
+
+/**
+ * Procesamiento obligatorio escrito por el profesional para ciertos alimentos (ej. dieta renal / baja en potasio):
+ * "papa y batata peladas, en cubos chicos, hervidas en abundante agua; tirar el agua y volver a hervir".
+ */
+export interface ProcessingRule {
+  /** Alimentos o grupos a los que se aplica, como los escribió el profesional ("papa", "tomate", "verduras", "carnes"). */
+  foods: string[];
+  /** Pelar por completo. */
+  peel?: boolean;
+  /** Quitar todas las semillas. */
+  removeSeeds?: boolean;
+  /** Cortar en trozos chicos (más superficie de contacto con el agua). */
+  smallCuts?: boolean;
+  /** Remojo previo en agua (que se tira). */
+  soak?: boolean;
+  soakHours?: number;
+  /** Hervir en abundante agua y tirar TODA el agua de cocción (nunca para sopas, salsas ni purés). */
+  boilDiscard?: boolean;
+  /** Segundo hervor en agua limpia (también se tira). */
+  doubleBoil?: boolean;
+  /** Cocciones que el profesional no permite para estos alimentos. */
+  avoidMethods?: CookingMethod[];
+  /** Tampoco microondas directo. */
+  avoidMicrowave?: boolean;
+  /** Texto original de la indicación (se muestra tal cual). */
+  text?: string;
+}
+
+/** Reemplazo equivalente autorizado por el profesional. */
+export interface AuthorizedSubstitution {
+  from: string;
+  fromGrams?: number;
+  fromMl?: number;
+  to: string;
+  toGrams?: number;
+  toMl?: number;
+}
+
+export type ToleranceSymptom = 'no-cayo-bien' | 'nauseas' | 'acidez';
+
+/** "No cayó bien / Náuseas / Acidez" marcado en una comida del plan (v11.1, tabla toleranceLogs). */
+export interface ToleranceLog {
+  id?: number;
+  date: string;
+  mealId: string;
+  mealLabel: string;
+  dishName: string;
+  symptom: ToleranceSymptom;
+  note?: string;
+  createdAt: number;
 }
 
 export interface PlanDish {
@@ -368,12 +499,60 @@ export interface PlanDish {
   items: PlanDishItem[];
   tip: string;
   seed: number;
+  /** Método de cocción elegido para el plato (v11.1). */
+  method?: CookingMethod;
   /** Hora (HH:mm) en que se marcó como comido. */
   eatenAt?: string;
+  /** Condimentos elegidos de la guía para este plato (v11.5): los pasos usan sólo estos. */
+  seasonings?: string[];
+  /** Comida opcional (la colación): cuenta para el cumplimiento sólo si se comió (v11.5). */
+  optional?: boolean;
+  /** "Hoy no hice colación" (v11.5): no cuenta para el cumplimiento. */
+  skipped?: boolean;
+  /** Armado a mano con el armador (sólo alimentos autorizados) (v11.5). */
+  custom?: boolean;
+}
+
+/** Un alimento elegido en el armador de comidas (sólo de la guía del plan activo). */
+export interface BuilderPick {
+  food: string;
+  grams?: number;
+}
+
+/** "Mis combinaciones favoritas del plan" (v11.5, tabla planFavorites). */
+export interface PlanFavorite {
+  id?: number;
+  planId: number;
+  name: string;
+  picks: BuilderPick[];
+  createdAt: number;
+}
+
+/** Estado del día según la suma de lo comido contra los topes del médico (v11.6). */
+export type DayBalanceStatus = 'dentro' | 'limite' | 'fuera-guia' | 'exceso';
+
+/** Alimento o comida cargada a mano en Dieta Recetada (v11.6, tabla clinicalExtras): "Ensure", "2 tutucas". */
+export interface ClinicalExtra {
+  id?: number;
+  date: string;
+  /** Comida del día a la que se sumó (id del plan, "colacion") o "extra". */
+  mealId: string;
+  mealLabel: string;
+  /** Tal como lo escribió o lo eligió del buscador. */
+  text: string;
+  /** Si salió de la base de alimentos. */
+  foodId?: number;
+  /** Semáforo de la guía al cargarlo (queda en el historial). */
+  status: 'permitido' | 'moderacion' | 'procesamiento' | 'prohibido' | 'no-figura';
+  /** Planificado para hoy, todavía sin comer (modo simulación). */
+  planned?: boolean;
+  createdAt: number;
 }
 
 /** Menú generado de un día (se guarda para que no cambie al recargar). */
 export interface PlanDay {
+  /** Último balance del día con lo comido (v11.6): para el historial y el resumen para el médico. */
+  balance?: { status: DayBalanceStatus; issues: string[]; updatedAt: number };
   id?: number;
   date: string;
   planId: number;

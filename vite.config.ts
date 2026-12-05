@@ -2,6 +2,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { readFileSync } from 'node:fs';
+
+const APP_VERSION = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 const iconSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#1C1C1C'/><circle cx='256' cy='256' r='150' fill='none' stroke='#333333' stroke-width='40'/><path d='M256 106 A150 150 0 1 1 113 302' fill='none' stroke='#F5B700' stroke-width='40' stroke-linecap='round'/><circle cx='256' cy='256' r='56' fill='#FFF8E6'/></svg>`;
 const maskableSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' fill='#1C1C1C'/><circle cx='256' cy='256' r='120' fill='none' stroke='#333333' stroke-width='32'/><path d='M256 136 A120 120 0 1 1 142 293' fill='none' stroke='#F5B700' stroke-width='32' stroke-linecap='round'/><circle cx='256' cy='256' r='44' fill='#FFF8E6'/></svg>`;
@@ -9,11 +12,16 @@ const maskableSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 51
 const toDataUri = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+  },
   plugins: [
     react(),
     VitePWA({
-      // 'prompt': la app muestra "Nueva versión disponible" y el usuario decide cuándo actualizar.
-      registerType: 'prompt',
+      // v11.1 'autoUpdate': el SW nuevo se instala y toma el control solo (skipWaiting + clientsClaim).
+      // La recarga la controla src/services/swUpdate.ts: busca versión cada 60 s y recarga sola apenas el SW nuevo toma el
+      // control, salvo con un modal abierto, un archivo subiéndose o un campo en edición (entonces, apenas termina).
+      registerType: 'autoUpdate',
       injectRegister: false,
       includeManifestIcons: false,
       manifest: {
@@ -49,6 +57,9 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
         importScripts: ['/share-target.js'],
         navigateFallback: '/index.html',

@@ -376,15 +376,19 @@ export function foodFromQuestion(question: string): string {
 
 const SALTY_RE = /fiambre|salame|jamon crudo|mortadela|salchicha|chorizo|morcilla|panceta|aceituna|queso (rallado|reggianito|sardo|parmesano|azul|roquefort)|caldo|snack|papas fritas de paquete|papitas|chizitos|palitos salados|mani salado|salsa de soja|pickles|enlatad|conserva|sal fina|embutido/;
 
+const GENERIC_GROUP_WORD = /^(la |el |las |los )?(frutas?|verduras?|carnes?|pescados?|lacteos?|cereales?|legumbres?|huevos?|pan)$/;
+
 function answerCanEatPrescribed(question: string, ctx: AssistantContext, data: EngineData): AssistantReply {
   const plan = ctx.plan!;
   const text = foodFromQuestion(question);
   if (!text) return { intent: 'can_eat', confident: true, text: 'Decime qué alimento querés consultar, por ejemplo: "¿Puedo comer banana?".' };
-  const hit = fuzzyMatchFood(text, { foods: data.foods, catalog: data.catalog });
+  // Una palabra genérica ("fruta", "verdura") se responde con el cupo del grupo, sin buscar un alimento puntual.
+  const generic = GENERIC_GROUP_WORD.test(text);
+  const hit = generic ? null : fuzzyMatchFood(text, { foods: data.foods, catalog: data.catalog });
   const name = hit?.food.name ?? text;
   const prohibited = parseProhibited(plan.prohibited);
   const tags = [...inferTags(text), ...inferTags(name)];
-  const asked = hit ? hit.food.name : text;
+  const asked = hit ? hit.food.name : text.charAt(0).toUpperCase() + text.slice(1);
   if (isProhibited(`${text} ${name}`, tags, prohibited)) {
     const which = plan.prohibited.find((p) => isProhibited(`${text} ${name}`, tags, parseProhibited([p])));
     return { intent: 'can_eat', confident: true, light: 'rojo', text: `🔴 No. ${asked} está dentro de lo que tu indicación pide evitar${which ? ` ("${which}")` : ''}. Si tenés dudas, consultalo con tu médico.` };
@@ -532,7 +536,8 @@ export function assistantChips(ctx: Pick<AssistantContext, 'mode' | 'now' | 'pla
     const meal = ctx.plan ? planMealFor(ctx.plan, stageFromQuestion('', ctx.now).stage, { now: ctx.now, planDishes: [] }) : null;
     const planVerb = meal ? (Object.entries({ desayuno: 'desayunar', almuerzo: 'almorzar', merienda: 'merendar', cena: 'cenar' }).find(([k]) => normalizeText(meal.label).includes(k))?.[1] ?? `comer en la ${meal.label.toLowerCase()}`) : null;
     const fruit = ctx.plan ? (ideasFor(ctx.plan, ctx.plan.meals.find((m) => m.components.some((c) => c.group === 'fruta')) ?? ctx.plan.meals[0], 1, 0)[0]?.items.find((i) => i.group === 'fruta')?.food ?? 'banana') : 'banana';
-    return [`¿Qué puedo ${planVerb ?? verb[word] ?? 'comer'} hoy?`, '¿Cómo vengo con el agua y los límites de hoy?', '¿Me falta tomar algún remedio?', `¿Puedo comer ${fruit.toLowerCase()}?`];
+    const fruitName = /^frutas?$/i.test(fruit.trim()) ? 'banana' : fruit;
+    return [`¿Qué puedo ${planVerb ?? verb[word] ?? 'comer'} hoy?`, '¿Cómo vengo con el agua y los límites de hoy?', '¿Me falta tomar algún remedio?', `¿Puedo comer ${fruitName.toLowerCase()}?`];
   }
   const batido = ctx.savedMeals.find((r) => /batido|shake|licuado/i.test(r.name));
   return [

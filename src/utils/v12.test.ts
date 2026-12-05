@@ -360,3 +360,12 @@ describe('Asistente híbrido: fallback silencioso', () => {
     expect(r.text).toBe('Dale, probá con un yogur.');
   });
 });
+
+describe('Asistente · consultas genéricas', () => {
+  it('"¿Puedo comer fruta?" responde con el cupo de fruta, sin confundir con un budín', () => {
+    const r = answerLocally('¿Puedo comer fruta?', ctxBase(), data);
+    expect(r.light).toBe('verde');
+    expect(r.text).not.toMatch(/Bud[ií]n/);
+    expect(r.text).toMatch(/150 g/);
+  });
+});
