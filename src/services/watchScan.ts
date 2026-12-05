@@ -81,7 +81,7 @@ export async function scanWatchImage(file: Blob, f: typeof fetch = fetch, timeou
     if (!res.ok) return { ok: false, reason: 'http', detail: `http_${res.status}` };
     const j = (await res.json().catch(() => null)) as unknown;
     const fb = j as { fallback?: boolean; fallbackReason?: unknown } | null;
-    if (fb?.fallback) return { ok: false, reason: 'fallback', detail: typeof fb.fallbackReason === 'string' ? fb.fallbackReason.slice(0, 40) : undefined };
+    if (fb?.fallback) return { ok: false, reason: 'fallback', detail: typeof fb.fallbackReason === 'string' ? fb.fallbackReason.slice(0, 60) : undefined };
     return isReading(j) ? { ok: true, reading: j } : { ok: false, reason: 'invalid' };
   } catch {
     return { ok: false, reason: 'network' };

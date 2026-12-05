@@ -5,7 +5,7 @@ import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
 import { isEmptyParse, type DayLogParse } from '../../utils/fullDayParser';
-import { understandDayLog } from '../../services/parseLogClient';
+import { understandDayLog, understandDayLogAudio } from '../../services/parseLogClient';
 import { searchFoods } from '../../utils/foodSearch';
 import { catalogToFood, searchCatalog } from '../../utils/catalogFoods';
 import { itemFor } from '../../utils/mealResolver';
@@ -14,6 +14,8 @@ import { EnginePill } from '../layout/EnginePill';
 import { parseChunk, resolveGrams } from '../../utils/naturalLanguageParser';
 import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
+import { audioRecordingSupported, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
+import { fallbackLabel } from '../layout/EnginePill';
 import { MEAL_STAGES, type FoodItem, type MealStage, type SavedRecipe } from '../../types/nutrition';
 import { defaultTimeForStage, shiftDateKey } from '../../utils/helpers';
 import type { ResolvedItem } from '../../utils/mealResolver';
@@ -40,6 +42,15 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
 /** Un pedazo no reconocido se muestra corto (alguien pegó 1000 letras sin espacios). */
 const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
 
+/**
+ * 🎙️ con internet: graba y manda el audio a Gemini (escucha + entiende en un pedido). Sin internet, o si el servidor
+ * no pudo (sin clave, error de Gemini), usa el dictado del celular. Tras una falla del servidor, el dictado queda
+ * 10 minutos para no hacer grabar de nuevo en vano.
+ */
+let audioOffUntil = 0;
+const canRecordAudio = () => (typeof navigator === 'undefined' || navigator.onLine !== false) && Date.now() >= audioOffUntil && audioRecordingSupported();
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
 export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining, onToast, onOpenAssistant }: DayLogBarProps) {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<DayLogParse | null>(null);
@@ -59,8 +70,42 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
 
   const meds = useLiveQuery(() => db.medications.toArray(), []);
   const [busy, setBusy] = useState(false);
+  const [audioBusy, setAudioBusy] = useState(false);
+
+  const onAudio = async (a: RecordedAudio) => {
+    setAudioBusy(true);
+    setNotice(null);
+    const r = await understandDayLogAudio(a, text, { foods, recipes, medications: meds ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setAudioBusy(false));
+    if (r.ok) {
+      setText(r.transcript);
+      if (isEmptyParse(r.parse)) {
+        setNotice(r.transcript ? 'No encontré comidas, líquidos ni actividad en lo que dijiste. Revisá el texto y tocá enviar.' : 'No te entendí. Tocá 🎙️ y probá de nuevo.');
+        return;
+      }
+      setPreview(r.parse);
+      return;
+    }
+    // Sin IA: el próximo toque usa el dictado del celular (el texto después sigue por el motor offline).
+    if (r.reason !== 'offline' && r.reason !== 'network') audioOffUntil = Date.now() + 10 * 60 * 1000;
+    const why = fallbackLabel(r.detail ?? r.reason);
+    setNotice(
+      `No pude procesar el audio${why ? ` (${why})` : ''}. ${speech.supported ? 'Tocá 🎙️ de nuevo y dictalo: ahora uso el dictado del celular.' : 'Escribilo en la caja y tocá enviar.'}`,
+    );
+  };
+  const recorder = useAudioRecorder(onAudio);
+
+  const micTap = () => {
+    if (recorder.recording) return recorder.stop();
+    if (speech.listening) return speech.stop();
+    if (audioBusy || busy) return;
+    setNotice(null);
+    recorder.setError(null);
+    if (canRecordAudio()) void recorder.start();
+    else speech.start();
+  };
 
   const analyze = async () => {
+    if (recorder.recording) return recorder.stop();
     if (speech.listening) speech.stop();
     const t = text.trim();
     if (!t || busy) return;
@@ -107,19 +152,42 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
         </label>
         <button
           type="button"
-          onClick={speech.listening ? speech.stop : speech.start}
-          aria-label={speech.listening ? 'Dejar de escuchar' : 'Hablar'}
-          aria-pressed={speech.listening}
-          className={`flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl border ${speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
+          onClick={micTap}
+          disabled={audioBusy}
+          aria-label={recorder.recording ? 'Enviar audio' : speech.listening ? 'Dejar de escuchar' : 'Hablar'}
+          aria-pressed={recorder.recording || speech.listening}
+          className={`flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl border ${recorder.recording || speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
         >
-          {speech.listening ? <MicOff size={22} /> : <Mic size={22} />}
+          {recorder.recording ? <Send size={22} /> : speech.listening ? <MicOff size={22} /> : <Mic size={22} />}
         </button>
-        <button type="button" onClick={analyze} disabled={!text.trim() || busy} aria-label="Analizar" aria-busy={busy} className="btn-primary h-[52px] w-[52px] shrink-0 p-0">
-          {busy ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
+        <button
+          type="button"
+          onClick={analyze}
+          disabled={(!text.trim() && !recorder.recording) || busy || audioBusy}
+          aria-label="Analizar"
+          aria-busy={busy || audioBusy}
+          className="btn-primary h-[52px] w-[52px] shrink-0 p-0"
+        >
+          {busy || audioBusy ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
         </button>
       </div>
+      {recorder.recording && (
+        <div className="flex items-center gap-2" role="status" aria-live="polite">
+          <p className="min-w-0 flex-1 text-sm font-semibold text-golden tabular-nums">
+            <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[#DC2626] align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
+          </p>
+          <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-line text-lg font-bold text-creamMuted">
+            ✕
+          </button>
+        </div>
+      )}
+      {audioBusy && (
+        <p className="text-sm font-semibold text-golden" role="status">
+          ✨ Entendiendo lo que dijiste…
+        </p>
+      )}
       {speech.listening && <p className="text-sm font-semibold text-golden" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
-      {(speech.error || notice) && <p className="text-sm text-[#D97706]">{speech.error ?? notice}</p>}
+      {(speech.error || recorder.error || notice) && <p className="text-sm text-[#D97706]">{speech.error ?? recorder.error ?? notice}</p>}
       {(remaining || yesterdayStages.length > 0) && (
         <div className="flex flex-wrap items-center gap-2">
           {remaining && (

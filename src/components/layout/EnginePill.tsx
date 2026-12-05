@@ -1,4 +1,14 @@
 /** Motivo corto, en castellano, de por qué se usó el motor offline (el código técnico queda en el title). */
+/** Por qué Google rechazó la clave (lo detecta /api/*: nunca incluye la clave). */
+const GEMINI_WHY: Record<string, string> = {
+  key_leaked: 'Google bloqueó la clave por estar publicada',
+  api_off: 'la API de Gemini no está activada en ese proyecto',
+  api_blocked: 'la clave no tiene permitido usar Gemini',
+  key_restricted: 'la clave está restringida a un sitio o app',
+  key_invalid: 'clave inválida',
+  region: 'región no habilitada',
+};
+
 export function fallbackLabel(reason?: string | null): string | null {
   if (!reason) return null;
   if (reason === 'offline') return 'sin conexión';
@@ -7,8 +17,8 @@ export function fallbackLabel(reason?: string | null): string | null {
   if (reason === 'timeout') return 'Gemini tardó demasiado';
   if (reason === 'rate_limit') return 'demasiados pedidos';
   if (reason === 'schema_error' || reason === 'invalid') return 'respuesta inválida';
-  const g = reason.match(/^gemini_http_(\d+)$/);
-  if (g) return `Gemini ${g[1]}`;
+  const g = reason.match(/^gemini_http_(\d+)(?:_(\w+))?$/);
+  if (g) return g[2] && GEMINI_WHY[g[2]] ? `Gemini ${g[1]}: ${GEMINI_WHY[g[2]]}` : `Gemini ${g[1]}`;
   const h = reason.match(/^http_(\d+)$/);
   if (h) return `servidor ${h[1]}`;
   return reason.replace(/_/g, ' ');
