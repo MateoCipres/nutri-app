@@ -1,6 +1,8 @@
 import type { FoodItem, MealStage, SavedRecipe, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
-import { resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
-import { macrosFor } from './naturalLanguageParser';
+import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
+import { macrosFor, splitPhrase } from './naturalLanguageParser';
+import { breakClauses, parseLiquidMeasure } from './dictation';
+import { editDistance, normalizeText } from './foodSearch';
 
 /**
  * Registro conversacional del día completo (v12), 100 % offline:
@@ -53,6 +55,17 @@ export interface DayLogParse {
   repeatYesterday: MealStage[];
   /** Pedazos que no se pudieron interpretar (para avisar sin inventar). */
   unknown: string[];
+  /** Remedios que dijo haber tomado ("la pastilla de la presión", "el losartán"). */
+  medications: ParsedMedication[];
+  /** Quién lo entendió: el LLM del servidor (Nivel 1) o el parser offline (Nivel 2). */
+  engine?: 'ia' | 'local';
+}
+
+export interface ParsedMedication {
+  raw: string;
+  name: string;
+  /** Medicamento cargado en Perfil → Medicación (si se reconoció). */
+  medicationId?: number;
 }
 
 export interface DayLogContext {
@@ -61,6 +74,8 @@ export interface DayLogContext {
   catalog?: FoodItem[];
   /** Para el momento por defecto cuando no se dice ("tomé un café" a las 17 h → merienda). */
   now?: Date;
+  /** Medicación cargada (para reconocer "me tomé el losartán"). */
+  medications?: { id?: number; name: string; active?: boolean }[];
 }
 
 // ---------------------------------------------------------------------------
@@ -129,13 +144,17 @@ export function extractSteps(t: string): { steps: number; span: string } | null 
   return { steps: Math.round(n), span: m[0] };
 }
 
-const WEIGHT_RE = /\b(?:me pese|me pesé|peso|pesaba|pesando|estoy en|marque|marco la balanza)\s*(?:en\s+|unos?\s+|de\s+)?(\d{2,3}(?:\.\d{1,2})?)\s*(?:kg|kilos?|kilogramos?)?\b/;
+const WEIGHT_RE = /\b(?:me pese|me pesé|peso|pesaba|pesando|estoy en|marque|marco la balanza)\s*(?:en\s+|unos?\s+|de\s+)?(-?\d{1,4}(?:\.\d{1,2})?)\s*(?:kg|kilos?|kilogramos?)?\b/;
 
-export function extractWeight(t: string): { kg: number; span: string } | null {
+/** kg = null: dijo un peso imposible ("me pesé -5 kg", "0 kilos"): se descarta en vez de leerlo como comida. */
+export function extractWeight(t: string): { kg: number | null; span: string } | null {
   const m = t.match(WEIGHT_RE);
   if (!m) return null;
   const kg = Number(m[1]);
-  if (!(kg >= 25 && kg <= 350)) return null;
+  if (!(kg >= 25 && kg <= 350)) {
+    // Sólo si claramente habla de peso ("estoy en 3 comidas" no es un peso).
+    return /pes|balanza|kg|kilo/.test(m[0]) ? { kg: null, span: m[0] } : null;
+  }
   return { kg: Math.round(kg * 10) / 10, span: m[0] };
 }
 
@@ -247,71 +266,24 @@ export function extractMood(t: string, original: string): { mood: ParsedMood; sp
 // Líquidos con multiplicadores de envase
 // ---------------------------------------------------------------------------
 
-/** ml por envase cuando no se dice la capacidad. */
-const CONTAINERS: [RegExp, string, number][] = [
-  [/^botellit/, 'botella', 500],
-  [/^botell/, 'botella', 500],
-  [/^vas/, 'vaso', 200],
-  [/^taz/, 'taza', 200],
-  [/^term/, 'termo', 1000],
-  [/^shaker/, 'shaker', 600],
-  [/^lat/, 'lata', 354],
-  [/^jarr/, 'jarra', 1000],
-  [/^pav/, 'pava', 1000],
-  [/^mates?$/, 'mate', 40],
-  [/^pocill/, 'pocillo', 90],
-  [/^jarrit/, 'jarrito', 300],
-  [/^cop/, 'copa', 150],
-];
-
 /** Bebidas que cuentan como agua/líquido sin calorías relevantes (van al registro de agua). */
 const PLAIN_LIQUIDS: [RegExp, string][] = [
   [/\bagua con gas\b|\bsoda\b/, 'Soda'],
   [/\bagua\b/, 'Agua'],
   [/\bterere\b/, 'Tereré'],
   [/\bmate cocido\b/, 'Mate cocido'],
-  [/\bmates?\b(?! con leche)/, 'Mate'],
+  [/\b(?:mates?|matecitos?)\b(?! con leche)/, 'Mate'],
   [/\bte\b(?! con leche)|\binfusion\b|\bmanzanilla\b|\bboldo\b|\btilo\b/, 'Té / infusión'],
   [/\bcafe\b(?! con leche)(?!.*\bleche\b)/, 'Café'],
   [/\bcaldo\b/, 'Caldo'],
 ];
 
-const CONT_WORD = '(botellitas?|botellas?|vasos?|tazas?|termos?|shakers?|latas?|jarras?|pavas?|mates|pocillos?|jarritos?|copas?)';
 
 /**
- * Cantidad de líquido de un pedazo de texto. Devuelve null si no habla de una bebida medible.
- * "dos botellas de agua de 500 ml" → 1000 · "un termo de mate de 800 ml" → 800 · "tres vasos" → 600 ·
- * "medio litro" → 500 · "un litro y medio" → 1500.
+ * Cantidad de líquido de un pedazo de texto (ver dictation.parseLiquidMeasure). null si no habla de una bebida medible.
+ * "dos botellas de agua de 500 ml" → 1000 · "un termo de mate de 800 ml" → 800 · "dos mates" → 200 · "tres vasos" → 600.
  */
-export function parseLiquidAmount(chunk: string): { ml: number; detail: string; rest: string } | null {
-  const t = chunk.trim();
-  // "un litro y medio (de agua)", "medio litro", "2 litros", "1.5 l", "750 ml"
-  let m = t.match(new RegExp(`^(?:${NUM_RE}\\s+)?(litros?|l|lts?)\\b(\\s+y\\s+medio)?`));
-  if (m && (m[1] || /^litro/.test(m[2]))) {
-    const q = toNum(m[1]) ?? 1;
-    const ml = Math.round((q + (m[3] ? 0.5 : 0)) * 1000);
-    return { ml, detail: `${String(ml / 1000).replace('.', ',')} L`, rest: t.slice(m[0].length) };
-  }
-  m = t.match(/^(\d+(?:\.\d+)?)\s*(ml|cc)\b/);
-  if (m) return { ml: Math.round(Number(m[1])), detail: `${m[1]} ml`, rest: t.slice(m[0].length) };
-  // "dos botellas de agua de 500 ml", "un termo de 800 ml de mate", "tres vasos"
-  m = t.match(new RegExp(`^(?:${NUM_RE}\\s+)?${CONT_WORD}\\b`));
-  if (!m) return null;
-  const count = toNum(m[1]) ?? 1;
-  const cont = CONTAINERS.find(([re]) => re.test(m![2]));
-  if (!cont) return null;
-  const rest = t.slice(m[0].length);
-  const cap = rest.match(/\bde\s+(\d+(?:\.\d+)?)\s*(ml|cc|l|litros?|lts?)\b|\bde\s+(medio|un|1)\s+litro\b/);
-  let per = cont[2];
-  if (cap) {
-    if (cap[3]) per = cap[3] === 'medio' ? 500 : 1000;
-    else per = /^l/.test(cap[2]) ? Number(cap[1]) * 1000 : Number(cap[1]);
-  }
-  const ml = Math.round(count * per);
-  const plural = count === 1 ? cont[1] : `${cont[1]}s`;
-  const detail = count === 1 ? `1 ${cont[1]} de ${per} ml` : `${String(count).replace('.', ',')} ${plural} × ${per} ml`;
-  return { ml, detail, rest: rest.replace(cap?.[0] ?? '', ' ').replace(/\s+/g, ' ').trim() };
-}
+export const parseLiquidAmount = parseLiquidMeasure;
 
 /** Bebida "sin calorías" del texto (Agua, Mate…) o null si es otra cosa (leche, gaseosa, batido…). */
 export function plainLiquidLabel(text: string): string | null {
@@ -333,7 +305,7 @@ const STAGE_CUES: [RegExp, MealStage, string][] = [
 
 const STAGE_LABEL: Record<MealStage, string> = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', merienda: 'Merienda', cena: 'Cena', snack: 'Snack' };
 
-function defaultStage(now: Date): MealStage {
+export function defaultStage(now: Date): MealStage {
   const h = now.getHours();
   if (h < 11) return 'desayuno';
   if (h < 15) return 'almuerzo';
@@ -341,8 +313,8 @@ function defaultStage(now: Date): MealStage {
   return 'cena';
 }
 
-const FILLER_RE = /^(?:y|e|mira|bueno|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo)\b\s*/;
-const VERB_RE = /^(?:comi|come|comio|comimos|tome|tomo|tomamos|bebi|bebio|me comi|me tome|me clave|me hice|me prepare|prepare|almorce|almorzo|cene|ceno|desayune|desayuno|merende|merendo|probe|pique|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
+const FILLER_RE = /^(?:y|e|mira|bueno|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo|como|ahi|alli|adentro|y ahi|recien|un poco de|algo de|mi mama|mi papa|mi abuela|mi abuelo|mi hijo|mi hija|mi esposa|mi esposo|mi marido|mi senora|mi viejo|mi vieja|el abuelo|la abuela)\b\s*/;
+const VERB_RE = /^(?:comi|come|comio|comimos|comieron|tome|tomo|tomamos|tomaron|bebi|bebio|me comi|me tome|me clave|me hice|me prepare|prepare|almorce|almorzo|almorzamos|cene|ceno|cenamos|desayune|desayuno|desayunamos|merende|merendo|merendamos|probe|probo|pique|pico|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
 
 function stripLead(s: string): string {
   let out = s.trim();
@@ -381,13 +353,28 @@ function segmentByStage(t: string, fallback: MealStage): { stage: MealStage; lab
 
 const REPEAT_RE = /\b(?:lo mismo (?:de|que) ayer|igual que ayer|lo de ayer|repeti lo de ayer|como ayer)\b/;
 
+const MED_RE = /\b(?:pastillas?|pastillitas?|remedios?|medicacion|medicamentos?|pildoras?|comprimidos?|capsulas?|gotas|insulina|inhalador|jarabe)\b/;
+/** Cláusulas que no dicen nada para registrar ("volví", "llegué a casa"). */
+const JUNK_RE = /^(?:volvi|volvio|llegue|llego|sali|salio|me fui|se fue|fui|fue|estuve|estaba|despues|luego|ahi|nada|bueno|y|e|que|a casa|de vuelta|a la casa|al trabajo|a trabajar)(?:\s+(?:a casa|de vuelta|al trabajo|a trabajar|del trabajo|del gimnasio|a mi casa))?$/;
+
+/** Medicamento cargado que se nombra ("losartan" → "Losartán 50 mg"), con un error de tipeo como mucho. */
+export function matchLoadedMed(clause: string, meds: DayLogContext['medications']) {
+  const words = clause.split(' ').filter((w) => w.length >= 4);
+  for (const m of (meds ?? []).filter((x) => x.active !== false)) {
+    const names = normalizeText(m.name).split(' ').filter((w) => w.length >= 4 && !/^\d/.test(w));
+    if (words.some((w) => names.some((n) => n === w || (w.length >= 5 && editDistance(w, n, 1) <= 1)))) return m;
+  }
+  return null;
+}
+
 export function parseFullDayConversationalLog(text: string, context: DayLogContext): DayLogParse {
   const original = text.trim();
-  let t = normalizeDayText(original);
-  const result: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [] };
+  // Dictado continuo: se corta en cláusulas delante de cada verbo y de cada marcador de momento.
+  let t = breakClauses(normalizeDayText(original));
+  const result: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [], medications: [], engine: 'local' };
   if (!t) return result;
-  const cut = (span: string) => {
-    t = t.replace(span, ' , ');
+  const cut = (span: string, replacement = ' , ') => {
+    t = t.replace(span, replacement);
   };
 
   const sleep = extractSleep(t);
@@ -402,76 +389,118 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
   }
   const weight = extractWeight(t);
   if (weight) {
-    result.weightKg = weight.kg;
+    if (weight.kg != null) result.weightKg = weight.kg;
+    else result.unknown.push(`${weight.span.trim()} (peso fuera de rango)`);
     cut(weight.span);
   }
   const wk = extractWorkouts(t);
   result.workouts = wk.workouts;
-  wk.spans.forEach(cut);
+  // Lo que se come después de ir al gimnasio va a Snack (post entreno) hasta que se nombre otra comida.
+  wk.spans.forEach((sp) => cut(sp, wk.workouts.some((w) => w.activity.startsWith('pesas')) ? ' , post entreno , ' : ' , '));
   const mood = extractMood(t, original);
   if (mood) {
     result.mood = mood.mood;
-    mood.spans.forEach(cut);
+    mood.spans.forEach((sp) => cut(sp));
   }
 
   const pool = { foods: context.foods, recipes: context.recipes, catalog: context.catalog };
   const fallback = defaultStage(context.now ?? new Date());
   const byStage = new Map<string, ParsedMeal>();
+  const pushItems = (stage: MealStage, label: string, all: ResolvedItem[]) => {
+    // Basura (una "palabra" de 30 letras, sin vocales): se avisa abajo, no se ofrece como comida a elegir.
+    const junk = (it: ResolvedItem) => !it.food && !it.ingredients && (/\S{26,}/.test(it.raw) || !/[aeiou]/.test(it.raw));
+    all.filter(junk).forEach((it) => result.unknown.push(it.raw));
+    const items = all.filter((it) => !junk(it));
+    if (!items.length) return;
+    const key = `${stage}|${label}`;
+    const meal = byStage.get(key) ?? { stage, stageLabel: label, items: [] };
+    meal.items.push(...items);
+    byStage.set(key, meal);
+  };
 
   for (const seg of segmentByStage(t, fallback)) {
     if (REPEAT_RE.test(seg.text)) {
       if (!result.repeatYesterday.includes(seg.stage)) result.repeatYesterday.push(seg.stage);
       seg.text = seg.text.replace(REPEAT_RE, ' , ');
     }
-    for (const rawChunk of seg.text.split(/\s*(?:[;]|\.(?!\d))\s*/)) {
-      const body = stripLead(rawChunk.replace(/^[,\s]+|[,\s]+$/g, ''));
-      if (!body || body.replace(/[\s,]/g, '').length < 2) continue;
-      // Líquidos primero: cada pedazo separado por coma / "y" + cantidad.
-      const parts = body.split(/\s*,\s*|\s+y\s+(?=(?:\d|un[ao]?\b|dos\b|tres\b|cuatro\b|cinco\b|medio\b|media\b))/);
-      const foodParts: string[] = [];
-      for (const p0 of parts) {
-        const p = stripLead(p0);
-        if (!p) continue;
-        const liq = parseLiquidAmount(p);
-        const plain = plainLiquidLabel(liq ? liq.rest || p : p);
-        if (liq && plain) {
+    for (const rawClause of seg.text.split(/\s*(?:[,;]|\.(?!\d))\s*/)) {
+      const clause = stripLead(rawClause.replace(/^[,\s]+|[,\s]+$/g, ''));
+      if (!clause || clause.replace(/[\s,]/g, '').length < 2 || JUNK_RE.test(clause)) continue;
+
+      // Remedios ("tomó la pastilla de la presión", "me tomé el losartán")
+      const med = matchLoadedMed(clause, context.medications);
+      if (med || MED_RE.test(clause)) {
+        const name = med?.name ?? clause.replace(/^(?:la|el|las|los|mi|su|sus|mis)\s+/, '');
+        if (!result.medications.some((x) => x.name === name)) result.medications.push({ raw: clause, name: capitalizeFirst(name), ...(med?.id != null ? { medicationId: med.id } : {}) });
+        continue;
+      }
+
+      // Plato armado (hamburguesa, lomito, sándwich): la cláusula entera va al constructor, sin cortarla.
+      if (isBuiltDish(clause)) {
+        const combo = findSavedMeal(clause, pool.recipes);
+        const dish = combo ? null : decomposeDish(clause, pool);
+        pushItems(seg.stage, seg.label, dish ? [dish] : resolveMealText(clause, pool));
+        continue;
+      }
+
+      // Cada pedazo: "y" / "con" + cantidad separan ítems ("té con dos galletitas" → té | dos galletitas).
+      let lastHead = '';
+      for (const p0 of splitPhrase(clause)) {
+        let p = stripLead(p0);
+        if (!p || JUNK_RE.test(p)) continue;
+        // "dos empanadas de carne y una de jamón y queso": el "una de …" hereda el alimento anterior.
+        const elided = p.match(/^(un|una|uno|dos|tres|cuatro|cinco|seis|\d+)\s+de\s+(.+)$/);
+        if (elided && lastHead && !parseLiquidMeasure(p)) p = `${elided[1]} ${lastHead} de ${elided[2]}`;
+        const head = p.match(/^(?:un|una|dos|tres|cuatro|cinco|seis|\d+)\s+([a-z]+?s?)\s+de\s/);
+        lastHead = head && /^(empanadas?|porcion(?:es)?|pizzas?|tartas?|medialunas?|facturas?|sandwich(?:es)?|alfajor(?:es)?|tostados?)$/.test(head[1]) ? head[1] : '';
+        // "un shaker de proteína (con agua)": 1 scoop de proteína + el agua como líquido, no 600 g de polvo.
+        const shake = p.match(/^(?:un|1)?\s*(shaker|vaso|batido|licuado)\s+de\s+(?:proteina|whey)(?:\s+con\s+(agua|leche))?/);
+        if (shake) {
+          pushItems(seg.stage, seg.label, resolveMealText('1 scoop de whey protein', pool));
+          const ml = shake[1] === 'shaker' ? 300 : 200;
+          if (shake[2] === 'leche') pushItems(seg.stage, seg.label, resolveMealText(`${ml} ml de leche`, pool));
+          else result.liquids.push({ raw: p, label: 'Agua', ml, detail: `${shake[1]} con agua · ${ml} ml` });
+          continue;
+        }
+        // "0 empanadas" / "cero vasos": cantidad nula, no se registra nada.
+        if (/^(?:0+(?:[.,]0+)?|cero)\s/.test(p)) continue;
+        const liq = parseLiquidMeasure(p);
+        const bev = liq ? liq.rest : p;
+        const plain = plainLiquidLabel(bev || p);
+        if (liq && plain && isPlainOnly(bev)) {
           result.liquids.push({ raw: p, label: plain, ml: liq.ml, detail: liq.detail });
           continue;
         }
-        if (liq && !liq.rest.replace(/\b(?:de|del)\b/g, '').trim()) {
+        if (liq && !bev) {
           // "tres vasos" sin decir de qué: agua.
           result.liquids.push({ raw: p, label: 'Agua', ml: liq.ml, detail: liq.detail });
           continue;
         }
-        if (liq && liq.rest) {
-          // Bebida con calorías ("un vaso de leche", "una lata de gaseosa", "un shaker de batido"): va como comida en ml.
-          foodParts.push(`${liq.ml} ml de ${liq.rest.replace(/^(?:de|del)\s+/, '')}`);
+        if (liq && bev) {
+          // Bebida con calorías ("un litro de leche", "una lata de gaseosa"): va como comida en ml.
+          pushItems(seg.stage, seg.label, resolveMealText(`${liq.ml} ml de ${bev}`, pool).map((it) => (it.food ? it : { ...it, raw: p, name: p })));
           continue;
         }
-        if (!liq && plain && /^(?:un|una|1)?\s*(?:agua|mate|te|cafe|soda)$/.test(p)) {
-          // "tomé un café" / "un té": una taza.
-          result.liquids.push({ raw: p, label: plain, ml: plain === 'Mate' ? 500 : 200, detail: plain === 'Mate' ? 'mate (estimado 500 ml)' : '1 taza de 200 ml' });
+        if (plain && isPlainOnly(p.replace(/^(?:un|una|1)\s+/, ''))) {
+          // "un té", "un café", "mate": una unidad (mate cebado = 100 ml, taza = 200 ml).
+          const isMate = plain === 'Mate';
+          result.liquids.push({ raw: p, label: plain, ml: isMate ? 100 : 200, detail: isMate ? '1 mate de 100 ml' : '1 taza de 200 ml' });
           continue;
         }
-        foodParts.push(p);
+        pushItems(seg.stage, seg.label, resolveMealText(p, pool));
       }
-      if (!foodParts.length) continue;
-      const items = resolveMealText(foodParts.join(', '), pool).filter((it) => {
-        if (it.source !== 'sin-coincidencia') return true;
-        const words = it.name.split(' ').filter((w) => w.length > 2);
-        if (words.length) result.unknown.push(it.raw);
-        return false;
-      });
-      if (!items.length) continue;
-      const key = `${seg.stage}|${seg.label}`;
-      const meal = byStage.get(key) ?? { stage: seg.stage, stageLabel: seg.label, items: [] };
-      meal.items.push(...items);
-      byStage.set(key, meal);
     }
   }
   result.meals = [...byStage.values()];
   return result;
 }
+
+const capitalizeFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** ¿El pedazo es SÓLO la bebida sin calorías? ("agua", "mate", "té") — "té con leche" o "café con leche" no. */
+export const isPlainOnly = (s: string) => /^(?:de\s+)?(?:agua(?: con gas| mineral| fria| caliente)?|soda|mates?|matecitos?|mate amargo|terere|mate cocido|te|tecito|te verde|te negro|infusion|manzanilla|boldo|tilo|cafe|cafecito|cafe solo|cafe negro|caldo)$/.test(s.trim());
+
+export const isBuiltDish = (s: string) => /\b(?:hamburguesas?|lomitos?|sandwich|sanguche|sanguchito|sanguich|panchos?|hot ?dogs?|choripan(?:es)?|tostados?)\b/.test(s);
 
 /** Macros de una bebida en ml con un alimento de la base (para recalcular al editar). */
 export const liquidMacros = (food: FoodItem, ml: number) => macrosFor(food, ml);
@@ -492,6 +521,6 @@ export function summarizeParse(p: DayLogParse): string {
 }
 
 export const isEmptyParse = (p: DayLogParse) =>
-  !p.meals.length && !p.liquids.length && p.sleepHours == null && p.steps == null && !p.workouts.length && p.weightKg == null && !p.mood && !p.repeatYesterday.length;
+  !p.meals.length && !p.liquids.length && p.sleepHours == null && p.steps == null && !p.workouts.length && p.weightKg == null && !p.mood && !p.repeatYesterday.length && !(p.medications ?? []).length;
 
 export { fuzzyMatchFood };

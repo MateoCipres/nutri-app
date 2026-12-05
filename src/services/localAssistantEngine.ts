@@ -5,6 +5,9 @@ import { CATALOG_BY_KEY } from '../data/worldCatalog';
 import { normalizeText } from '../utils/foodSearch';
 import { applySavedMealVariants, findSavedMeal, fuzzyMatchFood, resolveMealText } from '../utils/mealResolver';
 import { macrosFor } from '../utils/naturalLanguageParser';
+import { dayBalance, rubroOfGroup, type BalanceItem } from './dayBalance';
+import { answerQuestion } from './voiceLog';
+import type { SafetyStatus } from './clinicalTools';
 
 /**
  * Asistente — Capa 1: motor local 100 % offline y determinístico.
@@ -56,6 +59,11 @@ export interface AssistantContext {
   // Dieta Recetada
   plan: NutritionistPlan | null;
   planDishes: PlanDish[];
+  /**
+   * Dieta Recetada: lo mismo que usan la barra de voz y el balance de Hoy (platos del plan + comidas libres + líquidos).
+   * Con esto el Asistente nunca contradice a la guía del médico.
+   */
+  clinical?: { items: BalanceItem[]; fluidsMl: number };
 }
 
 export interface AssistantSuggestion {
@@ -163,10 +171,11 @@ export function detectIntent(question: string): AssistantIntent {
   if (/\b(remedio|remedios|pastilla|pastillas|medicacion|medicamento|medicamentos|comprimido|dosis|me toca tomar|ya tome la)\b/.test(q)) return 'meds';
   if (/\bcalcula(me|r)?\b|\bcuant[oa]s? (calorias|kcal|proteinas?) tiene\b|\bcuanto tiene\b/.test(q)) return 'calc';
   if (/\bcomo (cocino|preparo|hago|cocinar|preparar)\b|\bcoccion\b|\bremojo\b|\breceta de\b|\bcomo se cocina\b/.test(q)) return 'cooking';
-  if (/\bpuedo (comer|tomar)? ?mas\b|\bmas (sal|fruta|carne|pan|leche|lacteos?|proteina|queso|verdura)\b/.test(q)) return 'more_of';
-  if (/\bpuedo (comer|tomar|probar)\b|\bse puede (comer|tomar)\b|\besta permitid[oa]\b|\bme hace mal\b|\bpuedo (un|una|unos|unas)\b|\bpuedo\b.*\?$/.test(q) || /^puedo\b/.test(q)) return 'can_eat';
-  if (/\bque (puedo|podria|me conviene|hago de|como|ceno|almuerzo|meriendo|desayuno|preparo)\b|\bideas? (para|de)\b|\bsugeri|\bcerrar (los )?macros\b|\bcon los macros\b/.test(q)) return 'suggest';
-  if (/\bcomo (vengo|voy|estoy|va)\b|\bresumen\b|\bbalance\b|\blimites?\b|\btopes?\b|\bcuanto (llevo|me falta|me queda)\b|\bcuant[oa]s? .*(faltan|quedan|llevo)\b|\bagua\b|\bliquidos?\b|\bsueno\b|\bentreno\b/.test(q)) return 'status';
+  // Primera y tercera persona: "¿puedo…?" (la persona) y "¿puede…?" (el familiar que la cuida).
+  if (/\b(puedo|puede|podra|podria) (comer|tomar)? ?mas\b|\bmas (sal|fruta|carne|pan|leche|lacteos?|proteina|queso|verdura)\b/.test(q)) return 'more_of';
+  if (/\b(puedo|puede|podra|podria|podre) (comer|tomar|probar)\b|\bse puede (comer|tomar)\b|\besta permitid[oa]\b|\b(me|le) hace mal\b|\bes bueno\b|\b(puedo|puede) (un|una|unos|unas|dos|tres)\b/.test(q) || /^(y )?(puedo|puede|podra|podria)\b/.test(q)) return 'can_eat';
+  if (/\bque (puedo|puede|podria|me conviene|le conviene|hago de|le hago|como|come|ceno|cena|almuerzo|almuerza|meriendo|merienda|desayuno|desayuna|preparo)\b|\bideas? (para|de)\b|\bsugeri|\bcerrar (los )?macros\b|\bcon los macros\b/.test(q)) return 'suggest';
+  if (/\bcomo (vengo|viene|voy|va|estoy|esta)\b|\bresumen\b|\bbalance\b|\blimites?\b|\btopes?\b|\bcuanto (llevo|lleva|me falta|le falta|me queda|le queda)\b|\bcuant[oa]s? .*(faltan|quedan|llevo|lleva)\b|\bagua\b|\bliquidos?\b|\bsueno\b|\bentreno\b/.test(q)) return 'status';
   return 'unknown';
 }
 
@@ -207,6 +216,7 @@ function liquidsLine(ctx: AssistantContext): string {
 }
 
 function answerStatusPrescribed(ctx: AssistantContext): AssistantReply {
+  if (ctx.clinical && ctx.plan) return answerStatusClinical(ctx, ctx.plan, ctx.clinical);
   const parts: string[] = [];
   parts.push(liquidsLine(ctx));
   const eaten = ctx.planDishes.filter((d) => d.eatenAt);
@@ -253,6 +263,36 @@ function planMealFor(plan: NutritionistPlan, stage: MealStage, ctx: Pick<Assista
   return pending.find((m) => !m.time || toMin(m.time) >= nowMin - 60) ?? pending[0] ?? plan.meals[0];
 }
 
+/** Estado del día con el mismo balance que muestra Hoy (topes de la guía, líquidos mín./máx., sal, fuera de guía). */
+function answerStatusClinical(ctx: AssistantContext, plan: NutritionistPlan, c: NonNullable<AssistantContext['clinical']>): AssistantReply {
+  const b = dayBalance(plan, c.items, { scope: 'comido', fluidsMl: c.fluidsMl });
+  const parts: string[] = [];
+  const liq = b.rubros.find((r) => r.id === 'liquidos');
+  parts.push(liq ? `Líquidos: ${liq.message}` : `Llevás ${thousands(c.fluidsMl)} ml de líquidos.`);
+  const eaten = ctx.planDishes.filter((d) => d.eatenAt);
+  if (ctx.planDishes.length) parts.push(eaten.length ? `Comiste ${eaten.length} de ${ctx.planDishes.length} comidas del plan.` : `Todavía no marcaste comidas del plan (son ${ctx.planDishes.length} hoy).`);
+  parts.push(b.title);
+  for (const r of b.rubros) if (r.id !== 'liquidos' && (r.level !== 'ok' || r.limit != null) && r.count > 0) parts.push(`${r.label}: ${r.message}`);
+  if (plan.noAddedSalt) parts.push('Recordá: sin sal agregada.');
+  const pending = ctx.meds.filter((m) => m.status === 'pendiente');
+  if (pending.length) parts.push(`Medicación pendiente: ${pending.map((m) => `${m.name} ${m.time}`).join(', ')}.`);
+  const level = b.status === 'exceso' ? 'rojo' : b.status === 'dentro' ? 'verde' : 'amarillo';
+  return { intent: 'status', confident: true, light: level, text: parts.join(' ') };
+}
+
+const LIGHT_OF: Record<SafetyStatus, AssistantReply['light']> = { permitido: 'verde', procesamiento: 'verde', moderacion: 'amarillo', 'no-figura': 'amarillo', prohibido: 'rojo' };
+const LIGHT_RANK = { verde: 0, amarillo: 1, rojo: 2 } as const;
+const VERDICT_EMOJI = { verde: '🟢', amarillo: '🟡', rojo: '🔴' } as const;
+
+/** "¿Puedo / puede comer…?" con el semáforo de la guía del médico cruzado con lo ya registrado hoy (igual que la barra de voz). */
+function answerFromGuide(question: string, plan: NutritionistPlan, c: NonNullable<AssistantContext['clinical']>): AssistantReply | null {
+  const r = answerQuestion(question, plan, c.items);
+  if (!r || !r.answers.length) return null;
+  const light = r.answers.map((a) => LIGHT_OF[a.status] ?? 'amarillo').reduce((w, l) => (LIGHT_RANK[l!] > LIGHT_RANK[w!] ? l : w), 'verde' as AssistantReply['light'])!;
+  const extra = light === 'verde' && plan.noAddedSalt ? ' Preparalo sin sal agregada.' : '';
+  return { intent: 'can_eat', confident: true, light, text: `${VERDICT_EMOJI[light]} ${r.speech}${extra}` };
+}
+
 const dishDetail = (d: PlanDish) => d.items.map((i) => `${i.food}${i.ml ? ` ${i.ml} ml` : i.grams ? ` ${i.grams} g` : ''}`).join(' · ');
 
 function answerSuggestPrescribed(q: string, ctx: AssistantContext): AssistantReply {
@@ -264,6 +304,14 @@ function answerSuggestPrescribed(q: string, ctx: AssistantContext): AssistantRep
   if (!meal) return { intent: 'suggest', confident: true, text: 'Tu plan no tiene comidas cargadas todavía. Cargalo desde Recetas para que te proponga platos con tus gramos.' };
   const bal = clinicalBalance(ctx);
   const full = new Set(bal.filter((b) => b.remaining <= 0 && b.planned > 0).map((b) => b.group));
+  if (ctx.clinical) {
+    // Topes de la guía: si un rubro ya está cubierto (o pasado), no se propone más de ese grupo.
+    const done = new Set(dayBalance(plan, ctx.clinical.items, { scope: 'comido' }).rubros.filter((r) => r.level === 'full' || r.level === 'over').map((r) => r.id));
+    for (const g of ['proteina', 'cereal', 'verdura', 'fruta', 'lacteo', 'pan', 'huevo', 'legumbre'] as PlanGroup[]) {
+      const rid = rubroOfGroup(g);
+      if (rid && done.has(rid)) full.add(g);
+    }
+  }
   const today = ctx.planDishes.find((d) => d.mealId === meal.id);
   const salt = [...ctx.date].reduce((a, c) => a + c.charCodeAt(0), 0) % 7;
   const ideas = [...(today && !today.eatenAt ? [today] : []), ...ideasFor(plan, meal, 4, salt)]
@@ -380,6 +428,10 @@ const GENERIC_GROUP_WORD = /^(la |el |las |los )?(frutas?|verduras?|carnes?|pesc
 
 function answerCanEatPrescribed(question: string, ctx: AssistantContext, data: EngineData): AssistantReply {
   const plan = ctx.plan!;
+  if (ctx.clinical) {
+    const guided = answerFromGuide(question, plan, ctx.clinical);
+    if (guided) return guided;
+  }
   const text = foodFromQuestion(question);
   if (!text) return { intent: 'can_eat', confident: true, text: 'Decime qué alimento querés consultar, por ejemplo: "¿Puedo comer banana?".' };
   // Una palabra genérica ("fruta", "verdura") se responde con el cupo del grupo, sin buscar un alimento puntual.
@@ -454,6 +506,10 @@ function answerMoreOf(question: string, ctx: AssistantContext, data: EngineData)
     if (plan.noAddedSalt) return { intent: 'more_of', confident: true, light: 'rojo', text: '🔴 No: tu indicación es sin sal agregada. Para dar sabor usá orégano, ajo, perejil, limón o pimentón.' };
     if (plan.sodiumMg) return { intent: 'more_of', confident: true, light: 'amarillo', text: `🟡 Tu tope de sodio es ${thousands(plan.sodiumMg)} mg por día. Usá la sal medida y evitá fiambres, caldos en cubo y snacks.` };
     return { intent: 'more_of', confident: true, text: 'Tu indicación no dice nada sobre la sal. Usala con moderación y consultá a tu médico si tenés dudas.' };
+  }
+  if (ctx.clinical) {
+    const guided = answerFromGuide(question, plan, ctx.clinical);
+    if (guided) return { ...guided, intent: 'more_of' };
   }
   const bal = clinicalBalance(ctx).find((b) => b.group === group);
   if (!bal) return { intent: 'more_of', confident: true, light: 'amarillo', text: `🟡 Tu plan no incluye ${word}. Consultá con tu profesional antes de sumarlo.` };
@@ -536,7 +592,9 @@ export function assistantChips(ctx: Pick<AssistantContext, 'mode' | 'now' | 'pla
     const meal = ctx.plan ? planMealFor(ctx.plan, stageFromQuestion('', ctx.now).stage, { now: ctx.now, planDishes: [] }) : null;
     const planVerb = meal ? (Object.entries({ desayuno: 'desayunar', almuerzo: 'almorzar', merienda: 'merendar', cena: 'cenar' }).find(([k]) => normalizeText(meal.label).includes(k))?.[1] ?? `comer en la ${meal.label.toLowerCase()}`) : null;
     const fruit = ctx.plan ? (ideasFor(ctx.plan, ctx.plan.meals.find((m) => m.components.some((c) => c.group === 'fruta')) ?? ctx.plan.meals[0], 1, 0)[0]?.items.find((i) => i.group === 'fruta')?.food ?? 'banana') : 'banana';
-    const fruitName = /^frutas?$/i.test(fruit.trim()) ? 'banana' : fruit;
+    // La fruta del chip sale de la guía del médico ("Mejor elección"), así nunca se sugiere una fruta que no figura.
+    const guideFruit = ctx.plan?.foodGuide?.find((g) => /fruta/i.test(g.group))?.allowed[0];
+    const fruitName = guideFruit ?? (/^frutas?$/i.test(fruit.trim()) ? 'manzana' : fruit);
     return [`¿Qué puedo ${planVerb ?? verb[word] ?? 'comer'} hoy?`, '¿Cómo vengo con el agua y los límites de hoy?', '¿Me falta tomar algún remedio?', `¿Puedo comer ${fruitName.toLowerCase()}?`];
   }
   const batido = ctx.savedMeals.find((r) => /batido|shake|licuado/i.test(r.name));

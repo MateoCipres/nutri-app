@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { createTapGuard } from '../../utils/tapGuard';
 import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, Plus, RefreshCw, Undo2, UtensilsCrossed } from 'lucide-react';
 import { db } from '../../db/database';
 import { ensurePlanDay, setDishEaten, setDishSkipped, setPlanSnack, substituteDayItem } from '../../hooks/useClinical';
@@ -434,7 +435,10 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
   const level = !goal || isMin ? 'ok' : fluidLevel(ml, target);
   const reached = isMin && ml >= target;
   const last = logs.reduce<(typeof logs)[number] | null>((a, w) => (!a || (w.id ?? 0) > (a.id ?? 0) ? w : a), null);
+  const [tapOk] = useState(() => createTapGuard());
   const add = async (n: number, k: FluidKind, name: string) => {
+    // Doble toque accidental en "+1 Vaso": cuenta una sola vez (el tope de líquidos no se infla).
+    if (!tapOk(`${k}-${n}`)) return;
     const id = await db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind: k });
     offer(`Sumaste ${name} (${n} ml).`, () => db.waterLogs.delete(id));
   };
@@ -490,6 +494,7 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
             type="button"
             className="inline-flex min-h-[52px] items-center gap-1 text-base font-semibold text-cream"
             onClick={async () => {
+              if (!tapOk('quitar-ultimo')) return;
               const { id, ...rest } = last;
               await db.waterLogs.delete(id!);
               offer(`Quitaste ${last.ml} ml.`, () => db.waterLogs.add({ ...rest, id }));

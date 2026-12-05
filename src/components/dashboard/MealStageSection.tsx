@@ -122,7 +122,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                   <div className="flex items-center gap-2 py-2 pl-4 pr-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
-                        <p className="truncate font-semibold text-cream">{e.foodName}</p>
+                        <p className="line-clamp-2 break-words font-semibold leading-snug text-cream">{e.foodName}</p>
                         <p className="shrink-0 font-bold text-golden tabular-nums">{e.calories} kcal</p>
                       </div>
                       {isRecipe && (

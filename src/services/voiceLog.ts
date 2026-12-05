@@ -5,6 +5,8 @@ import { checkPhraseForDay, dailyLimits, rubroOfGroup, type BalanceItem, type Ru
 import { guideLookup } from './foodGuide';
 import { fuzzyMatchFood } from './fuzzyFood';
 import { daySchedule, toMin } from './medications';
+import { breakClauses, findLiquidMl } from '../utils/dictation';
+import type { LlmParse } from '../../api/parse-log';
 import { capitalize, classifyGroup, isGenericLabel, isPlaceholder } from './planGenerator';
 
 /**
@@ -211,6 +213,10 @@ const NUMW = '(\\d+(?:[.,]\\d+)?|un|una|uno|dos|tres|cuatro|cinco|seis|siete|och
 /** Mililitros dichos: "medio litro" 500, "1 litro" 1000, "1 vaso" 200, "1 taza" 250, "tres mates" 300, "200 ml". null si no hay cantidad. */
 export function liquidMl(text: string): number | null {
   const t = plain(text);
+  // v12.1: envase × capacidad explícita sin duplicar ("dos botellas de agua de 500 ml" = 1000, "un termo de mate" = 1000,
+  // "un termo de mate de 800 ml" = 800, "dos mates" = 200, "un sorbo" = 30).
+  const shared = findLiquidMl(t);
+  if (shared != null) return shared;
   let m: RegExpMatchArray | null;
   if (/\bmedio litro\b/.test(t)) return 500;
   if (/\blitro y medio\b/.test(t)) return 1500;
@@ -255,7 +261,8 @@ function medTime(m: Medication, ctx: VoiceContext): string {
  * persona ("desayuné" / "desayunó"), con o sin tildes, y varias comidas en una misma frase.
  */
 export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): VoiceLog {
-  const t = ` ${plain(text)} `;
+  // Dictado sin comas: "desayunó té con galletitas tomó la pastilla" → cláusulas separadas antes de cada verbo.
+  const t = ` ${breakClauses(plain(text))} `;
   // Marcadores de comida en orden de aparición (sin pisarse: "media mañana" gana sobre "mañana").
   const marks: { at: number; end: number; kind: MealKind }[] = [];
   for (const [kind, re] of MEAL_MARKERS) {
@@ -298,6 +305,10 @@ export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): Voice
       }
       if (!splitPhrase(item).length) continue;
       out.foods.push({ ...meal, text: item });
+      // v12.1: "desayunó té con galletitas" → la taza de té también cuenta en los líquidos del día (la tarjeta dice
+      // "Cuenta agua, mate, té, infusiones y caldos"). Se estima 1 taza de 200 ml y aparece para confirmar o quitar.
+      const cup = item.match(/^(te|tecito|cafe|cafecito|cafe con leche|mate cocido|infusion|caldo)\b/);
+      if (cup && drink) out.liquids.push({ text: `${capitalize(cup[1] === 'tecito' ? 'té' : cup[1].replace(/^te$/, 'té').replace(/^cafe/, 'café'))} (1 taza estimada)`, ml: 200, kind: drink[1], status: 'permitido' });
     }
   }
   return out;
@@ -307,3 +318,40 @@ export function parseDailyVoiceOrTextLog(text: string, ctx: VoiceContext): Voice
 export const voiceLiquidsMl = (log: VoiceLog) => log.liquids.reduce((a, l) => a + l.ml, 0);
 
 export { amountQty };
+
+// ---------------------------------------------------------------------------
+// Nivel 1 (IA del servidor) → misma tarjeta clínica
+// ---------------------------------------------------------------------------
+
+const MOMENT_KIND: Record<string, MealKind | null> = { Desayuno: 'desayuno', Colación: 'colacion', Almuerzo: 'almuerzo', Merienda: 'merienda', Cena: 'cena', Snack: null };
+
+/**
+ * Convierte lo que estructuró el LLM (/api/parse-log) en el mismo VoiceLog que arma el parser offline: así el
+ * semáforo de la guía, el balance del día y los topes de líquidos se aplican igual, sin confiar en el modelo.
+ */
+export function voiceLogFromLlm(llm: LlmParse, ctx: VoiceContext): VoiceLog {
+  const out: VoiceLog = { foods: [], liquids: [], meds: [], notes: [] };
+  const fallback = nearestPendingMeal(ctx);
+  for (const m of llm.meals) {
+    if (!(m.quantity > 0)) continue;
+    const kind = MOMENT_KIND[m.moment] ?? null;
+    const meal = kind ? mealFor(kind, ctx.meals) : fallback;
+    const qty = m.quantity === 1 ? '' : `${String(m.quantity).replace('.', ',')} `;
+    const unit = m.unit === 'g' || m.unit === 'ml' ? `${m.unit} de ` : m.unit === 'feta' ? `fetas de ` : m.unit === 'pedacito' ? `pedacitos de ` : '';
+    out.foods.push({ ...meal, text: `${qty}${unit}${m.query}`.trim() });
+  }
+  for (const l of llm.liquids) {
+    const bev = plain(l.beverage);
+    const drink = DRINKS.find(([re]) => re.test(bev));
+    const status: SafetyStatus = canEatPhrase(bev, ctx.plan)?.status === 'prohibido' ? 'prohibido' : 'permitido';
+    out.liquids.push({ text: capitalize(`${l.beverage} · ${l.totalMl} ml`), ml: l.totalMl, kind: drink?.[1] ?? 'agua', status });
+  }
+  const active = ctx.meds.filter((m) => m.active && m.id != null);
+  for (const name of llm.medications) {
+    const pick = matchMedication(name, ctx.meds) ?? (active.length === 1 ? active[0] : null);
+    if (pick) {
+      if (!out.meds.some((x) => x.medicationId === pick.id)) out.meds.push({ medicationId: pick.id!, name: pick.name, time: medTime(pick, ctx) });
+    } else out.notes.push(`No entendí qué remedio: "${name}". Marcalo en Medicación de hoy.`);
+  }
+  return out;
+}

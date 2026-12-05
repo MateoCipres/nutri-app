@@ -1,7 +1,8 @@
 import { db } from '../db/database';
 import { activityById, metCalories } from './workoutMath';
 import { ensureFoodId } from './catalogSearch';
-import type { DailySleep, DailySteps, MealEntry, WeightLog, WellbeingLog } from '../types/nutrition';
+import type { DailySleep, DailySteps, MealEntry, MedicationLog, WeightLog, WellbeingLog } from '../types/nutrition';
+import { daySchedule, setMedicationStatus, toMin } from './medications';
 import type { DayLogParse } from '../utils/fullDayParser';
 import { currentTimeHHmm, defaultTimeForStage, shiftDateKey } from '../utils/helpers';
 
@@ -19,6 +20,8 @@ export interface DayLogUndo {
   sleep?: { prev: DailySleep | null };
   steps?: { prev: DailySteps | null };
   wellbeing?: { id: number; prev: WellbeingLog | null };
+  /** Tomas de medicación marcadas como "tomado" (con su estado anterior para deshacer). */
+  meds?: { medicationId: number; time: string; prev: MedicationLog | null }[];
 }
 
 export interface SaveDayLogOptions {
@@ -163,11 +166,29 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
       }
     }
   });
+
+  // Remedios: "tomó la pastilla de la presión" marca la toma pendiente más vieja que ya tocaba (o la más cercana).
+  for (const pm of p.medications ?? []) {
+    if (pm.medicationId == null) continue;
+    const med = await db.medications.get(pm.medicationId);
+    if (!med?.active) continue;
+    const logs = await db.medicationLogs.where('date').equals(date).toArray();
+    const nowMin = toMin(now);
+    const sched = daySchedule([med], logs, date, nowMin, date);
+    const pending = sched.filter((x) => x.status === 'pendiente');
+    const due = pending.filter((x) => toMin(x.time) <= nowMin + 60);
+    const pick = due[0] ?? [...(pending.length ? pending : sched)].sort((a, b) => Math.abs(toMin(a.time) - nowMin) - Math.abs(toMin(b.time) - nowMin))[0];
+    if (!pick || pick.status === 'tomado') continue;
+    const prev = logs.find((l) => l.medicationId === med.id && l.time === pick.time) ?? null;
+    await setMedicationStatus(med.id!, date, pick.time, 'tomado', now);
+    (undo.meds ??= []).push({ medicationId: med.id!, time: pick.time, prev });
+  }
   return undo;
 }
 
 /** Revierte exactamente lo que hizo saveDayLog. */
 export async function undoDayLog(u: DayLogUndo): Promise<void> {
+  for (const m of u.meds ?? []) await setMedicationStatus(m.medicationId, u.date, m.time, m.prev?.status ?? null, m.prev?.takenAt);
   await db.transaction('rw', [db.entries, db.waterLogs, db.workoutLogs, db.weightLogs, db.dailySleep, db.dailySteps, db.wellbeingLogs], async () => {
     if (u.entryIds.length) await db.entries.bulkDelete(u.entryIds);
     if (u.waterIds.length) await db.waterLogs.bulkDelete(u.waterIds);

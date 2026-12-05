@@ -145,12 +145,13 @@ export function BottomSheet({ open, title, onClose, children, footer }: BottomSh
         className="flex max-h-[92dvh] w-full max-w-md flex-col rounded-t-3xl border border-b-0 border-line bg-surface"
       >
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
-          <h2 className="truncate text-lg font-bold text-cream">{title}</h2>
+          {/* Sin truncar: con letra Extra Grande el título se parte en 2 líneas en vez de cortarse con "…". */}
+          <h2 className="min-w-0 break-words text-lg font-bold leading-tight text-cream">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-creamMuted hover:bg-surfaceHover"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-line text-cream hover:bg-surfaceHover"
           >
             <X size={22} />
           </button>

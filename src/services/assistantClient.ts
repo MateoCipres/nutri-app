@@ -4,6 +4,8 @@ import { resolveTargets, sumMacros } from './nutritionMath';
 import { answerLocally, type AssistantContext, type AssistantMode, type AssistantReply, type EngineData } from './localAssistantEngine';
 import { currentTimeHHmm } from '../utils/helpers';
 import { DEFAULT_WATER_GOAL_ML } from '../types/nutrition';
+import { dayItems } from './dayBalance';
+import { eatenDishLiquidsMl } from './clinicalTools';
 
 /**
  * Asistente — arma el contexto desde Dexie, responde local y, sólo si el motor local no entendió la pregunta,
@@ -27,6 +29,7 @@ export async function buildAssistantContext(mode: AssistantMode, date: string, n
     db.nutritionistPlans.orderBy('createdAt').reverse().filter((p) => p.active).first(),
     db.planDays.where('date').equals(date).first(),
   ]);
+  const extras = mode === 'prescribed' ? await db.clinicalExtras.where('date').equals(date).toArray() : [];
   const goals = profile ? resolveTargets(profile) : null;
   const consumed = sumMacros(entries);
   const schedule = daySchedule(meds, medLogs, date, toMin(now), date);
@@ -53,6 +56,13 @@ export async function buildAssistantContext(mode: AssistantMode, date: string, n
     savedMeals: recipes,
     plan: plans ?? null,
     planDishes: planDay && plans && planDay.planId === plans.id ? planDay.dishes : [],
+    // Dieta Recetada: el mismo balance que la barra de voz y la tarjeta de Hoy.
+    ...(mode === 'prescribed' && plans
+      ? (() => {
+          const dishes = planDay && planDay.planId === plans.id ? planDay.dishes : [];
+          return { clinical: { items: dayItems(plans, dishes, extras), fluidsMl: water.reduce((a, w) => a + w.ml, 0) + eatenDishLiquidsMl(dishes) } };
+        })()
+      : {}),
   };
 }
 

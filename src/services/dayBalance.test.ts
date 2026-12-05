@@ -118,8 +118,10 @@ describe('Registro por voz o texto (1ra y 3ra persona)', () => {
       { mealId: 'm1', mealLabel: 'Desayuno', text: 'te con galletitas sin sal' },
       { mealId: 'm3', mealLabel: 'Merienda', text: 'una manzana' },
     ]);
-    expect(voiceLiquidsMl(log)).toBe(800);
-    expect(log.liquids.map((l) => l.kind)).toEqual(['agua', 'mate']);
+    // v12.1: la taza de té del desayuno también cuenta como líquido (200 ml estimados, se puede quitar al confirmar).
+    expect(voiceLiquidsMl(log)).toBe(1000);
+    expect(log.liquids.map((l) => l.kind)).toEqual(['te', 'agua', 'mate']);
+    expect(log.liquids[0].text).toBe('Té (1 taza estimada)');
     expect(log.meds).toEqual([{ medicationId: 7, name: 'Losartán 50 mg', time: '08:00' }]);
   });
   it('primera persona, sin momento → la comida pendiente más cercana; "lozartan" con error', () => {
@@ -173,5 +175,27 @@ describe('Medicación: traba de doble toque y voz sólo si el navegador la trae'
     const html = renderToStaticMarkup(createElement(VoiceBar, { plan, date: '2026-12-05' }));
     expect(html).toContain('Escribir lo que comí o pregunto');
     expect(html).not.toContain('Hablar');
+  });
+});
+
+describe('Auditoría v12.1: lo comido de verdad reemplaza a lo propuesto', () => {
+  it('pollo cargado en almuerzo y cena no se suma al pescado/carne que el plan proponía (sin falso exceso)', () => {
+    const dishes = [dish('m2', 'Almuerzo', [['pescado', 'proteina'], ['zapallito', 'verdura']], false), dish('m4', 'Cena', [['carne vacuna magra', 'proteina']], false)];
+    const extras: ClinicalExtra[] = [
+      { ...extra('pollo con arroz', 'Almuerzo'), mealId: 'm2', status: 'permitido' },
+      { ...extra('pollo con zapallito', 'Cena'), mealId: 'm4', status: 'permitido' },
+    ];
+    const items = dayItems(plan, dishes, extras);
+    const prot = items.filter((i) => i.group === 'proteina');
+    expect(prot.map((i) => i.name.toLowerCase()).join(' ')).not.toMatch(/pescado|vacuna/);
+    expect(prot).toHaveLength(2);
+    // La verdura propuesta del almuerzo sigue planificada (no se reemplazó nada de otro grupo).
+    expect(items.some((i) => i.name === 'zapallito' && !i.eaten)).toBe(true);
+    expect(dayBalance(plan, items).rubros.find((r) => r.id === 'proteina')!.level).not.toBe('over');
+  });
+
+  it('un tercer pollo sí supera el tope de 2 porciones de carne por día', () => {
+    const extras: ClinicalExtra[] = ['m1', 'm2', 'm4'].map((m) => ({ ...extra('pollo', 'X'), mealId: m, status: 'permitido' as const }));
+    expect(dayBalance(plan, dayItems(plan, [], extras), { scope: 'comido' }).rubros.find((r) => r.id === 'proteina')!.level).toBe('over');
   });
 });

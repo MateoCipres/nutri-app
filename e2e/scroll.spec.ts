@@ -257,7 +257,11 @@ test('Dieta Recetada: lista de compras, reemplazo del médico, ¿Puede comer est
   await fluids.getByRole('radio', { name: 'Mate' }).click();
   await fluids.getByRole('button', { name: '+250 ml' }).click();
   await expect(fluids).toContainText('250 / 1200 ml máx.');
-  for (let k = 0; k < 3; k++) await fluids.getByRole('button', { name: '+250 ml' }).click();
+  // Ritmo humano (v12.1: dos toques a menos de 450 ms del mismo botón cuentan como uno solo, anti doble toque).
+  for (let k = 0; k < 3; k++) {
+    await page.waitForTimeout(500);
+    await fluids.getByRole('button', { name: '+250 ml' }).click();
+  }
   await expect(fluids.getByRole('alert')).toContainText('cerca del tope');
   await fluids.getByRole('button', { name: '+200 ml' }).click();
   await expect(fluids.getByRole('alert')).toContainText('Llegaste al tope');
@@ -874,11 +878,13 @@ test('Hoy accesible: lo que toca ahora, medicación compacta, líquidos en 1 toq
   await expect(cards.getByRole('region', { name: 'Líquidos' })).toContainText('500 ml');
   await expect(cards.getByRole('region', { name: 'Líquidos' })).toContainText('300 ml');
   expect(await overflowOffenders(page), 'Tarjetas de confirmación').toEqual([]);
+  // v12.1: el té del desayuno también es líquido (1 taza estimada, 200 ml, se puede quitar en la tarjeta).
+  await expect(cards.getByRole('region', { name: 'Líquidos' })).toContainText('Té (1 taza estimada)');
   await cards.getByRole('button', { name: '✅ Guardar todo en mi día' }).click();
   await expect(voice).toBeHidden();
-  await expect(fluids).toContainText('900 / 1200 ml máx.');
+  await expect(fluids).toContainText('1100 / 1200 ml máx.');
   await expect(planCard.locator('li[data-meal="m4"]')).toContainText('una manzana');
-  await expect(undo).toContainText('Guardaste 4 cosas en tu día.');
+  await expect(undo).toContainText('Guardaste 5 cosas en tu día.');
   await undoBtn.click();
   await expect(fluids).toContainText('100 / 1200 ml máx.');
   await expect(planCard.locator('li[data-meal="m4"]')).not.toContainText('una manzana');

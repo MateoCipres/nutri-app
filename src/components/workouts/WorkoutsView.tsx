@@ -148,6 +148,8 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
                     <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${active ? 'bg-golden' : 'bg-line'}`} aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-semibold text-cream">{activityById(w.activity).label}</span>
+                      {/* v12.1: lo que dijo la persona ("Pecho y Tríceps") se ve en la lista, no sólo "Pesas / máquinas". */}
+                      {w.notes && <span className="block break-words text-sm text-cream">{w.notes}</span>}
                       <span className="block text-xs capitalize text-creamMuted">
                         {relativeDayLabel(w.date)}
                         {w.startTime ? ` · ${w.startTime}` : ''} · {formatDuration(w.durationMin)} · carga {sessionLoad(w.rpe, w.durationMin)}

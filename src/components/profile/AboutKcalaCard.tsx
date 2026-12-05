@@ -71,12 +71,12 @@ export function AboutKcalaCard() {
       <div className="space-y-2">
         <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="btn-secondary w-full justify-start">
           <Github size={18} className="shrink-0 text-golden" />
-          <span className="min-w-0 truncate">github.com/MateoCipres</span>
+          <span className="min-w-0 break-all text-left">github.com/MateoCipres</span>
         </a>
         <div className="flex gap-2">
           <a href={`mailto:${CONTACT_EMAIL}`} className="btn-secondary min-w-0 flex-1 justify-start">
             <Mail size={18} className="shrink-0 text-golden" />
-            <span className="min-w-0 truncate">{CONTACT_EMAIL}</span>
+            <span className="min-w-0 break-all text-left">{CONTACT_EMAIL}</span>
           </a>
           <button type="button" className="btn-secondary w-11 shrink-0 px-0" onClick={copyEmail} aria-label="Copiar email">
             {emailCopied ? <Check size={18} className="text-golden" /> : <Copy size={18} />}

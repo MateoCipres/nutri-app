@@ -24,7 +24,8 @@ const NUMBER_WORDS: Record<string, number> = {
 };
 
 /** Unidad canónica → sinónimos y gramos/ml por unidad cuando el alimento no trae esa porción. */
-export const UNITS: Record<string, { words: string[]; grams?: number }> = {
+/** fixed: la medida casera manda aunque el alimento traiga otra porción con esa palabra (1 pedacito = 10 g). */
+export const UNITS: Record<string, { words: string[]; grams?: number; fixed?: boolean }> = {
   g: { words: ['g', 'gr', 'grs', 'gramo', 'gramos'] },
   kg: { words: ['kg', 'kilo', 'kilos'] },
   ml: { words: ['ml', 'cc', 'mililitro', 'mililitros'] },
@@ -34,8 +35,11 @@ export const UNITS: Record<string, { words: string[]; grams?: number }> = {
   cucharada: { words: ['cucharada', 'cucharadas', 'cda', 'cdas'], grams: 15 },
   cucharadita: { words: ['cucharadita', 'cucharaditas', 'cdita', 'cditas'], grams: 5 },
   scoop: { words: ['scoop', 'scoops', 'medida', 'medidas'], grams: 30 },
-  rodaja: { words: ['rodaja', 'rodajas', 'rebanada', 'rebanadas'], grams: 25 },
+  rodaja: { words: ['rodaja', 'rodajas', 'rebanada', 'rebanadas'], grams: 20 },
   feta: { words: ['feta', 'fetas'], grams: 20 },
+  pedacito: { words: ['pedacito', 'pedacitos', 'cuadradito', 'cuadraditos', 'trocito', 'trocitos'], grams: 10, fixed: true },
+  punado: { words: ['punado', 'punados', 'punadito'], grams: 30, fixed: true },
+  sorbo: { words: ['sorbo', 'sorbos', 'traguito', 'traguitos'], grams: 30, fixed: true },
   unidad: { words: ['unidad', 'unidades', 'u'] },
   porcion: { words: ['porcion', 'porciones'] },
   plato: { words: ['plato', 'platos'], grams: 250 },
@@ -184,6 +188,7 @@ export function resolveGrams(chunk: ParsedChunk, food: FoodItem | null): { grams
   if (unit === 'g' || unit === 'ml') return { grams: q, label: `${r1(q)} ${unit}` };
   if (unit === 'kg' || unit === 'l') return { grams: q * 1000, label: `${r1(q)} ${unit}` };
   const portions = food?.portions ?? [];
+  if (unit && UNITS[unit]?.fixed) return { grams: UNITS[unit].grams! * q, label: plural(q, unit + (q > 1 ? 's' : '')) };
   if (unit) {
     const words = UNITS[unit]?.words ?? [unit];
     const match = portions.find((p) => words.some((w) => normalizeText(p.label).split(' ').includes(w)));

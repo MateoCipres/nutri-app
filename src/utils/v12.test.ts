@@ -369,3 +369,102 @@ describe('Asistente · consultas genéricas', () => {
     expect(r.text).toMatch(/150 g/);
   });
 });
+
+describe('Asistente subordinado a la guía real del médico (auditoría v12.1)', async () => {
+  const { GUIDE_RESPONSE } = await import('../services/__fixtures__/renalGuide');
+  const { parsePrescription } = await import('../services/planGenerator');
+  const { dayItems } = await import('../services/dayBalance');
+  const { plan } = parsePrescription(GUIDE_RESPONSE as never);
+  const guidePlan = { ...plan, id: 9, active: true, createdAt: 0, updatedAt: 0 } as NutritionistPlan;
+  const ctxGuide = (extra: Partial<AssistantContext> = {}) =>
+    ctxBase({ plan: guidePlan, clinical: { items: dayItems(guidePlan, [], []), fluidsMl: 600 }, ...extra });
+
+  it('banana (no figura en la guía renal) no da 🟢 aunque se escriba "vanana"', () => {
+    const r = answerLocally('¿Puedo comer vanana?', ctxGuide(), data);
+    expect(r.light).not.toBe('verde');
+    expect(r.text).toMatch(/No figura en la guía/);
+  });
+
+  it('entiende la tercera persona del familiar: "¿Puede comer dos duraznos?"', () => {
+    expect(detectIntent('¿Puede comer dos duraznos?')).toBe('can_eat');
+    expect(answerLocally('¿Puede comer dos duraznos?', ctxGuide(), data).intent).toBe('can_eat');
+    expect(detectIntent('¿Qué puede cenar hoy?')).toBe('suggest');
+    expect(detectIntent('¿Cómo viene hoy?')).toBe('status');
+  });
+
+  it('manzana (mejor elección) es 🟢 y fiambre es 🔴', () => {
+    expect(answerLocally('¿Puedo comer manzana?', ctxGuide(), data).light).toBe('verde');
+    expect(answerLocally('¿Puedo comer fiambre?', ctxGuide(), data).light).toBe('rojo');
+  });
+
+  it('el estado usa la meta de líquidos de la guía, no la meta genérica de 2.500 ml', () => {
+    const r = answerLocally('¿Cómo vengo hoy?', ctxGuide(), data);
+    expect(r.text).toMatch(/600 de 2000 ml/);
+    expect(r.text).not.toMatch(/2\.500/);
+  });
+
+  it('el chip de fruta sale de la "Mejor elección" de la guía', () => {
+    expect(assistantChips(ctxGuide())[3]).toMatch(/manzana|pera/);
+  });
+});
+
+describe('Auditoría v12.1: catálogo y búsqueda', () => {
+  it('las bebidas del catálogo van en ml (leche, yogur bebible, caldo, kéfir, batidos)', () => {
+    for (const n of ['Leche entera', 'Leche descremada', 'Yogur bebible descremado', 'Caldo de pollo casero', 'Kéfir', 'Batido de proteína con agua']) {
+      expect(WORLD_CATALOG.find((f) => f.name === n)?.unitType, n).toBe('ml');
+    }
+    expect(WORLD_CATALOG.find((f) => f.name === 'Yogur entero natural')!.unitType).toBe('g');
+    expect(WORLD_CATALOG.find((f) => f.name === 'Leche entera')!.portions[0]).toMatchObject({ label: '1 vaso', gramsOrMl: 250 });
+  });
+
+  it('"medialunas" no trae primero un café con leche por "mediana"', async () => {
+    const { scoreFoodMatch } = await import('./foodSearch');
+    expect(scoreFoodMatch('Café con leche (taza mediana)', 'medialunas')).toBeLessThan(40);
+    expect(scoreFoodMatch('Medialuna de manteca', 'medialunas')).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe('Auditoría v12.1: "Contame tu día" no pierde partes de la frase', () => {
+  const ctx = { foods: [], recipes: [], now: new Date(2026, 11, 5, 13) };
+  it('con alimentos propios que sólo comparten una palabra ("Carne vacuna magra"), "empanadas de carne" sigue siendo la empanada al horno', () => {
+    const mine = { id: 9, name: 'Carne vacuna magra (bife / nalga / cuadril cocido)', unitType: 'g' as const, baseAmount: 100, calories: 160, protein: 26, carbs: 0, fat: 6, portions: [], source: 'manual' as const, createdAt: 0 };
+    const p = parseFullDayConversationalLog('almorcé 2 empanadas de carne', { ...ctx, foods: [mine] });
+    expect(p.meals[0].items[0].name).toBe('Empanada de carne (al horno)');
+  });
+  it('"…y tomé 3 vasos de agua" se cuenta como agua aunque venga después de una comida', () => {
+    const p = parseFullDayConversationalLog('almorcé 2 empanadas de carne y tomé 3 vasos de agua', ctx);
+    expect(p.liquids.map((l) => [l.label, l.ml])).toEqual([['Agua', 600]]);
+    expect(p.meals[0].items[0].name).toBe('Empanada de carne (al horno)');
+  });
+  it('plurales y platos típicos: "pollo con puré", "café con leche"', () => {
+    const p = parseFullDayConversationalLog('desayuné café con leche y comí 2 medialunas, a la noche cené pollo con puré', ctx);
+    const names = p.meals.flatMap((m) => m.items.map((i) => i.name));
+    expect(names).toContain('Café con leche con leche entera');
+    expect(names).toContain('Medialuna de manteca');
+    expect(names).toContain('Pollo al horno con puré');
+  });
+});
+
+describe('Auditoría v12.1: entradas extremas en "Contame tu día"', () => {
+  const ctx = { foods: [], recipes: [], now: new Date(2026, 11, 5, 13) };
+  it('un peso imposible no se registra ni se convierte en comida ("Ganador de peso")', () => {
+    for (const t of ['me pesé -5 kg', 'me pesé 0 kg', 'peso 1000 kilos']) {
+      const p = parseFullDayConversationalLog(t, ctx);
+      expect(p.weightKg, t).toBeNull();
+      expect(p.meals, t).toEqual([]);
+      expect(p.unknown.join(' '), t).toMatch(/fuera de rango/);
+    }
+    expect(parseFullDayConversationalLog('me pesé 76,4 kg', ctx).weightKg).toBe(76.4);
+    expect(parseFullDayConversationalLog('me pesé 76.4 kg', ctx).weightKg).toBe(76.4);
+  });
+  it('cantidad 0 no suma nada', () => {
+    const p = parseFullDayConversationalLog('tomé 0 vasos de agua y comí 0 empanadas', ctx);
+    expect(p.meals).toEqual([]);
+    expect(p.liquids).toEqual([]);
+  });
+  it('1000 caracteres sin espacios no rompe ni inventa comidas', () => {
+    const p = parseFullDayConversationalLog('a'.repeat(1000), ctx);
+    expect(p.meals).toEqual([]);
+    expect(p.weightKg).toBeNull();
+  });
+});

@@ -4,7 +4,12 @@ import { Loader2, MessageCircle, Mic, MicOff, Send, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
-import { isEmptyParse, parseFullDayConversationalLog, type DayLogParse } from '../../utils/fullDayParser';
+import { isEmptyParse, type DayLogParse } from '../../utils/fullDayParser';
+import { understandDayLog } from '../../services/parseLogClient';
+import { searchFoods } from '../../utils/foodSearch';
+import { catalogToFood, searchCatalog } from '../../utils/catalogFoods';
+import { itemFor } from '../../utils/mealResolver';
+import { parseChunk, resolveGrams } from '../../utils/naturalLanguageParser';
 import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
 import { MEAL_STAGES, type FoodItem, type MealStage, type SavedRecipe } from '../../types/nutrition';
@@ -30,6 +35,9 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
  * Barra de "Contame tu día" en Hoy (ambos modos): texto o 🎙️ en un solo mensaje → tarjeta de confirmación
  * por secciones → "✅ Guardar todo en mi día" con "↩️ Deshacer" durante 8 segundos.
  */
+/** Un pedazo no reconocido se muestra corto (alguien pegó 1000 letras sin espacios). */
+const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
+
 export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining, onToast, onOpenAssistant }: DayLogBarProps) {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<DayLogParse | null>(null);
@@ -47,13 +55,18 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
   const yesterday = useLiveQuery(() => db.entries.where('date').equals(shiftDateKey(date, -1)).toArray(), [date]);
   const yesterdayStages = useMemo(() => MEAL_STAGES.filter((s) => (yesterday ?? []).some((e) => e.stage === s.id && !e.supplementLogId)), [yesterday]);
 
-  const analyze = () => {
+  const meds = useLiveQuery(() => db.medications.toArray(), []);
+  const [busy, setBusy] = useState(false);
+
+  const analyze = async () => {
     if (speech.listening) speech.stop();
     const t = text.trim();
-    if (!t) return;
-    const p = parseFullDayConversationalLog(t, { foods, recipes });
+    if (!t || busy) return;
+    setBusy(true);
+    // Nivel 1 (IA del servidor, si hay clave e internet) → Nivel 2 (parser offline) sin mostrar errores.
+    const p = await understandDayLog(t, { foods, recipes, medications: meds ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setBusy(false));
     if (isEmptyParse(p)) {
-      setNotice(p.unknown.length ? `No reconocí: ${p.unknown.join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
+      setNotice(p.unknown.length ? `No reconocí: ${p.unknown.map(shortUnknown).join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
       return;
     }
     setNotice(null);
@@ -99,8 +112,8 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
         >
           {speech.listening ? <MicOff size={22} /> : <Mic size={22} />}
         </button>
-        <button type="button" onClick={analyze} disabled={!text.trim()} aria-label="Analizar" className="btn-primary h-[52px] w-[52px] shrink-0 p-0">
-          <Send size={20} />
+        <button type="button" onClick={analyze} disabled={!text.trim() || busy} aria-label="Analizar" aria-busy={busy} className="btn-primary h-[52px] w-[52px] shrink-0 p-0">
+          {busy ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
         </button>
       </div>
       {speech.listening && <p className="text-sm font-semibold text-golden" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
@@ -133,6 +146,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
       )}
       <DayLogPreviewSheet
         parse={preview}
+        foods={foods}
         onClose={() => setPreview(null)}
         onSave={async (p) => {
           const u = await saveDayLog(p, { date, clinical, weightKg });
@@ -222,6 +236,48 @@ function RemoveBtn({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
+/** "⚠️ No reconocido" + buscador en 1 toque: elegir el alimento no contamina las calorías hasta que se confirma. */
+function UnknownRow({ raw, open, foods, onOpen, onPick, onRemove }: { raw: string; open: boolean; foods: FoodItem[]; onOpen: () => void; onPick: (f: FoodItem) => void; onRemove: () => void }) {
+  const [q, setQ] = useState(() => parseChunk(raw).foodText);
+  const results = useMemo(() => {
+    if (!open || q.trim().length < 2) return [] as FoodItem[];
+    const mine = searchFoods(foods, q).slice(0, 5);
+    const cat = searchCatalog(q, 10)
+      .filter((c) => !mine.some((f) => f.name === c.name))
+      .map(catalogToFood);
+    return [...mine, ...cat].slice(0, 8);
+  }, [open, q, foods]);
+  return (
+    <div className="space-y-2 rounded-xl border border-[#D97706]/70 bg-surfaceHover px-3 py-2">
+      <div className="flex min-h-[44px] items-center gap-2">
+        <p className="min-w-0 flex-1 break-words font-semibold text-cream">
+          ⚠️ No reconocido: “{raw.length > 60 ? `${raw.slice(0, 60)}…` : raw}”
+        </p>
+        <RemoveBtn label={raw} onClick={onRemove} />
+      </div>
+      <button type="button" className="btn-secondary min-h-[48px] w-full text-base" onClick={onOpen} aria-expanded={open}>
+        🔎 Buscar / elegir alimento
+      </button>
+      {open && (
+        <div className="space-y-1.5">
+          <input className="field" aria-label={`Buscar alimento para ${raw}`} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          <ul className="space-y-1" aria-label="Resultados">
+            {results.map((f) => (
+              <li key={`${f.id ?? 'c'}-${f.name}`}>
+                <button type="button" className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-line px-3 text-left" onClick={() => onPick(f)}>
+                  <span className="min-w-0 break-words font-semibold text-cream">{f.name}</span>
+                  <span className="shrink-0 text-xs text-creamMuted tabular-nums">{f.calories} kcal/{f.baseAmount} {f.unitType}</span>
+                </button>
+              </li>
+            ))}
+            {q.trim().length >= 2 && !results.length && <li className="text-sm text-creamMuted">Sin resultados: probá con otra palabra.</li>}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
@@ -233,8 +289,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const Row = ({ children }: { children: ReactNode }) => <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5">{children}</div>;
 
-export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogParse | null; onClose: () => void; onSave: (p: DayLogParse) => Promise<void> }) {
+export function DayLogPreviewSheet({ parse, foods = [], onClose, onSave }: { parse: DayLogParse | null; foods?: FoodItem[]; onClose: () => void; onSave: (p: DayLogParse) => Promise<void> }) {
   const [p, setP] = useState<DayLogParse | null>(parse);
+  const [picking, setPicking] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -246,6 +303,7 @@ export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogPa
   const update = (fn: (d: DayLogParse) => DayLogParse) => setP((cur) => (cur ? fn(cur) : cur));
   const totalKcal = p.meals.reduce((a, m) => a + m.items.reduce((b, i) => b + i.calories, 0), 0);
   const empty = isEmptyParse(p);
+  const unresolved = p.meals.reduce((a, m) => a + m.items.filter((i) => !i.food && !i.ingredients).length, 0);
 
   return (
     <BottomSheet
@@ -279,7 +337,22 @@ export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogPa
             {p.meals.map((m, mi) => (
               <div key={`${m.stage}-${m.stageLabel}`} className="space-y-1.5">
                 <p className="text-sm font-semibold text-creamMuted">{m.stageLabel}</p>
-                {m.items.map((it, ii) => (
+                {m.items.map((it, ii) =>
+                  !it.food && !it.ingredients ? (
+                    <UnknownRow
+                      key={`${ii}-${it.raw}`}
+                      raw={it.raw}
+                      open={picking === `${mi}-${ii}`}
+                      foods={foods}
+                      onOpen={() => setPicking(picking === `${mi}-${ii}` ? null : `${mi}-${ii}`)}
+                      onPick={(food) => {
+                        setPicking(null);
+                        const g = resolveGrams(parseChunk(it.raw), food);
+                        update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.map((x, j) => (j === ii ? itemFor(it.raw, food, g.grams, g.label, food.id != null ? 'base' : 'catalogo') : x)) })) }));
+                      }}
+                      onRemove={() => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
+                    />
+                  ) : (
                   <Row key={`${ii}-${it.raw}`}>
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold leading-tight text-cream">{it.name}</p>
@@ -300,8 +373,22 @@ export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogPa
                       onClick={() => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
                     />
                   </Row>
-                ))}
+                  ),
+                )}
               </div>
+            ))}
+          </Section>
+        )}
+        {(p.medications ?? []).length > 0 && (
+          <Section title="💊 Remedios tomados">
+            {p.medications.map((m, i) => (
+              <Row key={`${i}-${m.raw}`}>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-semibold text-cream">{m.name}</p>
+                  <p className="text-xs text-creamMuted">{m.medicationId != null ? 'Se marca como tomado en tu medicación de hoy' : 'No está cargado en Medicación: queda anotado sólo en esta revisión'}</p>
+                </div>
+                <RemoveBtn label={m.name} onClick={() => update((d) => ({ ...d, medications: d.medications.filter((_, k) => k !== i) }))} />
+              </Row>
             ))}
           </Section>
         )}
@@ -381,7 +468,9 @@ export function DayLogPreviewSheet({ parse, onClose, onSave }: { parse: DayLogPa
             </Row>
           </Section>
         )}
-        {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
+        {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.map(shortUnknown).join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
+        {unresolved > 0 && <p className="text-sm text-creamMuted">Lo marcado con ⚠️ no se guarda hasta que elijas el alimento.</p>}
+        {p.engine === 'ia' && <p className="text-xs text-creamMuted">✨ Entendido con IA · calorías y macros de tu base de alimentos</p>}
         {empty && <p className="text-sm text-creamMuted">No queda nada para guardar.</p>}
         {error && <p className="text-sm text-cream">{error}</p>}
       </div>

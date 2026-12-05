@@ -100,6 +100,7 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-creamMuted">Recuperación · {relativeDayLabel(workout.date)}</p>
           <h2 className="text-lg font-bold leading-tight text-cream">{a.activity.label}</h2>
+          {workout.notes && <p className="break-words text-base font-semibold text-cream">{workout.notes}</p>}
           <p className="text-sm text-creamMuted tabular-nums">
             {formatDuration(workout.durationMin)} · {workout.caloriesBurned} kcal {workout.caloriesSource === 'reloj' ? 'del reloj' : 'estimadas (MET)'} · esfuerzo {workout.rpe}/10
           </p>

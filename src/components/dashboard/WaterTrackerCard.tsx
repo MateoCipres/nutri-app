@@ -5,6 +5,7 @@ import { parseLocaleNumber } from '../../services/nutritionMath';
 import { formatLiters, planWaterAdjustment, sumWaterMl } from '../../services/progressMath';
 import type { WaterLog } from '../../types/nutrition';
 import { currentTimeHHmm } from '../../utils/helpers';
+import { createTapGuard } from '../../utils/tapGuard';
 
 interface WaterTrackerCardProps {
   date: string;
@@ -30,7 +31,12 @@ export function WaterTrackerCard({ date, goalMl, logs }: WaterTrackerCardProps) 
   const pct = goalMl > 0 ? Math.min(100, (total / goalMl) * 100) : 0;
   const sorted = [...logs].sort((a, b) => a.time.localeCompare(b.time) || (a.id ?? 0) - (b.id ?? 0));
 
-  const addWater = (ml: number) => db.waterLogs.add({ date, time: currentTimeHHmm(), ml });
+  const [tapOk] = useState(() => createTapGuard());
+  // Doble toque accidental: un solo vaso.
+  const addWater = async (ml: number) => {
+    if (!tapOk(`agua-${ml}`)) return;
+    await db.waterLogs.add({ date, time: currentTimeHHmm(), ml });
+  };
 
   async function applyTotal() {
     const liters = parseLocaleNumber(totalText);
