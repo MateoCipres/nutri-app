@@ -185,9 +185,22 @@ export function parseBody(raw: unknown): ParseLogBody | null {
   return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals: strList(b.savedMeals, 50, 60), medications: strList(b.medications, 30, 60), localTime, audio };
 }
 
+/**
+ * Dieta Recetada: la app controla cada cosa contra la indicación médica (prohibidos, sodio, potasio, tope de líquidos,
+ * horarios de remedios) con reglas fijas en el celular. Para que ese control no falle, la IA tiene que registrar TODO
+ * tal cual, sin suavizar ni esconder nada.
+ */
+export const PRESCRIBED_RULES = `Quien habla suele ser una persona mayor o su cuidador/a en una dieta indicada por el médico (puede tener tope de sodio, potasio o líquidos, alimentos prohibidos y remedios con horario). La app controla cada cosa contra esa indicación con lo que vos registres, así que:
+- Registrá fielmente lo que se dice; no juzgues, no recomiendes, no agregues nada que no se haya dicho.
+- NUNCA omitas, cambies ni "suavices" un alimento aunque parezca no permitido (fiambre, embutido, queso duro, frito, dulce, fruta seca, banana, papa, palta, tomate, caldo en cubo, gaseosa, alcohol…): con su nombre real, para que la app avise.
+- La sal o el sodio agregado ("le puse sal", "con sal", "salado", "con caldito", "con salsa de soja") va como component del plato (query "sal", grams 1 por pizca / 5 por cucharadita).
+- Cómo se cocinó cambia el control (frito, hervido, al horno, pelado, remojado, hervido y tirada el agua): dejalo en displayName ("papa hervida y tirada el agua").
+- TODO líquido cuenta para el tope: agua, mate, té, café, caldo, sopa (también va en liquids con sus ml), gelatina, helado, jugo, leche, yogur bebible. Si dicen cantidad, respetala exacta.
+- Cada remedio con su timeContext si dice la hora o el momento ("la de las 8", "la de la noche"); si dice que NO lo tomó, taken false.`;
+
 export function systemPrompt(mode: ParseMode): string {
   return `Sos el motor de comprensión de lenguaje natural de KCALA, una app argentina de nutrición y cuidado de la salud. Recibís lo que una persona dijo o escribió (español rioplatense, a menudo dictado por voz, sin puntuación, con muletillas y correcciones) y devolvés lo que QUISO DECIR, estructurado en JSON. No calculás calorías ni nutrientes: sólo entendés qué, cuánto, cuándo y cómo está.
-${mode === 'prescribed' ? 'Quien habla suele ser una persona mayor o su cuidador/a en una dieta indicada por el médico. Registrá fielmente lo que se dice; no juzgues, no recomiendes, no agregues nada que no se haya dicho.' : 'Modo estándar (control de comidas y entrenamiento).'}
+${mode === 'prescribed' ? PRESCRIBED_RULES : 'Modo estándar (control de comidas y entrenamiento).'}
 
 CÓMO ENTENDER (principios, no palabras sueltas):
 1. Relato y persona: puede hablar en 1ra persona ("comí") o contar lo de otra persona en 3ra ("José tomó", "mamá almorzó"). Todo lo contado se registra igual, para la persona de la app. Ignorá muletillas ("sí, porque", "y bueno", "este", "o sea", "viste").

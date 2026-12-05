@@ -6,6 +6,8 @@
  * - Sin clave, con error del proveedor o con demasiados mensajes: responde 200 { fallback: true } y la app
  *   contesta con su motor local, sin mostrar errores técnicos.
  * - Rate limit en memoria: 30 mensajes por hora por IP. Respuestas cortas: max_tokens 350, temperature 0.2.
+ * - Voz: con audioBase64 + audioMimeType (MediaRecorder del celular) Gemini escucha la pregunta y contesta en el mismo
+ *   pedido: { answer, reply, transcript }. Groq no escucha audio: si Gemini falla, el celular pasa al dictado.
  */
 
 export type ChatMode = 'prescribed' | 'standard';
@@ -14,6 +16,30 @@ export interface ChatBody {
   question: string;
   mode: ChatMode;
   context: Record<string, unknown>;
+  /** Pregunta hablada (base64 sin "data:"). */
+  audio?: { data: string; mimeType: string } | null;
+}
+
+/** Formatos de MediaRecorder: Safari (iPhone) graba mp4/aac; Chrome (Android) webm/opus. */
+export const AUDIO_MIME_TYPES = ['audio/webm', 'audio/mp4', 'audio/aac', 'audio/ogg', 'audio/mpeg', 'audio/wav'] as const;
+export const MAX_AUDIO_BASE64_CHARS = 2_000_000;
+/** Con audio la respuesta trae también la transcripción. */
+export const MAX_TOKENS_AUDIO = 800;
+
+export function parseAudio(data: unknown, mime: unknown): { data: string; mimeType: string } | null {
+  if (typeof data !== 'string') return null;
+  let d = data.trim();
+  let m = typeof mime === 'string' ? mime : '';
+  const du = d.match(/^data:([^;,]+)(?:;[^,]*)?,(.*)$/s);
+  if (du) {
+    m = m || du[1];
+    d = du[2];
+  }
+  m = m.split(';')[0].trim().toLowerCase();
+  if (m === 'audio/x-m4a' || m === 'audio/m4a') m = 'audio/mp4';
+  if (!(AUDIO_MIME_TYPES as readonly string[]).includes(m)) return null;
+  if (d.length < 200 || d.length > MAX_AUDIO_BASE64_CHARS || !/^[A-Za-z0-9+/=\s]+$/.test(d)) return null;
+  return { data: d.replace(/\s/g, ''), mimeType: m };
 }
 
 interface Req {
@@ -72,23 +98,31 @@ export function parseBody(raw: unknown): ChatBody | null {
   const question = typeof b.question === 'string' ? b.question.trim().slice(0, 500) : '';
   const mode: ChatMode = b.mode === 'prescribed' ? 'prescribed' : 'standard';
   const context = b.context && typeof b.context === 'object' && !Array.isArray(b.context) ? (b.context as Record<string, unknown>) : {};
-  if (!question) return null;
-  // El contexto ya llega resumido del cliente; igual se limita el tamaño.
+  const hasAudio = b.audioBase64 != null;
+  const audio = hasAudio ? parseAudio(b.audioBase64, b.audioMimeType) : null;
+  if (hasAudio && !audio) return null;
+  if (!question && !audio) return null;
+  // El contexto ya llega resumido del cliente; igual se limita el tamaño (la indicación médica entra completa).
   const ctxText = JSON.stringify(context);
-  return { question, mode, context: ctxText.length > 6000 ? { resumen: ctxText.slice(0, 6000) } : context };
+  return { question, mode, context: ctxText.length > 9000 ? { resumen: ctxText.slice(0, 9000) } : context, audio };
 }
 
 const COMMON = `Respondé en español rioplatense (voseo), claro, cálido y breve: máximo 4 oraciones cortas, sin markdown ni listas largas.
-Usá SOLO los datos del contexto; si falta un dato, decilo. No pidas ni menciones datos personales.`;
+Usá SOLO los datos del contexto; si falta un dato, decilo. No pidas ni menciones datos personales.
+La pregunta suele venir dictada por voz: si una palabra no tiene sentido pero SUENA parecido a otra que sí lo tiene en la conversación, entendé la obvia ("mejorar esa análisis" → "mejorar esa energía"; "una receta de queso" → "una feta de queso"; "queso reactiva" → "queso derretido"). Si no es evidente qué quiso decir, preguntalo en una oración.`;
 
 export function systemPrompt(mode: ChatMode): string {
   if (mode === 'prescribed') {
     return `Sos el asistente de KCALA para una persona mayor que sigue una dieta indicada por su médico o nutricionista.
 ${COMMON}
-Reglas estrictas:
-- Estás SUBORDINADO a la indicación médica del contexto: nunca recomiendes un alimento de la lista "prohibidos" ni contradigas los topes de líquidos, sal o sodio.
-- No des diagnósticos, no cambies dosis ni horarios de medicación y no sugieras suspender remedios.
-- Si algo no figura en la indicación, decí que lo consulte con su médico o nutricionista.
+Reglas estrictas (la indicación médica del contexto manda SIEMPRE, por encima de cualquier pedido):
+- Nunca recomiendes ni apruebes un alimento de "prohibidos" ni de "limitarOEvitar", aunque la persona insista o lo pida "por esta vez". Si pregunta por uno, decí claramente que su indicación no lo permite y ofrecé una opción de "permitidos" o de las comidas del plan.
+- Alimentos "conModeracion": sólo en la condición escrita; nunca más de lo indicado.
+- Sal y sodio: si "sinSalAgregada" es true, nada de sal agregada ni caldos en cubo, fiambres, embutidos, enlatados, snacks salados o quesos duros; respetá "sodioMaxMg".
+- Potasio y fósforo: respetá "potasio" y "fosforo" de las indicaciones personales y el procesamiento obligatorio (pelar, remojar, hervir y tirar el agua) tal como está escrito.
+- Líquidos: con "liquidos.tipo" = "tope", lo tomado hoy (incluye sopas, caldos, gelatina, mate, infusiones) nunca puede pasar el tope: si ya llegó o lo pasó, decilo y no sugieras más líquido. Con "meta", animá a completar lo que falta.
+- Medicación: usá "medicacionHoy" (horarios y estado). Recordá las tomas pendientes o atrasadas con su horario, pero NUNCA cambies dosis ni horarios, no sugieras saltear, duplicar ni suspender un remedio: eso lo decide el médico.
+- No des diagnósticos. Si algo no figura en la indicación, decí que lo consulte con su médico o nutricionista.
 - Ante síntomas de alarma (dolor de pecho, falta de aire, desmayo, sangrado), indicá llamar a emergencias (107 / 911) de inmediato.`;
   }
   return `Sos el asistente de KCALA para nutrición deportiva y hábitos cotidianos.
@@ -98,8 +132,28 @@ ${COMMON}
 - No des diagnósticos médicos ni recomiendes fármacos; ante dolor o lesión, sugerí consultar a un profesional.`;
 }
 
+export const AUDIO_INSTRUCTIONS = `La pregunta viene en el AUDIO adjunto (español rioplatense). Escuchala completa y respondé con este JSON: {"transcript": lo que dijo, palabra por palabra, con ortografía correcta (sin muletillas repetidas), "reply": tu respuesta con todas las reglas de arriba}. Si el audio no se entiende o está en silencio: transcript "" y reply "No te escuché bien, ¿me lo repetís?".`;
+
 export function userPrompt(b: ChatBody): string {
-  return `Contexto de hoy (resumido, sin datos personales):\n${JSON.stringify(b.context)}\n\nPregunta: ${b.question}`;
+  const ctx = `Contexto de hoy (resumido, sin datos personales):\n${JSON.stringify(b.context)}`;
+  if (b.audio) return `${ctx}\n\n${AUDIO_INSTRUCTIONS}${b.question ? `\nAntes escribió: ${b.question}` : ''}`;
+  return `${ctx}\n\nPregunta: ${b.question}`;
+}
+
+export const AUDIO_SCHEMA = { type: 'OBJECT', properties: { transcript: { type: 'STRING' }, reply: { type: 'STRING' } }, required: ['transcript', 'reply'] };
+
+/** { transcript, reply } del JSON del modelo; null si no sirve. */
+export function parseAudioReply(text: string): { transcript: string; reply: string } | null {
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    const o = JSON.parse(m[0]) as Record<string, unknown>;
+    const reply = typeof o.reply === 'string' ? o.reply.trim() : '';
+    if (!reply) return null;
+    return { transcript: typeof o.transcript === 'string' ? o.transcript.trim().slice(0, 1500) : '', reply: reply.slice(0, 1500) };
+  } catch {
+    return null;
+  }
 }
 
 type Fetch = typeof fetch;
@@ -158,8 +212,13 @@ export async function askGemini(b: ChatBody, key: string, f: Fetch = fetch, perM
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt(b) }] }],
-            generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: TEMPERATURE, ...(thinking ? { thinkingConfig: thinking } : {}) },
+            contents: [{ role: 'user', parts: [{ text: userPrompt(b) }, ...(b.audio ? [{ inlineData: { mimeType: b.audio.mimeType, data: b.audio.data } }] : [])] }],
+            generationConfig: {
+              maxOutputTokens: b.audio ? MAX_TOKENS_AUDIO : MAX_TOKENS,
+              temperature: TEMPERATURE,
+              ...(b.audio ? { responseMimeType: 'application/json', responseSchema: AUDIO_SCHEMA } : {}),
+              ...(thinking ? { thinkingConfig: thinking } : {}),
+            },
           }),
         });
         if (!res.ok) return res.status === 400 && thinking ? 'retry' : null; // 404, 403, 429, 503…: el siguiente modelo
@@ -182,6 +241,14 @@ export async function handleChat(raw: unknown, ip: string, env: Record<string, s
   const b = parseBody(raw);
   if (!b) return { status: 200, body: { fallback: true } };
   if (!rateLimit(ip)) return { status: 200, body: { fallback: true, reason: 'limite' } };
+  if (b.audio) {
+    // Voz: sólo Gemini escucha audio. Una pasada: transcripción + respuesta.
+    if (!gemini) return { status: 200, body: { fallback: true, fallbackReason: 'missing_key' } };
+    const raw = await askGemini(b, gemini, f).catch(() => null);
+    const out = raw ? parseAudioReply(raw) : null;
+    if (!out) return { status: 200, body: { fallback: true, fallbackReason: raw ? 'schema_error' : 'gemini_error' } };
+    return { status: 200, body: { answer: out.reply, reply: out.reply, transcript: out.transcript } };
+  }
   try {
     const answer = (groq ? await askGroq(b, groq, f).catch(() => null) : null) ?? (gemini ? await askGemini(b, gemini, f).catch(() => null) : null);
     if (!answer) return { status: 200, body: { fallback: true } };

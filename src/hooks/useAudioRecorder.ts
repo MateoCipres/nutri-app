@@ -35,6 +35,18 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   return url.slice(url.indexOf(',') + 1);
 }
 
+/**
+ * Cuándo grabar en vez de dictar (igual en todas las entradas de voz, Estándar y Dieta Recetada): con internet y si el
+ * navegador puede grabar. Si el servidor no pudo (sin clave, error de Gemini), 10 minutos con el dictado del celular
+ * para no hacer grabar de nuevo en vano.
+ */
+let audioOffUntil = 0;
+export const canRecordAudio = () => (typeof navigator === 'undefined' || navigator.onLine !== false) && Date.now() >= audioOffUntil && audioRecordingSupported();
+export const pauseAudioRecording = (ms = 10 * 60 * 1000) => {
+  audioOffUntil = Date.now() + ms;
+};
+export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
 export type RecordedAudio = { audioBase64: string; audioMimeType: string; ms: number };
 
 const MIC_ERRORS: Record<string, string> = {
