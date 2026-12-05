@@ -53,6 +53,8 @@ export interface SemanticMeal {
   unit: string;
   explicitGrams: number | null;
   components: SemanticComponent[];
+  /** Pidió guardar esta comida como combinada reutilizable ("guardala como combinada Mi hamburguesa"). */
+  saveAsComboName?: string | null;
 }
 export interface SemanticLiquid {
   name: string;
@@ -164,6 +166,7 @@ CÓMO ENTENDER (principios, no palabras sueltas):
 5. Platos y alimentos compuestos: un plato que se come junto es UNA sola comida. "baseFoodQuery" es el alimento principal en singular y genérico (como figura en una tabla de alimentos: "medialuna", "medallón de carne de hamburguesa", "milanesa de carne", "churrasco"), "quantity" cuántas unidades de ese base, y "components" TODO lo demás que lleva (rellenos, agregados, pan, guarniciones dichas en la misma frase) con gramos realistas por el total. Ejemplos:
    - "dos medialunas con queso derretido adentro" → base "medialuna" ×2 (categoría panaderia) + components [{"query":"queso","grams":40,"category":"lacteos"}].
    - "una hamburguesa con doble bife, lechuga, tomate, paleta y queso" → displayName "Hamburguesa doble con lechuga, tomate, paleta y queso", base "medallón de carne de hamburguesa" ×2 (carnes) + components pan de hamburguesa 70 g, lechuga 15 g, tomate 30 g, paleta 20 g, queso 20 g. Ningún componente nombrado se pierde.
+   - MULTIPLICADORES ("doble", "triple", "x2"): multiplican SÓLO lo que califican. "hamburguesa doble" / "doble carne" / "con doble bife" → quantity 2 del medallón (triple → 3); el pan y cada agregado (lechuga, tomate, huevo, fiambre, queso…) quedan en 1 porción. Un agregado se duplica sólo si la palabra lo acompaña ("doble queso" → queso 40 g; "dos huevos" → huevo 110 g). Nunca dupliques todo el plato por un "doble".
    - "un churrasquito con puré" → base "churrasco" ×1 (carnes, diminutivo = porción chica ~120 g en explicitGrams) + components [{"query":"puré de papa","grams":200}].
    - "café con leche" o "arroz con pollo" (nombres de plato conocidos) → un solo base con ese nombre, sin components.
 6. explicitGrams = gramos TOTALES del alimento base (todas las unidades juntas), sólo si la persona dice el peso o el tamaño cambia la porción; si no, null y la app usa la porción típica. Porciones argentinas realistas de referencia (también para los gramos de cada componente): medialuna 55 g, factura 55 g, galletita de agua 8 g, feta de queso o fiambre 20 g, milanesa 150 g, churrasco 180 g, medallón de hamburguesa 110 g, empanada 110 g, huevo 55 g, porción de puré 200 g, plato de fideos 250 g, cucharada 15 g, puñado 30 g. Diminutivos ("churrasquito", "un poquito") = porción más chica.
@@ -175,10 +178,11 @@ CÓMO ENTENDER (principios, no palabras sueltas):
    - spokenPhrase: la frase textual con la que lo dijo ("se siente más o menos"). notes: síntomas o molestias dichas ("dolor de cabeza", "le cayó pesado", "mareos"), en castellano claro. null si no habla de cómo está.
 10. Actividad ("activities"): caminatas, gimnasio, bici, yoga, etc. type en castellano simple ("caminata", "gimnasio: pecho y tríceps"). durationMinutes si lo dice; "un ratito" ≈ 15, "una hora" = 60; si no hay pista, null.
 11. vitals: peso en kg (25–350; "76,4" = 76.4), horas de sueño, pasos. null si no se dice.
-12. Nunca inventes alimentos, remedios ni síntomas que no se dijeron. Si algo no se entiende, omitilo. Cantidades siempre > 0.
+12. Guardar como combinada: si pide guardar una comida para reusarla ("guardala como combinada Mi hamburguesa", "agregala a mis combinadas como Desayuno de siempre"), poné ese nombre (sin comillas) en "saveAsComboName" de ESA comida; si no lo pide, null. No es una comida aparte.
+13. Nunca inventes alimentos, remedios ni síntomas que no se dijeron. Si algo no se entiende, omitilo. Cantidades siempre > 0.
 
 Devolvé SÓLO el JSON con esta forma exacta:
-{"meals":[{"slot":"desayuno|almuerzo|merienda|cena|snack","displayName":"...","baseFoodQuery":"...","baseCategory":"${FOOD_CATEGORIES.join('|')}|null","quantity":number,"unit":"unidad|porcion|plato|feta|g|ml|cucharada|vaso|taza","explicitGrams":number|null,"components":[{"query":"...","grams":number,"category":"...|null"}]}],
+{"meals":[{"slot":"desayuno|almuerzo|merienda|cena|snack","displayName":"...","baseFoodQuery":"...","baseCategory":"${FOOD_CATEGORIES.join('|')}|null","quantity":number,"unit":"unidad|porcion|plato|feta|g|ml|cucharada|vaso|taza","explicitGrams":number|null,"components":[{"query":"...","grams":number,"category":"...|null"}],"saveAsComboName":"..."|null}],
  "liquids":[{"name":"agua|mate|té|café|soda|caldo|...","ml":number,"slot":"desayuno|almuerzo|merienda|cena|snack|null"}],
  "medications":[{"spokenName":"...","taken":true,"timeContext":"..."|null}],
  "moodAndSymptoms":{"moodLevel":"muy_bien|bien|normal|regular|mal|null","energyLevel":"alta|normal|baja|null","spokenPhrase":"..."|null,"notes":"..."|null}|null,
@@ -206,6 +210,7 @@ export const RESPONSE_SCHEMA = S('OBJECT', {
           unit: S('STRING'),
           explicitGrams: NS('NUMBER'),
           components: S('ARRAY', { items: S('OBJECT', { properties: { query: S('STRING'), grams: S('NUMBER'), category: NS('STRING', { enum: [...FOOD_CATEGORIES] }) }, required: ['query', 'grams'] }) }),
+          saveAsComboName: NS('STRING'),
         },
         required: ['slot', 'displayName', 'baseFoodQuery', 'quantity', 'unit', 'components'],
       }),
@@ -272,6 +277,7 @@ export function sanitizeSemanticParse(raw: unknown, engine: SemanticParse['engin
       unit: str(x.unit, 20)?.toLowerCase() ?? 'unidad',
       explicitGrams: num(x.explicitGrams, 0.5, 3000),
       components,
+      saveAsComboName: str(x.saveAsComboName, 60),
     });
   }
   const liquids: SemanticLiquid[] = [];
@@ -343,51 +349,85 @@ export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch): P
   }, 8000);
 }
 
-export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch): Promise<string | null> {
-  const models = [...new Set([process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest'].filter(Boolean) as string[])];
+/** Resultado de un proveedor: el texto o por qué falló (se devuelve como fallbackReason). */
+export type Ask = { text: string } | { error: string };
+
+/** Modelos en orden: si uno falla (HTTP, timeout, respuesta vacía), se reintenta con el siguiente. */
+export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+
+export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, perModelMs = 10000): Promise<Ask> {
+  const models = [...new Set([process.env.GEMINI_MODEL, ...GEMINI_MODELS].filter(Boolean) as string[])];
+  let last = 'gemini_error';
   for (const model of models) {
-    const out = await withTimeout(async (signal) => {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), perModelMs);
+    try {
       const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
-        signal,
+        signal: c.signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt(b) }] }],
-          generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, thinkingConfig: { thinkingBudget: 0 } },
+          generationConfig: {
+            temperature: TEMPERATURE,
+            maxOutputTokens: MAX_TOKENS,
+            responseMimeType: 'application/json',
+            responseSchema: RESPONSE_SCHEMA,
+            // "thinking" sólo existe en la familia 2.5: en 2.0 el campo da 400.
+            ...(model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+          },
         }),
       });
-      if (res.status === 404 || res.status === 400) return undefined; // modelo no disponible (o sin esa opción): probar el siguiente
-      if (!res.ok) return null;
-      const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() || null;
-    }, 12000).catch(() => null);
-    if (out !== undefined) return out;
+      if (!res.ok) {
+        last = `gemini_http_${res.status}`;
+        continue;
+      }
+      const j = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
+      const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim();
+      if (text) return { text };
+      last = 'gemini_empty';
+    } catch (err) {
+      last = (err as Error)?.name === 'AbortError' ? 'timeout' : 'gemini_network';
+    } finally {
+      clearTimeout(t);
+    }
   }
-  return null;
+  return { error: last };
 }
 
 /** Lógica completa sin depender de Vercel (se testea con fetch simulado). */
 export async function handleParseLog(raw: unknown, ip: string, env: Record<string, string | undefined> = process.env, f: Fetch = fetch): Promise<{ status: number; body: Record<string, unknown> }> {
+  const fb = (fallbackReason: string) => ({ status: 200, body: { fallback: true, fallbackReason } });
   const groq = env.GROQ_API_KEY?.trim();
   const gemini = env.GEMINI_API_KEY?.trim();
-  if (!groq && !gemini) return { status: 200, body: { fallback: true } };
+  if (!groq && !gemini) return fb('missing_key');
   const b = parseBody(raw);
-  if (!b) return { status: 200, body: { fallback: true } };
-  if (!rateLimit(ip)) return { status: 200, body: { fallback: true, reason: 'limite' } };
+  if (!b) return fb('invalid_body');
+  if (!rateLimit(ip)) return fb('rate_limit');
   try {
-    // Gemini primero (esquema JSON estricto); Groq sólo si no hay clave de Gemini o Gemini no respondió.
+    // Gemini primero (2.5-flash y, si falla, 2.0-flash); Groq sólo si no hay clave de Gemini o Gemini no respondió.
     let engine: SemanticParse['engine'] = 'gemini';
-    let text = gemini ? await askGemini(b, gemini, f).catch(() => null) : null;
-    if (!text && groq) {
-      engine = 'groq';
-      text = await askGroq(b, groq, f).catch(() => null);
+    let reason = 'missing_key';
+    let text: string | null = null;
+    if (gemini) {
+      const r = await askGemini(b, gemini, f).catch(() => ({ error: 'gemini_error' }) as Ask);
+      if ('text' in r) text = r.text;
+      else reason = r.error;
     }
-    const parsed = text ? sanitizeSemanticParse(text, engine) : null;
-    if (!parsed) return { status: 200, body: { fallback: true } };
+    if (!text && groq) {
+      const g = await askGroq(b, groq, f).catch(() => null);
+      if (g) {
+        engine = 'groq';
+        text = g;
+      } else if (!gemini) reason = 'groq_error';
+    }
+    if (!text) return fb(reason);
+    const parsed = sanitizeSemanticParse(text, engine);
+    if (!parsed) return fb('schema_error');
     return { status: 200, body: { ...parsed, engine } };
   } catch {
-    return { status: 200, body: { fallback: true } };
+    return fb('server_error');
   }
 }
 
@@ -398,7 +438,7 @@ export default async function handler(req: Req, res: Res): Promise<void> {
     return;
   }
   if (req.method !== 'POST') {
-    res.status(200).json({ fallback: true });
+    res.status(200).json({ fallback: true, fallbackReason: 'method' });
     return;
   }
   const out = await handleParseLog(req.body, clientIp(req));

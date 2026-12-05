@@ -4,6 +4,10 @@ import { ensureFoodId } from './catalogSearch';
 import type { DailySleep, DailySteps, MealEntry, MedicationLog, WeightLog, WellbeingLog } from '../types/nutrition';
 import { daySchedule, setMedicationStatus, toMin } from './medications';
 import type { DayLogParse } from '../utils/fullDayParser';
+import { ingredientFrom, totalsOf, type ResolvedItem } from '../utils/mealResolver';
+import { catalogFoods } from '../utils/catalogFoods';
+import { normalizeText } from '../utils/foodSearch';
+import type { RecipeIngredient, SavedRecipe } from '../types/nutrition';
 import { currentTimeHHmm, defaultTimeForStage, shiftDateKey } from '../utils/helpers';
 
 /**
@@ -22,6 +26,8 @@ export interface DayLogUndo {
   wellbeing?: { id: number; prev: WellbeingLog | null };
   /** Tomas de medicación marcadas como "tomado" (con su estado anterior para deshacer). */
   meds?: { medicationId: number; time: string; prev: MedicationLog | null }[];
+  /** Combinadas nuevas creadas con "💾 Guardar también en Mis Combinadas". */
+  recipeIds?: number[];
 }
 
 export interface SaveDayLogOptions {
@@ -172,6 +178,22 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
     }
   });
 
+  // "💾 Guardar también en Mis Combinadas": la comida tal como quedó en la revisión, como combinada reutilizable.
+  const combos = p.meals.flatMap((m) => m.items).filter((it) => it.saveAsComboName && it.saveAsCombo !== false && (it.food || it.ingredients));
+  if (combos.length) {
+    const taken = new Set((await db.recipes.toArray()).map((r) => normalizeText(r.name)));
+    for (const it of combos) {
+      const ingredients = await comboIngredients(it, foodIds);
+      if (!ingredients.length) continue;
+      let name = it.saveAsComboName!.trim();
+      for (let k = 2; taken.has(normalizeText(name)); k++) name = `${it.saveAsComboName!.trim()} (${k})`;
+      taken.add(normalizeText(name));
+      const t = totalsOf(ingredients);
+      const recipe: SavedRecipe = { name, ingredients, totalCalories: t.calories, totalProtein: t.protein, totalCarbs: t.carbs, totalFat: t.fat, totalGramsOrMl: t.grams, servings: 1, createdAt: Date.now() };
+      (undo.recipeIds ??= []).push((await db.recipes.add(recipe)) as number);
+    }
+  }
+
   // Remedios: "tomó la pastilla de la presión" marca la toma pendiente más vieja que ya tocaba (o la más cercana).
   for (const pm of p.medications ?? []) {
     if (pm.medicationId == null || pm.confirmed === false) continue;
@@ -191,9 +213,32 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
   return undo;
 }
 
+/** Ingredientes con id real en la base (los del catálogo se copian a la base, como al guardar una comida). */
+async function comboIngredients(it: ResolvedItem, foodIds: Map<object, number>): Promise<RecipeIngredient[]> {
+  if (it.parts && it.ingredients && it.parts.length === it.ingredients.length) {
+    const out: RecipeIngredient[] = [];
+    for (let i = 0; i < it.parts.length; i++) out.push({ ...it.ingredients[i], foodId: await ensureFoodId(it.parts[i].food) });
+    return out;
+  }
+  if (it.ingredients) {
+    const out: RecipeIngredient[] = [];
+    for (const x of it.ingredients) {
+      if (x.foodId) out.push(x);
+      else {
+        const food = catalogFoods().find((f) => f.name === x.foodName);
+        out.push(food ? { ...x, foodId: await ensureFoodId(food) } : x);
+      }
+    }
+    return out;
+  }
+  if (it.food && it.grams > 0) return [{ ...ingredientFrom(it.food, it.grams, it.portionLabel), foodId: foodIds.get(it) ?? (await ensureFoodId(it.food)) }];
+  return [];
+}
+
 /** Revierte exactamente lo que hizo saveDayLog. */
 export async function undoDayLog(u: DayLogUndo): Promise<void> {
   for (const m of u.meds ?? []) await setMedicationStatus(m.medicationId, u.date, m.time, m.prev?.status ?? null, m.prev?.takenAt);
+  if (u.recipeIds?.length) await db.recipes.bulkDelete(u.recipeIds);
   await db.transaction('rw', [db.entries, db.waterLogs, db.workoutLogs, db.weightLogs, db.dailySleep, db.dailySteps, db.wellbeingLogs], async () => {
     if (u.entryIds.length) await db.entries.bulkDelete(u.entryIds);
     if (u.waterIds.length) await db.waterLogs.bulkDelete(u.waterIds);

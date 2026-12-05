@@ -233,7 +233,13 @@ export function groundSemanticParse(sp: SemanticParse, ctx: DayLogContext, _text
     byStage.set(s.stage, meal);
   };
 
-  for (const m of sp.meals) if (m.quantity > 0) for (const it of groundMeal(m, pool)) push(m.slot, it);
+  for (const m of sp.meals) {
+    if (!(m.quantity > 0)) continue;
+    const items = groundMeal(m, pool);
+    // "Guardala como combinada X": se ofrece sobre la comida reconocida (no sobre lo "No reconocido").
+    const target = m.saveAsComboName ? items.find((x) => x.food || x.ingredients) : undefined;
+    for (const it of items) push(m.slot, it === target ? { ...it, saveAsComboName: m.saveAsComboName!, saveAsCombo: true } : it);
+  }
 
   for (const l of sp.liquids) {
     const bev = normalizeText(l.name);

@@ -176,6 +176,7 @@ export interface VoiceLog {
   /** v12.2 (IA): dijo que tomó un remedio sin nombrarlo y hay varios cargados: se elige en la tarjeta. */
   unnamedMeds?: string[];
   engine?: 'ia' | 'local';
+  fallbackReason?: string;
 }
 
 export interface VoiceContext {

@@ -65,6 +65,8 @@ export interface DayLogParse {
   medications: ParsedMedication[];
   /** Quién lo entendió: la IA del servidor (Nivel 1, semántico) o el parser offline (Nivel 2). */
   engine?: 'ia' | 'local';
+  /** Por qué se usó el motor offline ("missing_key", "gemini_http_429", "timeout", "offline"…). */
+  fallbackReason?: string;
 }
 
 export interface ParsedMedication {
@@ -379,8 +381,22 @@ export function matchLoadedMed(clause: string, meds: DayLogContext['medications'
   return null;
 }
 
+/**
+ * "guardala como combinada Mi hamburguesa" / "agregalo a mis combinadas como Desayuno de siempre" → nombre de la
+ * combinada y el texto sin ese pedido (para no leerlo como comida). Regla general: verbo guardar/agregar + combinada.
+ */
+export function extractSaveAsCombo(text: string): { name: string; rest: string } | null {
+  const re = /\b(?:gu[aá]rd|agreg|anot)[a-záéíóú]*\s+(?:[^.;\n]{0,40}?\s)?(?:como|en|a)\s+(?:una\s+|mis?\s+|las\s+)?(?:comidas?\s+)?combinadas?\s*(?:como\s+|llamad[ao]\s+|:\s*)?["«“']?([^"»”'.,;\n]{2,60})["»”']?/i;
+  const m = text.match(re);
+  if (!m) return null;
+  const name = m[1].trim().replace(/\s+/g, ' ');
+  if (!name) return null;
+  return { name: name.charAt(0).toUpperCase() + name.slice(1), rest: `${text.slice(0, m.index)} ${text.slice(m.index! + m[0].length)}`.trim() };
+}
+
 export function parseFullDayConversationalLog(text: string, context: DayLogContext): DayLogParse {
-  const original = text.trim();
+  const saveCombo = extractSaveAsCombo(text);
+  const original = (saveCombo ? saveCombo.rest : text).trim();
   // Dictado continuo: se corta en cláusulas delante de cada verbo y de cada marcador de momento.
   let t = breakClauses(normalizeDayText(original));
   const result: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [], medications: [], engine: 'local' };
@@ -504,6 +520,11 @@ export function parseFullDayConversationalLog(text: string, context: DayLogConte
     }
   }
   result.meals = [...byStage.values()];
+  if (saveCombo) {
+    // Se ofrece sobre la última comida reconocida antes del pedido.
+    const last = [...result.meals].reverse().flatMap((m) => [...m.items].reverse()).find((i) => i.food || i.ingredients);
+    if (last) Object.assign(last, { saveAsComboName: saveCombo.name, saveAsCombo: true });
+  }
   return result;
 }
 

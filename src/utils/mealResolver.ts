@@ -34,6 +34,10 @@ export interface ResolvedItem {
   note?: string;
   /** v12.2 (plato entendido por IA): alimento y gramos de cada componente, para editarlos uno por uno. No se guarda. */
   parts?: { food: FoodItem; grams: number }[];
+  /** v12.4: pidió guardar esta comida como combinada reutilizable con este nombre (no se guarda en la comida). */
+  saveAsComboName?: string;
+  /** Casilla "💾 Guardar también en Mis Combinadas" (por defecto, marcada). */
+  saveAsCombo?: boolean;
 }
 
 export interface FoodPool {
@@ -452,8 +456,12 @@ export function decomposeDish(raw: string, pool: FoodPool): ResolvedItem | null 
   const base = DISH_BASES.find((d) => d.re.test(t));
   if (!base) return null;
   const qty = Math.max(1, Math.min(10, parseChunk(raw).quantity || 1));
-  const proteins = /\btriple\b/.test(t) ? 3 : /\bdoble\b/.test(t) ? 2 : 1;
   const tops = scanToppings(t);
+  // Regla general: "doble"/"triple" multiplica SÓLO la carne del plato. Si califica a un agregado ("doble queso"),
+  // es de ese agregado (ya contado en scanToppings) y no toca la carne; pan y demás agregados quedan en 1.
+  let meatText = ` ${t} `;
+  for (const x of tops) if (/^(doble|triple)\b/.test(x.span)) meatText = meatText.replace(` ${x.span} `, ' ');
+  const proteins = /\btriple\b/.test(meatText) ? 3 : /\bdoble\b/.test(meatText) ? 2 : 1;
   const explicit = tops.length > 0;
   const completa = /\bcomplet[oa]s?\b/.test(t);
   if (!explicit && completa) for (const c of base.completa) {
@@ -541,27 +549,23 @@ export function resolveWithAddons(raw: string, pool: FoodPool): ResolvedItem[] {
 // Combos guardados con variantes al vuelo
 // ---------------------------------------------------------------------------
 
-const STOP = new Set(['mi', 'mis', 'el', 'la', 'los', 'las', 'de', 'del', 'un', 'una', 'tome', 'comi', 'hoy', 'me', 'hice']);
 
 /** Encuentra un combo guardado mencionado en el texto ("mi batido", "el desayuno de siempre"). */
 export function findSavedMeal(text: string, recipes: SavedRecipe[]): { recipe: SavedRecipe; rest: string } | null {
-  const t = normalizeText(text);
-  const head = t.split(/\b(?:con|sin|pero|doble|triple|agregando|agregandole|mas)\b/)[0].trim();
-  const headWords = head.split(' ').filter((w) => !STOP.has(w));
-  if (!headWords.length) return null;
-  let best: { recipe: SavedRecipe; score: number } | null = null;
+  // Regla general (sin parecidos): una combinada guardada se reconoce SÓLO si su título completo aparece tal cual en
+  // el texto (sin tildes ni mayúsculas, como palabras enteras). Nada de "se parece a": eso inventaba recetas ajenas.
+  // Lo que no coincide queda como "No reconocido" para elegirlo a mano.
+  const t = ` ${normalizeText(text)} `;
+  let best: { recipe: SavedRecipe; at: number; len: number } | null = null;
   for (const r of recipes) {
     const name = normalizeText(r.name);
-    const nameWords = name.split(' ').filter((w) => !STOP.has(w));
-    let score = scoreFoodMatch(name, headWords.join(' '));
-    // "Mi batido" guardado: el texto "mi batido" debe coincidir aunque haya más palabras alrededor.
-    if (nameWords.length && nameWords.every((w) => headWords.some((h) => scoreFoodMatch(w, h) >= 70))) score = Math.max(score, 90);
-    const mentionsMi = /\bmis?\b/.test(head) || /\bde siempre\b/.test(t);
-    if (score >= 40 && (mentionsMi || score >= 70) && (!best || score > best.score)) best = { recipe: r, score };
+    if (name.length < 3) continue;
+    const at = t.indexOf(` ${name} `);
+    if (at < 0) continue;
+    if (!best || name.length > best.len) best = { recipe: r, at, len: name.length };
   }
   if (!best) return null;
-  const idx = t.indexOf(head) + head.length;
-  return { recipe: best.recipe, rest: t.slice(idx).trim() };
+  return { recipe: best.recipe, rest: t.slice(best.at + best.len + 2).trim() };
 }
 
 type Mod = { kind: 'add' | 'remove' | 'times'; text: string; factor?: number };

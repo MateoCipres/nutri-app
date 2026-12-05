@@ -1,12 +1,36 @@
-/** Píldora discreta en la revisión: quién entendió la frase (IA del servidor o motor offline del celular). */
-export function EnginePill({ engine }: { engine: 'ia' | 'local' }) {
+/** Motivo corto, en castellano, de por qué se usó el motor offline (el código técnico queda en el title). */
+export function fallbackLabel(reason?: string | null): string | null {
+  if (!reason) return null;
+  if (reason === 'offline') return 'sin conexión';
+  if (reason === 'network') return 'sin red';
+  if (reason === 'missing_key') return 'falta la clave en el servidor';
+  if (reason === 'timeout') return 'Gemini tardó demasiado';
+  if (reason === 'rate_limit') return 'demasiados pedidos';
+  if (reason === 'schema_error' || reason === 'invalid') return 'respuesta inválida';
+  const g = reason.match(/^gemini_http_(\d+)$/);
+  if (g) return `Gemini ${g[1]}`;
+  const h = reason.match(/^http_(\d+)$/);
+  if (h) return `servidor ${h[1]}`;
+  return reason.replace(/_/g, ' ');
+}
+
+/** Píldora discreta en la revisión: quién entendió la frase (IA del servidor o motor offline del celular) y, si fue offline, por qué. */
+export function EnginePill({ engine, reason }: { engine: 'ia' | 'local'; reason?: string | null }) {
+  const why = engine === 'local' ? fallbackLabel(reason) : null;
   return (
-    <span
-      data-testid="engine-pill"
-      data-engine={engine}
-      className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-bold ${engine === 'ia' ? 'border-golden/70 text-golden' : 'border-line text-creamMuted'}`}
-    >
-      {engine === 'ia' ? '✨ IA Gemini' : '⚡ Offline'}
+    <span className="inline-flex max-w-full flex-wrap items-center justify-end gap-1.5">
+      <span
+        data-testid="engine-pill"
+        data-engine={engine}
+        className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-bold ${engine === 'ia' ? 'border-golden/70 text-golden' : 'border-line text-creamMuted'}`}
+      >
+        {engine === 'ia' ? '✨ IA Gemini' : '⚡ Offline'}
+      </span>
+      {why && (
+        <span data-testid="fallback-reason" title={reason ?? undefined} className="break-words text-xs text-creamMuted">
+          ({why})
+        </span>
+      )}
     </span>
   );
 }
