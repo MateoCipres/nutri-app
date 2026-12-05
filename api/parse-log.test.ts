@@ -96,3 +96,11 @@ describe('/api/parse-log', () => {
     expect(p).toMatch(/NUNCA sumes/);
   });
 });
+
+describe('despliegue', () => {
+  it('la función no importa otros módulos locales (Vercel ESM no los resuelve sin extensión)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./parse-log.ts', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/from\s+['"]\.\.?\//);
+  });
+});

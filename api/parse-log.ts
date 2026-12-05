@@ -9,7 +9,6 @@
  * - Rate limit en memoria: 60 pedidos por hora por IP. temperature 0.1.
  */
 
-import { clientIp } from './chat';
 
 export type ParseMode = 'prescribed' | 'standard';
 
@@ -64,6 +63,14 @@ interface Res {
   status(code: number): Res;
   setHeader(name: string, value: string): void;
   json(body: unknown): void;
+}
+
+/** IP del cliente (autocontenido: en ESM de Vercel no se resuelven imports relativos sin extensión). */
+export function clientIp(req: Req): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim();
+  const real = req.headers['x-real-ip'];
+  return first || (Array.isArray(real) ? real[0] : real) || req.socket?.remoteAddress || 'desconocida';
 }
 
 export const RATE_LIMIT = 60;
