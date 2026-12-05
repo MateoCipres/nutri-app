@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Plus, X } from 'lucide-react';
+import { Pencil, Plus, X } from 'lucide-react';
+import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
+import { clinicalSwapCandidates, foodNameOf, swapFoodText } from '../../utils/reviewSwap';
 import { db } from '../../db/database';
 import { addClinicalExtra, removeClinicalExtra, saveDayBalance, setExtraEaten, useDayExtras } from '../../hooks/useClinical';
-import { eatenDishLiquidsMl, type PhraseResult, type SafetyStatus } from '../../services/clinicalTools';
+import { eatenDishLiquidsMl, planVocabulary, type PhraseResult, type SafetyStatus } from '../../services/clinicalTools';
 import { balanceIssues, checkPhraseForDay, dayBalance, dayItems, type BalanceItem, type BalanceScope, type RubroLevel } from '../../services/dayBalance';
 import { COMMON_FOODS } from '../../services/fuzzyFood';
 import { setMedicationStatus } from '../../services/medications';
@@ -362,6 +364,21 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   const [busy, setBusy] = useState(false);
   const [confirmRed, setConfirmRed] = useState(false);
   const [confirmCrowded, setConfirmCrowded] = useState(false);
+  // Cambiar una comida por otra sin borrarla (con el semáforo de la indicación en cada opción).
+  const [swapKey, setSwapKey] = useState<number | null>(null);
+  const myFoods = useLiveQuery(() => db.foods.toArray(), []);
+  const vocabulary = useMemo(() => planVocabulary(plan), [plan]);
+  const searchSwap = useMemo(
+    () =>
+      (q: string): SwapOption[] =>
+        clinicalSwapCandidates(q, plan, myFoods ?? [], vocabulary).map((c) => ({
+          key: c.name,
+          label: c.name,
+          emoji: SAFETY_STYLE[c.status].emoji,
+          ...(c.status === 'prohibido' ? { warn: `🔴 Tu médico indicó evitarlo${c.why ? `: ${c.why.replace(/\.$/, '')}` : ''}.` } : {}),
+        })),
+    [plan, myFoods, vocabulary],
+  );
   const meals = effectiveMeals(plan);
   const mealOpts = mealOptions(plan);
   const [thinking, setThinking] = useState(false);
@@ -663,13 +680,34 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                   return (
                     <div key={f.key} data-food-status={s} className={`rounded-2xl px-3 py-2 ${SAFETY_STYLE[s].box}`}>
                       <div className="flex items-start gap-2">
-                        <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
-                          {SAFETY_STYLE[s].emoji} {f.text.charAt(0).toUpperCase() + f.text.slice(1)}
-                        </p>
+                        <button
+                          type="button"
+                          className="flex min-h-[48px] min-w-0 flex-1 items-start gap-1.5 break-words text-left text-base font-bold text-cream"
+                          aria-label={`Cambiar ${f.text}`}
+                          aria-expanded={swapKey === f.key}
+                          onClick={() => setSwapKey(swapKey === f.key ? null : f.key)}
+                        >
+                          <span className="min-w-0 break-words">
+                            {SAFETY_STYLE[s].emoji} {f.text.charAt(0).toUpperCase() + f.text.slice(1)}
+                          </span>
+                          <Pencil size={16} className="mt-1 shrink-0 text-creamMuted" aria-hidden />
+                        </button>
                         <button type="button" aria-label={`Quitar ${f.text}`} className="flex min-h-[48px] min-w-[48px] items-center justify-center text-cream" onClick={() => setLog({ ...log, foods: log.foods.filter((x) => x.key !== f.key) })}>
                           <X size={22} />
                         </button>
                       </div>
+                      {swapKey === f.key && (
+                        <FoodSwapPicker
+                          current={foodNameOf(f.text)}
+                          search={searchSwap}
+                          onClose={() => setSwapKey(null)}
+                          onPick={(o) => {
+                            setSwapKey(null);
+                            setConfirmRed(false);
+                            setLog({ ...log, foods: log.foods.map((x) => (x.key === f.key ? { ...x, text: swapFoodText(x.text, o.label) } : x)) });
+                          }}
+                        />
+                      )}
                       {understood(r) && <p className="text-sm text-cream">{understood(r)}</p>}
                       {warn.map((w) => (
                         <p key={w} className="break-words text-sm font-semibold text-cream">

@@ -247,7 +247,8 @@ describe('Batido dictado de verdad (4 errores de voz corregidos)', () => {
     expect(fixDictationPhonetics('250 ml de leche mas un scoop de proteina')).toBe('250 ml de leche mas un scoop de proteina');
     expect(fixDictationPhonetics('un cuarto de pollo')).toBe('un cuarto de pollo');
     expect(fixDictationPhonetics('medio scoop de whey')).toBe('0.5 scoop de whey');
-    expect(fixDictationPhonetics('y lo lay mas proteina')).toBe('leche ilolay proteina');
+    expect(fixDictationPhonetics('y lo lay mas proteina')).toBe('ilolay proteina');
+    expect(fixDictationPhonetics('leche hilex mas proteina')).toBe('leche ilolay proteina');
   });
 });
 
@@ -294,5 +295,87 @@ describe('IA (Gemini): recibe lo propio y lo prioriza', () => {
     expect(its[1].ingredients!.map((x) => x.foodName)).toEqual(['Leche con más proteína (tipo Ilolay +Proteína)', 'Cereal infantil Nestum (sin sabor)', 'Harina de avena']);
     expect(its.some((i) => i.source === 'sin-coincidencia')).toBe(false);
     expect(g.liquids).toEqual([expect.objectContaining({ label: 'Agua', ml: 300 })]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// "Revisá antes de guardar": cambiar un alimento sin borrar la comida, y el "1 g" de los alimentos escaneados
+// ---------------------------------------------------------------------------------------------------------------
+import { adaptGrams, reviewKcal, swapCandidates, swapInParse, swapItemFood } from '../utils/reviewSwap';
+
+const PAN_CASERO: FoodItem = { id: 601, name: 'Pan casero', unitType: 'g', baseAmount: 100, calories: 290, protein: 9, carbs: 56, fat: 3, portions: [{ id: 'r', label: '1 rodaja', gramsOrMl: 40 }], source: 'manual', createdAt: 3 };
+const TOSTADO: SemanticParse = {
+  engine: 'gemini',
+  meals: [
+    { slot: 'merienda', displayName: 'Tostado de jamón y queso', baseFoodQuery: 'pan lactal', baseCategory: 'panaderia', quantity: 1, unit: 'g', explicitGrams: 50, components: [{ query: 'jamón cocido', grams: 40, category: 'carnes' }, { query: 'queso de máquina', grams: 40, category: 'lacteos' }] },
+    { slot: 'merienda', displayName: 'Banana', baseFoodQuery: 'banana', baseCategory: 'frutas', quantity: 1, unit: 'unidad', explicitGrams: null, components: [] },
+  ],
+  liquids: [], medications: [], moodAndSymptoms: null, activities: [], vitals: { weightKg: null, sleepHours: null, steps: null },
+};
+
+describe('Revisá antes de guardar: cambiar un alimento', () => {
+  const before = groundSemanticParse({ ...TOSTADO, meals: [{ ...TOSTADO.meals[0], quantity: 50, explicitGrams: 50 }, TOSTADO.meals[1]] }, { foods: [PAN_CASERO], recipes: [] });
+  const dish = before.meals[0].items[0];
+  it('el tostado llega con su pan lactal de 50 g y sus ingredientes', () => {
+    expect(dish.ingredients!.map((x) => [x.foodName, x.totalGramsOrMl])).toEqual([['Pan lactal blanco', 50], ['Jamón cocido', 40], ['Queso de máquina / tybo', 40]]);
+  });
+  it('Pan lactal → Pan casero dentro del plato: mismos 50 g, se recalculan el ingrediente, el plato y el total de comidas', () => {
+    const after = swapInParse(before, 0, 0, 0, PAN_CASERO);
+    const d = after.meals[0].items[0];
+    expect(d.name).toBe('Tostado de jamón y queso');
+    expect(d.ingredients![0]).toMatchObject({ foodName: 'Pan casero', totalGramsOrMl: 50, calories: 145, protein: 4.5, carbs: 28, fat: 1.5 });
+    expect(d.parts![0].food.id).toBe(601);
+    // Lo demás del plato no se toca.
+    expect(d.ingredients!.slice(1)).toEqual(dish.ingredients!.slice(1));
+    // Totales del plato = suma de sus ingredientes (peso, kcal y macros).
+    const sum = (k: 'calories' | 'protein' | 'carbs' | 'fat' | 'totalGramsOrMl') => d.ingredients!.reduce((a, x) => a + x[k], 0);
+    expect(d.grams).toBe(130);
+    expect(d.calories).toBe(sum('calories'));
+    expect(d.protein).toBeCloseTo(sum('protein'), 1);
+    expect(d.carbs).toBeCloseTo(sum('carbs'), 1);
+    expect(d.fat).toBeCloseTo(sum('fat'), 1);
+    // Pan lactal blanco 50 g = 129 kcal → Pan casero 50 g = 145 kcal: el total de arriba sube 16.
+    expect(reviewKcal(after) - reviewKcal(before)).toBe(145 - dish.ingredients![0].calories);
+    expect(dish.ingredients![0].calories).toBe(129);
+    // La revisión original no cambia (se puede cancelar).
+    expect(before.meals[0].items[0].ingredients![0].foodName).toBe('Pan lactal blanco');
+  });
+  it('un alimento suelto conserva sus gramos (g ↔ ml, 1 a 1) y se recalculan sus kcal', () => {
+    const banana = before.meals[0].items[1];
+    const sw = swapItemFood({ ...banana, portionLabel: '120 g' }, YOGUR);
+    expect(sw).toMatchObject({ name: 'Yogur de frutilla con proteína', grams: 120, calories: 84, protein: 9.6, source: 'base' });
+    const leche = swapItemFood({ ...banana, grams: 250, portionLabel: '250 ml' }, { ...YOGUR, unitType: 'ml' });
+    expect(leche.grams).toBe(250);
+  });
+  it('si la cantidad era por unidades, cuenta las mismas unidades del alimento nuevo', () => {
+    expect(adaptGrams({ grams: 50, portionLabel: '2 rodajas' }, PAN_CASERO)).toEqual({ grams: 80, label: '2 rodajas' });
+    expect(adaptGrams({ grams: 50, portionLabel: '50 g' }, PAN_CASERO)).toEqual({ grams: 50, label: '50 g' });
+  });
+  it('el buscador muestra lo propio primero y después el catálogo', () => {
+    const c = swapCandidates('pan casero', [PAN_CASERO]);
+    expect(c[0].name).toBe('Pan casero');
+    expect(c.slice(1).some((f) => f.name === 'Pan de campo')).toBe(true);
+    expect(swapCandidates('p', [PAN_CASERO])).toEqual([]);
+  });
+});
+
+describe('Alimento escaneado en g dicho en ml: nunca 1 g', () => {
+  const IL: FoodItem = { id: 77, name: 'Ilolay +Proteína', unitType: 'g', baseAmount: 100, calories: 50, protein: 5, carbs: 5, fat: 1, portions: [{ id: 'p', label: '1 porción', gramsOrMl: 200 }], source: 'ocr', createdAt: 1 };
+  it('"250 ml del yogur que te cargué ayer del Ilolay más proteína" → su Ilolay, 250 g', () => {
+    const k = known(parse('De merienda tomé 250 ml del yogur que te cargué ayer del Ilolay más proteína', { foods: [IL] }));
+    expect(k.map((i) => [i.name, i.grams, i.calories])).toEqual([['Ilolay +Proteína', 250, 125]]);
+  });
+  it('lo mismo en cc, y sin porciones cargadas', () => {
+    const k = known(parse('tomé 250 cc de ilolay más proteína', { foods: [{ ...IL, portions: [] }] }));
+    expect(k.map((i) => [i.name, i.grams])).toEqual([['Ilolay +Proteína', 250]]);
+  });
+  const ia = (q: number, unit: string, explicitGrams: number | null, foods = [IL]) =>
+    groundSemanticParse({ ...TOSTADO, meals: [{ slot: 'merienda', displayName: 'Ilolay +Proteína', baseFoodQuery: 'Ilolay +Proteína', baseCategory: 'lacteos', quantity: q, unit, explicitGrams, components: [] }] }, { foods, recipes: [] }).meals[0].items[0];
+  it('IA: "1 ml" con explicitGrams 250 son 250 (no 1); 250 ml son 250; 1 unidad = 1 porción de 200', () => {
+    expect(ia(1, 'ml', 250).grams).toBe(250);
+    expect(ia(250, 'cc', null).grams).toBe(250);
+    expect(ia(250, 'ml', null).grams).toBe(250);
+    expect(ia(1, 'unidad', null).grams).toBe(200);
+    expect(ia(1, 'unidad', 1).grams).toBe(200); // explicitGrams 1 con una porción conocida de 200: no colapsa
   });
 });

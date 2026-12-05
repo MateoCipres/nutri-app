@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Loader2, Mic, MicOff, Send, X } from 'lucide-react';
+import { Loader2, Mic, MicOff, Pencil, Send, X } from 'lucide-react';
+import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
+import { swapCandidates, swapInParse } from '../../utils/reviewSwap';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { shiftDateKey } from '../../utils/helpers';
@@ -352,15 +354,33 @@ export function DayLogPreviewSheet({
 }) {
   const [p, setP] = useState<DayLogParse | null>(parse);
   const [picking, setPicking] = useState<string | null>(null);
+  // Cambiar un alimento (o un ingrediente de un plato) sin borrar la comida: "mi-ii" o "mi-ii-gi".
+  const [swapping, setSwapping] = useState<string | null>(null);
+  const searchSwap = useCallback(
+    (q: string): SwapOption[] =>
+      swapCandidates(q, foods).map((f) => ({
+        key: `${f.id ?? 'c'}-${f.name}`,
+        label: f.name,
+        sub: `${f.source !== 'catalogo' && f.id != null ? 'Tuyo · ' : ''}${Math.round(f.calories)} kcal/${f.baseAmount} ${f.unitType}`,
+        payload: f,
+      })),
+    [foods],
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setP(parse);
     setError(null);
+    setSwapping(null);
   }, [parse]);
   if (!p) return null;
 
   const update = (fn: (d: DayLogParse) => DayLogParse) => setP((cur) => (cur ? fn(cur) : cur));
+  // Al quitar algo, cambian las posiciones: el buscador abierto se cierra.
+  const removeAnd = (fn: (d: DayLogParse) => DayLogParse) => {
+    setSwapping(null);
+    update(fn);
+  };
   const totalKcal = p.meals.reduce((a, m) => a + m.items.reduce((b, i) => b + i.calories, 0), 0);
   const empty = isEmptyParse(p);
   const unresolved = p.meals.reduce((a, m) => a + m.items.filter((i) => !i.food && !i.ingredients).length, 0);
@@ -413,27 +433,60 @@ export function DayLogPreviewSheet({
                         const g = resolveGrams(parseChunk(it.raw), food);
                         update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.map((x, j) => (j === ii ? itemFor(it.raw, food, g.grams, g.label, food.id != null ? 'base' : 'catalogo') : x)) })) }));
                       }}
-                      onRemove={() => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
+                      onRemove={() => removeAnd((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
                     />
                   ) : (
                   <Row
                     key={`${ii}-${it.raw}`}
                     below={
-                      (it.parts && it.ingredients) || it.saveAsComboName ? (
+                      (it.parts && it.ingredients) || it.saveAsComboName || swapping === `${mi}-${ii}` ? (
                         <>
+                          {swapping === `${mi}-${ii}` && (
+                            <FoodSwapPicker
+                              current={it.food?.name ?? it.name}
+                              search={searchSwap}
+                              onClose={() => setSwapping(null)}
+                              onPick={(o) => {
+                                setSwapping(null);
+                                update((d) => swapInParse(d, mi, ii, null, o.payload as FoodItem));
+                              }}
+                            />
+                          )}
                           {it.parts && it.ingredients && (
                         <ul className="mt-1 space-y-1 border-t border-line pt-1.5" aria-label={`Ingredientes de ${it.name}`} data-testid="ingredient-breakdown">
                           {it.ingredients.map((ing, gi) => (
                             <li key={`${gi}-${ing.foodName}`} className="flex flex-wrap items-center gap-2">
-                              <span className="min-w-0 flex-1 break-words text-sm text-cream">
-                                {ing.foodName} <span className="text-xs text-creamMuted tabular-nums">· {ing.calories} kcal</span>
-                              </span>
+                              <button
+                                type="button"
+                                className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 break-words text-left text-sm text-cream"
+                                aria-label={`Cambiar ${ing.foodName}`}
+                                aria-expanded={swapping === `${mi}-${ii}-${gi}`}
+                                onClick={() => setSwapping(swapping === `${mi}-${ii}-${gi}` ? null : `${mi}-${ii}-${gi}`)}
+                              >
+                                <span className="min-w-0 break-words">
+                                  {ing.foodName} <span className="text-xs text-creamMuted tabular-nums">· {ing.calories} kcal</span>
+                                </span>
+                                <Pencil size={14} className="shrink-0 text-creamMuted" aria-hidden />
+                              </button>
                               <NumField
                                 value={ing.totalGramsOrMl}
                                 unit={it.parts![gi]?.food.unitType ?? 'g'}
                                 label={`Gramos de ${ing.foodName}`}
                                 onChange={(n) => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.map((x, j) => (j === ii ? setPartGrams(x, gi, n) : x)) })) }))}
                               />
+                              {swapping === `${mi}-${ii}-${gi}` && (
+                                <div className="w-full">
+                                  <FoodSwapPicker
+                                    current={ing.foodName}
+                                    search={searchSwap}
+                                    onClose={() => setSwapping(null)}
+                                    onPick={(o) => {
+                                      setSwapping(null);
+                                      update((d) => swapInParse(d, mi, ii, gi, o.payload as FoodItem));
+                                    }}
+                                  />
+                                </div>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -454,7 +507,20 @@ export function DayLogPreviewSheet({
                     }
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold leading-tight text-cream">{it.name}</p>
+                      {it.parts ? (
+                        <p className="font-semibold leading-tight text-cream">{it.name}</p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="flex min-h-[32px] max-w-full items-center gap-1.5 text-left font-semibold leading-tight text-cream"
+                          aria-label={`Cambiar ${it.name}`}
+                          aria-expanded={swapping === `${mi}-${ii}`}
+                          onClick={() => setSwapping(swapping === `${mi}-${ii}` ? null : `${mi}-${ii}`)}
+                        >
+                          <span className="min-w-0 break-words">{it.name}</span>
+                          <Pencil size={14} className="shrink-0 text-creamMuted" aria-hidden />
+                        </button>
+                      )}
                       <p className="text-xs text-creamMuted tabular-nums">
                         {it.calories} kcal · P {fmt(it.protein)} · C {fmt(it.carbs)} · G {fmt(it.fat)}
                         {it.note ? ` · ${it.note}` : ''}
@@ -469,7 +535,7 @@ export function DayLogPreviewSheet({
                     />
                     <RemoveBtn
                       label={it.name}
-                      onClick={() => update((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
+                      onClick={() => removeAnd((d) => ({ ...d, meals: d.meals.map((mm, k) => (k !== mi ? mm : { ...mm, items: mm.items.filter((_, j) => j !== ii) })).filter((mm) => mm.items.length) }))}
                     />
                   </Row>
                   ),

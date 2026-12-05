@@ -459,7 +459,7 @@ export function fixDictationPhonetics(t: string): string {
     t
       // "Hilex" / "Ilolay" + "más proteína" = una leche con más proteína (un solo alimento, nunca leche + whey).
       .replace(/\b(?:hilex|hilez|ilex|hilolay|ilolai|ilo lay|hilo lay|y lo lay)\b/g, 'ilolay')
-      .replace(/\b(?:leche\s+)?ilolay\s+(?:mas\s+|\+\s*)?(?:proteinas?|pro)\b/g, 'leche ilolay proteina')
+      .replace(/\b(leche\s+)?ilolay\s+(?:mas\s+|\+\s*)?(?:proteinas?|pro)\b/g, (_m, l?: string) => `${l ?? ''}ilolay proteina`)
       // "X más proteína" pegado (sin cantidad en el medio) es el nombre del producto: no se corta en el "más".
       .replace(/\b([a-z]{3,})\s+(?:mas|\+)\s+(proteinas?)\b(?!\s+(?:en polvo|whey))/g, (m, w: string, p: string) => (/^(?:un|una|dos|tres|scoops?|medidas?|cucharadas?)$/.test(w) ? m : `${w} ${p}`))
       // "estum" / "nestun" = Nestum (cereal infantil).
