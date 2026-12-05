@@ -616,8 +616,8 @@ export default function App() {
       <AutoBackupNotice />
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
-        <div className="pointer-events-none fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
-          <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-backdrop/15">{toast}</p>
+        <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[60] flex justify-center px-4" role="status" aria-live="polite">
+          <p className="max-w-md rounded-2xl border border-golden bg-surface px-4 py-2 text-center text-sm font-semibold text-cream shadow-lg shadow-backdrop/15">{toast}</p>
         </div>
       )}
       {undo && (

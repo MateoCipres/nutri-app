@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 /**
  * Grabación corta del micrófono con MediaRecorder para mandarla a /api/parse-log (Gemini la escucha y la entiende).
  * - Formato según el navegador: Chrome / Android graba webm (opus); Safari / iPhone, mp4 (aac).
- * - Liviana: 32 kbps, mono, máximo 45 segundos (~50–180 KB). A los 45 s se envía sola.
+ * - 64 kbps mono (voz clara: menos errores fonéticos con marcas como "Ilolay" o "Nestum"), máximo 45 segundos
+ *   (20 s ≈ 160 KB, 45 s ≈ 360 KB). A los 45 s se envía sola.
  * - El audio no se guarda en ningún lado: se manda una vez y se descarta.
  */
 
-export const AUDIO_BITRATE = 32000;
+export const AUDIO_BITRATE = 64000;
 export const MAX_RECORDING_MS = 45000;
 const CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/ogg;codecs=opus'];
 

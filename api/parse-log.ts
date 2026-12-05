@@ -27,11 +27,80 @@ export interface ParseLogBody {
   localTime: string | null;
   /** Audio grabado en el celular (base64 sin "data:"): Gemini lo escucha y lo entiende en el mismo pedido. */
   audio?: { data: string; mimeType: string } | null;
+  /** Alimentos propios de la persona (cargados a mano, escaneados de etiqueta o usados en los últimos 14 días). */
+  userFoods?: UserFoodCtx[];
+  /** Comidas combinadas guardadas ("Mis Combinadas") con sus totales. */
+  savedCombos?: SavedComboCtx[];
+}
+
+/** Alimento propio tal como lo ve la IA: nombre exacto, marca y macros por porción de referencia. */
+export interface UserFoodCtx {
+  name: string;
+  brand?: string;
+  /** "100 g", "100 ml", "1 pote (190 g)"… */
+  per: string;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  /** Porción habitual ("1 vaso 250 ml"), si la tiene. */
+  serving?: string;
+  /** escaneado | propio | reciente */
+  origin: 'escaneado' | 'propio' | 'reciente';
+}
+export interface SavedComboCtx {
+  name: string;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  grams: number;
+}
+
+const MAX_USER_FOODS = 80;
+const MAX_COMBOS = 40;
+const ctxNum = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(max, Math.round(v * 10) / 10) : null);
+const ctxStr = (v: unknown, len: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, len) : '');
+
+/** Valida y recorta los alimentos propios: nada que no sea un nombre corto y números realistas. */
+export function parseUserFoods(v: unknown): UserFoodCtx[] {
+  if (!Array.isArray(v)) return [];
+  const out: UserFoodCtx[] = [];
+  const seen = new Set<string>();
+  for (const raw of v) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const name = ctxStr(r.name, 80);
+    const kcal = ctxNum(r.kcal, 2000);
+    if (!name || kcal == null || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const origin = r.origin === 'escaneado' || r.origin === 'reciente' ? r.origin : 'propio';
+    const brand = ctxStr(r.brand, 40);
+    const serving = ctxStr(r.serving, 40);
+    out.push({ name, ...(brand ? { brand } : {}), per: ctxStr(r.per, 30) || '100 g', kcal, protein: ctxNum(r.protein, 200) ?? 0, carbs: ctxNum(r.carbs, 200) ?? 0, fat: ctxNum(r.fat, 200) ?? 0, ...(serving ? { serving } : {}), origin });
+    if (out.length >= MAX_USER_FOODS) break;
+  }
+  return out;
+}
+
+export function parseSavedCombos(v: unknown): SavedComboCtx[] {
+  if (!Array.isArray(v)) return [];
+  const out: SavedComboCtx[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const name = ctxStr(r.name, 60);
+    const kcal = ctxNum(r.kcal, 10000);
+    if (!name || kcal == null || out.some((c) => c.name.toLowerCase() === name.toLowerCase())) continue;
+    out.push({ name, kcal, protein: ctxNum(r.protein, 1500) ?? 0, carbs: ctxNum(r.carbs, 1500) ?? 0, fat: ctxNum(r.fat, 1500) ?? 0, grams: ctxNum(r.grams, 5000) ?? 0 });
+    if (out.length >= MAX_COMBOS) break;
+  }
+  return out;
 }
 
 /** Formatos de MediaRecorder: Safari (iPhone) graba mp4/aac; Chrome (Android) webm/opus. */
 export const AUDIO_MIME_TYPES = ['audio/webm', 'audio/mp4', 'audio/aac', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/x-m4a', 'audio/m4a'] as const;
-/** ~1,5 MB de audio: 45 s a 32 kbps son ~180 KB; el tope deja margen a Safari, que a veces ignora el bitrate. */
+/** ~1,5 MB de audio: 45 s a 64 kbps son ~360 KB (~480.000 caracteres en base64); el tope deja margen a Safari, que a veces ignora el bitrate. */
 export const MAX_AUDIO_BASE64_CHARS = 2_000_000;
 
 /** Valida el audio; null si falta o no sirve. Quita ";codecs=…" del tipo y acepta un data URL. */
@@ -182,7 +251,9 @@ export function parseBody(raw: unknown): ParseLogBody | null {
   if (hasAudio && !audio) return null;
   if (!text && !audio) return null;
   const localTime = typeof b.localTime === 'string' && /^\d{1,2}:\d{2}$/.test(b.localTime) ? b.localTime : null;
-  return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals: strList(b.savedMeals, 50, 60), medications: strList(b.medications, 30, 60), localTime, audio };
+  const savedCombos = parseSavedCombos(b.savedCombos);
+  const savedMeals = [...new Set([...strList(b.savedMeals, 50, 60), ...savedCombos.map((c) => c.name)])].slice(0, 50);
+  return { text, mode: b.mode === 'prescribed' ? 'prescribed' : 'standard', savedMeals, medications: strList(b.medications, 30, 60), localTime, audio, userFoods: parseUserFoods(b.userFoods), savedCombos };
 }
 
 /**
@@ -202,11 +273,21 @@ export function systemPrompt(mode: ParseMode): string {
   return `Sos el motor de comprensión de lenguaje natural de KCALA, una app argentina de nutrición y cuidado de la salud. Recibís lo que una persona dijo o escribió (español rioplatense, a menudo dictado por voz, sin puntuación, con muletillas y correcciones) y devolvés lo que QUISO DECIR, estructurado en JSON. No calculás calorías ni nutrientes: sólo entendés qué, cuánto, cuándo y cómo está.
 ${mode === 'prescribed' ? PRESCRIBED_RULES : 'Modo estándar (control de comidas y entrenamiento).'}
 
+LO PROPIO DE LA PERSONA PRIMERO (lo más importante):
+0. Te paso sus alimentos propios ("userFoods": cargados a mano, escaneados de una etiqueta o usados hace poco) y sus comidas combinadas ("savedCombos"), con nombre exacto y macros. ANTES de pensar en un alimento genérico, fijate si lo que dice es uno de ésos, aunque lo diga incompleto, en otro orden, con palabras de más o mal transcripto por el dictado ("el yogur de frutilla con proteína que guardé ayer", "el yogur frutilla proteína", "mi batido", "la Ilolay más proteína"). Si lo es, usá su nombre EXACTO como baseFoodQuery (y en displayName), con la cantidad dicha, y sin components que ya estén en el producto.
+   - Un producto de marca con "+ proteína", "con proteína", "alto en proteína", "light", "zero", "sin azúcar", "de frutilla" es UN solo alimento: NUNCA lo partas en el genérico + un scoop de proteína (ni + azúcar, ni + fruta) aparte. "Yogur de frutilla con proteína" es un yogur, no yogur + whey.
+   - Si no coincide con nada propio, seguí con las reglas de abajo (alimento genérico).
+
 CÓMO ENTENDER (principios, no palabras sueltas):
 1. Relato y persona: puede hablar en 1ra persona ("comí") o contar lo de otra persona en 3ra ("José tomó", "mamá almorzó"). Todo lo contado se registra igual, para la persona de la app. Ignorá muletillas ("sí, porque", "y bueno", "este", "o sea", "viste").
 2. Correcciones: si la persona se corrige ("dos, no, perdón, fueron tres"; "unas medialunas... dos precisamente"), vale SÓLO la última versión. Nunca dupliques un alimento por haberlo nombrado dos veces al corregirse.
 3. Artefactos del dictado: el reconocimiento de voz a veces escribe signos dichos en voz alta ("barra" = "/", "coma", "punto", "guion"). "merienda barra snack" significa "merienda o snack" (un momento del día), NO un alimento. Sólo es una barrita si habla claramente de comerla ("una barrita de cereal", "una barra de proteína").
 3b. Errores fonéticos del dictado (iPhone / Android): el reconocimiento de voz a veces escribe palabras que SUENAN parecido pero no tienen sentido en una comida. Reconstruí la palabra de comida obvia por el sonido y el contexto antes de entender la frase, por ejemplo: "queso reactiva" → "queso derretido"; "una receta de queso" / "afrentar de queso" → "una feta de queso"; "milanesa a la napo litana" → "milanesa a la napolitana"; "cien gramos de arroz" dicho como "sien gramos" → 100 g. Hacelo sólo cuando la intención sea evidente; si no lo es, dejá lo que se dijo (no inventes alimentos para "arreglar" la frase).
+   Marcas argentinas que el dictado suele romper (reconstruilas por el sonido):
+   - "Hilex", "Ilex", "Hilolay", "y lo lay", "Ilo Lay" + "más proteína" / "+ proteína" / "pro" → "Leche Ilolay +Proteína" (es LECHE con más proteína: un solo alimento lácteo en ml, categoría lacteos). Nunca la registres dos veces (una como líquido desconocido "Hilex" y otra dentro del batido), ni la partas en leche + whey.
+   - "estum", "nestun", "nes tum", "el estum" → "Nestum" (cereal infantil, categoría cereales). Nestum a secas = el común; NO agregues sabor (banana, miel, frutas…) si no lo dice.
+   - "avena en polvo", "avena molida", "harina de avena" → "Harina de avena" (cereales). NUNCA es "leche en polvo": el "en polvo" no convierte la avena en leche.
+3c. Fracciones de medida: "un cuarto de scoop", "un scoop de un cuarto", "1/4 de scoop" = 0,25 scoop (un scoop ≈ 30 g → ~7–8 g); "medio scoop" = 0,5 (~15 g); "un scoop y medio" = 1,5. La fracción manda sobre la palabra "un": nunca la cuentes como un scoop entero.
 4. Momento del día (slot): usá el que se dice o se deduce del relato ("a la mañana", "al mediodía" = almuerzo, "a la tarde" = merienda, "a la noche" = cena, "de snack"/"de colación"/"entre comidas" = snack). Si se pide mover algo a un momento ("eso agregalo en la merienda"), respetalo. Si no hay ninguna pista, usá la hora local que te paso.
 5. Platos y alimentos compuestos: un plato que se come junto es UNA sola comida. "baseFoodQuery" es el alimento principal en singular y genérico (como figura en una tabla de alimentos: "medialuna", "medallón de carne de hamburguesa", "milanesa de carne", "churrasco"), "quantity" cuántas unidades de ese base, y "components" TODO lo demás que lleva (rellenos, agregados, pan, guarniciones dichas en la misma frase) con gramos realistas por el total. Ejemplos:
    - "dos medialunas con queso derretido adentro" → base "medialuna" ×2 (categoría panaderia) + components [{"query":"queso","grams":40,"category":"lacteos"}].
@@ -214,6 +295,8 @@ CÓMO ENTENDER (principios, no palabras sueltas):
    - MULTIPLICADORES ("doble", "triple", "x2"): multiplican SÓLO lo que califican. "hamburguesa doble" / "doble carne" / "con doble bife" → quantity 2 del medallón (triple → 3); el pan y cada agregado (lechuga, tomate, huevo, fiambre, queso…) quedan en 1 porción. Un agregado se duplica sólo si la palabra lo acompaña ("doble queso" → queso 40 g; "dos huevos" → huevo 110 g). Nunca dupliques todo el plato por un "doble".
    - "un churrasquito con puré" → base "churrasco" ×1 (carnes, diminutivo = porción chica ~120 g en explicitGrams) + components [{"query":"puré de papa","grams":200}].
    - "café con leche" o "arroz con pollo" (nombres de plato conocidos) → un solo base con ese nombre, sin components.
+   - BATIDOS / LICUADOS / SHAKES ARMADOS: "me hice un batido con 250 ml de leche, un scoop de whey, avena y una cucharada de pasta de maní" → UNA comida displayName "Batido" (unit "unidad", quantity 1) con base = el primer ingrediente con calorías (la leche, con sus gramos/ml) y TODO el resto como components con sus gramos (whey 30 g por scoop, avena 30 g por scoop, pasta de maní 15 g por cucharada, miel 20 g por cucharada). El agua que se le agrega va en "liquids" (ml dichos) y NO como componente. Cada ingrediente aparece UNA sola vez.
+   - LO QUE SIGUE DESPUÉS DE UNA LISTA LARGA: si al final dice otra cosa que comió aparte ("…una cucharada de miel y me hice un huevo"), es OTRA comida del mismo momento del día (otro objeto en meals, mismo slot), nunca se pierde ni se mete dentro del batido. "me hice un huevo" = 1 huevo (base "huevo", quantity 1, categoría huevos).
 6. explicitGrams = gramos TOTALES del alimento base (todas las unidades juntas), sólo si la persona dice el peso o el tamaño cambia la porción; si no, null y la app usa la porción típica. Porciones argentinas realistas de referencia (también para los gramos de cada componente): medialuna 55 g, factura 55 g, galletita de agua 8 g, feta de queso o fiambre 20 g, milanesa 150 g, churrasco 180 g, medallón de hamburguesa 110 g, empanada 110 g, huevo 55 g, porción de puré 200 g, plato de fideos 250 g, cucharada 15 g, puñado 30 g. Diminutivos ("churrasquito", "un poquito") = porción más chica.
 7. Líquidos ("liquids"): bebidas sin calorías relevantes: agua, soda, mate, tereré, té, café solo, infusiones, caldo. 1 mate cebado = 100 ml, 1 vaso = 200 ml, medio vaso = 100 ml, taza = 200 ml, botella = 500 ml, termo = 1000 ml. Si dice la capacidad ("un termo de mate de 800 ml") esa capacidad manda (800, no 1800). "dos mates" = 200 ml. Leche, jugo, gaseosa, yogur bebible, batidos, cerveza y vino van en "meals" con unit "ml" y explicitGrams = ml.
 8. Medicación: cada vez que diga que tomó (o no tomó) un remedio, pastilla, gotas, insulina, aunque no lo nombre ("tomó este medicamento", "la pastilla de la presión"). spokenName = cómo lo nombró; si coincide con la medicación cargada, usá ese nombre exacto. timeContext = cuándo, si lo dice ("ahora", "a la mañana").
@@ -227,7 +310,7 @@ CÓMO ENTENDER (principios, no palabras sueltas):
 13. Nunca inventes alimentos, remedios ni síntomas que no se dijeron. Si algo no se entiende, omitilo. Cantidades siempre > 0.
 
 Devolvé SÓLO el JSON con esta forma exacta:
-{"meals":[{"slot":"desayuno|almuerzo|merienda|cena|snack","displayName":"...","baseFoodQuery":"...","baseCategory":"${FOOD_CATEGORIES.join('|')}|null","quantity":number,"unit":"unidad|porcion|plato|feta|g|ml|cucharada|vaso|taza","explicitGrams":number|null,"components":[{"query":"...","grams":number,"category":"...|null"}],"saveAsComboName":"..."|null}],
+{"meals":[{"slot":"desayuno|almuerzo|merienda|cena|snack","displayName":"...","baseFoodQuery":"...","baseCategory":"${FOOD_CATEGORIES.join('|')}|null","quantity":number,"unit":"unidad|porcion|plato|feta|g|ml|cucharada|vaso|taza|scoop","explicitGrams":number|null,"components":[{"query":"...","grams":number,"category":"...|null"}],"saveAsComboName":"..."|null}],
  "liquids":[{"name":"agua|mate|té|café|soda|caldo|...","ml":number,"slot":"desayuno|almuerzo|merienda|cena|snack|null"}],
  "medications":[{"spokenName":"...","taken":true,"timeContext":"..."|null}],
  "moodAndSymptoms":{"moodLevel":"muy_bien|bien|normal|regular|mal|null","energyLevel":"alta|normal|baja|null","spokenPhrase":"..."|null,"notes":"..."|null}|null,
@@ -238,7 +321,15 @@ Devolvé SÓLO el JSON con esta forma exacta:
 export const AUDIO_INSTRUCTIONS = `AUDIO: además del texto (o en lugar de él) recibís una grabación de la persona hablando en español rioplatense. Escuchala completa y entendela con las mismas reglas, como si fuera el texto. En "transcript" devolvé lo que dijo, palabra por palabra, con ortografía y puntuación correctas (sin muletillas repetidas). Si hay texto escrito antes, el audio lo continúa: entendé las dos cosas juntas, pero en "transcript" va SÓLO lo del audio. Si el audio no se entiende o está en silencio, transcript "" y todo vacío.`;
 
 export function userPrompt(b: ParseLogBody): string {
-  const ctx = `Hora local: ${b.localTime ?? 'desconocida'}\nCombos guardados (si nombra uno, usá ese nombre exacto como baseFoodQuery): ${JSON.stringify(b.savedMeals)}\nMedicación cargada: ${JSON.stringify(b.medications)}`;
+  const foods = (b.userFoods ?? []).map((f) => `- ${f.name}${f.brand ? ` (${f.brand})` : ''} · ${f.origin} · ${f.kcal} kcal, P ${f.protein} g, C ${f.carbs} g, G ${f.fat} g por ${f.per}${f.serving ? ` · porción: ${f.serving}` : ''}`);
+  const combos = (b.savedCombos ?? []).map((c) => `- ${c.name} · ${c.kcal} kcal, P ${c.protein} g, C ${c.carbs} g, G ${c.fat} g · ${c.grams} g en total`);
+  const ctx = [
+    `Hora local: ${b.localTime ?? 'desconocida'}`,
+    `Combos guardados (si nombra uno, usá ese nombre exacto como baseFoodQuery): ${JSON.stringify(b.savedMeals)}`,
+    ...(combos.length ? [`savedCombos (Mis Combinadas, con sus totales):\n${combos.join('\n')}`] : []),
+    ...(foods.length ? [`userFoods (sus alimentos propios: coincidí con éstos PRIMERO, con su nombre exacto):\n${foods.join('\n')}`] : []),
+    `Medicación cargada: ${JSON.stringify(b.medications)}`,
+  ].join('\n');
   if (b.audio) return `${ctx}\n\n${AUDIO_INSTRUCTIONS}\n\nTexto escrito antes del audio: ${b.text ? `"""${b.text}"""` : '(ninguno)'}`;
   return `${ctx}\n\nTexto: """${b.text}"""`;
 }

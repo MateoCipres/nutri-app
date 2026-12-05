@@ -184,7 +184,7 @@ export function macrosFor(food: Pick<FoodItem, 'baseAmount' | 'calories' | 'prot
 /** Gramos para la cantidad: unidad de peso/volumen, porción del alimento que coincide, porción por defecto o peso típico. */
 export function resolveGrams(chunk: ParsedChunk, food: FoodItem | null): { grams: number; label: string } {
   const { quantity: q, unit } = chunk;
-  const plural = (n: number, s: string) => `${String(r1(n)).replace('.', ',')} ${s}`;
+  const plural = (n: number, s: string) => `${String(n > 0 && n < 1 ? Math.round(n * 100) / 100 : r1(n)).replace('.', ',')} ${s}`;
   if (unit === 'g' || unit === 'ml') return { grams: q, label: `${r1(q)} ${unit}` };
   if (unit === 'kg' || unit === 'l') return { grams: q * 1000, label: `${r1(q)} ${unit}` };
   const portions = food?.portions ?? [];
