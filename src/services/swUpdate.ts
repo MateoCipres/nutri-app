@@ -23,6 +23,8 @@ export interface UpdateDeps {
   isEditing?: () => boolean;
   /** Para diferir el reintento al salir de un campo (en pruebas, inmediato). */
   defer?: (fn: () => void) => void;
+  /** Freno contra bucles: false = ya se recargó solo hace muy poco en esta sesión (no se recarga otra vez sola). */
+  canAutoReload?: () => boolean;
 }
 
 export interface UpdateManager {
@@ -48,6 +50,7 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
   const listeners = new Set<(p: boolean) => void>();
   const editing = deps.isEditing ?? (() => false);
   const defer = deps.defer ?? ((fn: () => void) => setTimeout(fn, 0));
+  const canAutoReload = deps.canAutoReload ?? (() => true);
 
   const doReload = () => {
     if (reloading) return;
@@ -58,7 +61,8 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
   /** Recarga si hay versión nueva y nada que la frene; si algo la frena, avisa y espera. */
   const tryReload = () => {
     if (!pending || reloading) return;
-    if (holds.size > 0 || editing()) {
+    // Con algo abierto, o si ya se recargó sola hace instantes (posible bucle), avisa y espera el toque de la persona.
+    if (holds.size > 0 || editing() || !canAutoReload()) {
       listeners.forEach((fn) => fn(true));
       return;
     }
@@ -127,6 +131,37 @@ export function isTextEditing(doc: Document = document): boolean {
   return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(type);
 }
 
+/** Clave de sesión con la hora de la última recarga automática por versión nueva. */
+export const RELOAD_FLAG = 'kcala:sw-auto-reload';
+/** Dentro de esta ventana no se vuelve a recargar sola (evita bucles si el SW cambia de control en cada carga). */
+export const RELOAD_GUARD_MS = 30_000;
+
+type SessionStore = Pick<Storage, 'getItem' | 'setItem'>;
+
+/**
+ * Permite UNA recarga automática por ventana de 30 s en esta pestaña y la anota en sessionStorage (sobrevive a la
+ * recarga, a diferencia de una variable). Sólo usa sessionStorage: nunca toca IndexedDB (Dexie) ni los datos.
+ */
+export function allowAutoReload(store: SessionStore | null, now = Date.now()): boolean {
+  if (!store) return true;
+  try {
+    const last = Number(store.getItem(RELOAD_FLAG) ?? 0);
+    if (last && now - last >= 0 && now - last < RELOAD_GUARD_MS) return false;
+    store.setItem(RELOAD_FLAG, String(now));
+  } catch {
+    /* modo privado sin storage: se permite (el freno en memoria evita la doble recarga) */
+  }
+  return true;
+}
+
+function sessionStore(): SessionStore | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Instancia de la app
 // ---------------------------------------------------------------------------
@@ -142,6 +177,7 @@ function appManager(): UpdateManager | null {
     win: { addEventListener: (t, fn) => window.addEventListener(t, fn), setInterval: (fn, ms) => window.setInterval(fn, ms) },
     reload: () => window.location.reload(),
     isEditing: () => isTextEditing(),
+    canAutoReload: () => allowAutoReload(sessionStore()),
   });
   return manager;
 }
