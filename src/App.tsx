@@ -402,7 +402,7 @@ export default function App() {
           </div>
 
           <WaterTrackerCard date={date} goalMl={(profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) + extraWaterForSleep} logs={waterRaw ?? []} />
-          <ActivitySleepCard date={date} profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} apiKey={resolveGeminiApiKey(profile)} onToast={setToast} />
+          <ActivitySleepCard date={date} profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} onToast={setToast} />
           <SupplementsCard
             date={date}
             supplements={supplements}
