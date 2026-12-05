@@ -6,6 +6,7 @@ import {
   capitalize,
   inList,
   inferTags,
+  isGenericLabel,
   isPlaceholder,
   isProhibited,
   lowerFirst,
@@ -14,6 +15,7 @@ import {
   classifyGroup,
 } from './planGenerator';
 import { guideLookup, guideSeasonings, splitFoods } from './foodGuide';
+import { COMMON_FOODS, correctWords } from './fuzzyFood';
 import { describeProcessing, namedFoods, processingFor, processingWarnings } from './processing';
 
 /**
@@ -187,8 +189,15 @@ export interface SafetyResult {
 const HIGH_SODIUM = [
   'sal', 'caldo', 'cubo', 'fiambre', 'embutido', 'salame', 'salamin', 'jamon', 'mortadela', 'salchicha', 'chorizo', 'morcilla', 'panceta',
   'bondiola', 'snack', 'chizito', 'aceituna', 'encurtido', 'enlatado', 'conserva', 'soja', 'ketchup', 'mostaza', 'mayonesa', 'sopa instantanea',
-  'sopa de sobre', 'queso', 'manteca con sal', 'papas fritas', 'picada', 'pate', 'hamburguesa', 'nugget', 'salsa',
+  'sopa de sobre', 'queso', 'manteca con sal', 'papas fritas', 'picada', 'pate', 'hamburguesa', 'nugget', 'salsa', 'bizcochito', 'grisin',
+  'criollita', 'pizza', 'empanada',
 ];
+
+/** ¿Es un producto alto en sodio? ("bizcochitos sin sal" o "bajo en sodio" no cuentan). Sólo sirve para restringir. */
+export function isHighSodiumText(text: string): boolean {
+  const words = normalizeText(text).replace(/\b(sin|bajo en|bajos en|reducido en) [a-z]+/g, ' ');
+  return / con sal( |$)/.test(` ${words} `) || HIGH_SODIUM.some((k) => new RegExp(`(^| )${k}(s|es)?( |$)`).test(words));
+}
 
 const joinOr = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} u ${xs[xs.length - 1]}` : (xs[0] ?? ''));
 
@@ -218,7 +227,8 @@ export function canEat(query: string, plan: NutritionistPlan): SafetyResult | nu
   const where: string[] = [];
   for (const m of plan.meals)
     for (const c of m.components) {
-      const names = [c.label, ...(c.options ?? []), ...c.label.split(/\s+o\s+|,|\//i)].filter((x) => x.trim() && !isPlaceholder(x));
+      // Un rótulo genérico ("Verdura", "Fruta") no nombra un alimento: "sopa de verduras" no queda permitida por eso.
+      const names = [c.label, ...(c.options ?? []), ...c.label.split(/\s+o\s+|,|\//i)].filter((x) => x.trim() && !isPlaceholder(x) && !isGenericLabel(x));
       if (inList(q, names)) {
         const amt = c.ml ? `${c.ml} ml` : c.grams ? `${c.grams} g` : 'la porción que indica tu plan';
         const line = `${m.label}: ${amt} (figura como "${c.label}").`;
@@ -296,6 +306,10 @@ export interface PhrasePart {
   /** Líneas extra (porción de la guía, alternativa casera). */
   extra: string[];
   result: SafetyResult;
+  /** Cantidad como número ("dos" → 2, "media" → 0,5); 1 si no dijo. */
+  qty: number;
+  /** Si se corrigió un error de tipeo: "Entendí: Banana (escribiste 'vanana')". */
+  understood?: string;
 }
 
 export interface PhraseResult {
@@ -473,7 +487,7 @@ function phrasePart(seg: { text: string; label?: string; amount?: string }, plan
       indication = `${result.title}: no lo agregues sin consultar al médico.`;
     }
   }
-  return { text: seg.text, label, ...(seg.amount ? { amount: seg.amount } : {}), status: result.status, indication, extra, result };
+  return { text: seg.text, label, ...(seg.amount ? { amount: seg.amount } : {}), status: result.status, indication, extra, result, qty: 1 };
 }
 
 /** Alimentos "Mejor elección" de la guía, separados ("aceite de oliva/girasol" → dos). */
@@ -484,11 +498,42 @@ const guideBestFoods = (plan: NutritionistPlan) => (plan.foodGuide ?? []).flatMa
  * cantidades y momentos del día, conserva modificadores clínicos ("sin sal", "en lata", "frita", "integral", "light")
  * y evalúa cada alimento contra el plan. Veredicto global: el peor (🔴 evitar > 🟡 no figura > 🟠 con cuidado > 🟢).
  */
+/** Palabras de alimentos que conoce el plan (guía, permitidos, prohibidos, comidas, condimentos) + alimentos comunes. */
+export function planVocabulary(plan: NutritionistPlan): string[] {
+  const guide = (plan.foodGuide ?? []).flatMap((g) => [...g.allowed, ...g.conditionalOrModeration.map((m) => m.food), ...g.avoid.map((a) => a.food)]).flatMap(splitFoods);
+  const meals = plan.meals.flatMap((m) => m.components.flatMap((c) => [c.label, ...(c.options ?? [])]));
+  return [...guide, ...(plan.allowed ?? []), ...plan.prohibited, ...meals, ...guideSeasonings(plan), ...COMMON_FOODS];
+}
+
+const QTY_WORDS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, medio: 0.5, media: 0.5, mitad: 0.5 };
+/** "dos" → 2, "una porción" → 1, "media taza" → 0,5, "3" → 3. Gramos o ml no son unidades: cuentan como 1 porción. */
+export function amountQty(amount?: string): number {
+  if (!amount) return 1;
+  const words = normalizeText(amount).split(/\s+/);
+  if (words.some((w) => /^(g|gr|gramos|ml|cc|kg)$/.test(w))) return 1;
+  for (const w of words) {
+    if (/^\d+([.,]\d+)?$/.test(w)) return Number(w.replace(',', '.'));
+    if (QTY_WORDS[w] != null) return QTY_WORDS[w];
+  }
+  return 1;
+}
+
 export function canEatPhrase(query: string, plan: NutritionistPlan): PhraseResult | null {
+  const vocab = planVocabulary(plan);
   const parts = splitPhrase(query)
-    .map((seg) => phrasePart(seg, plan))
+    .map((seg) => {
+      // Errores de tipeo: "vanana" → "banana", "arros" → "arroz", "durazn" → "durazno".
+      const fixed = correctWords(seg.text, vocab);
+      const p = phrasePart(fixed.fixes.length ? { text: fixed.text, ...(seg.amount ? { amount: seg.amount } : {}) } : seg, plan);
+      if (!p) return null;
+      return { ...p, qty: amountQty(seg.amount), ...(fixed.fixes.length ? { understood: `Entendí: ${capitalize(fixed.text)} (escribiste '${seg.label ?? seg.text}')` } : {}) };
+    })
     .filter((p): p is PhrasePart => !!p);
-  if (!parts.length) return null;
+  return parts.length ? phraseResultFrom(parts) : null;
+}
+
+/** Veredicto global de las partes: gana el peor (🔴 > 🟡 > 🟠 > 🟢). */
+export function phraseResultFrom(parts: PhrasePart[]): PhraseResult {
   const has = (...s: SafetyStatus[]) => parts.some((p) => s.includes(p.status));
   if (has('prohibido')) return { status: 'prohibido', title: PHRASE_TITLES.prohibido, parts };
   if (has('no-figura')) return { status: 'no-figura', title: PHRASE_TITLES['no-figura'], parts };

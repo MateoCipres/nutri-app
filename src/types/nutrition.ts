@@ -514,8 +514,31 @@ export interface PlanFavorite {
   createdAt: number;
 }
 
+/** Estado del día según la suma de lo comido contra los topes del médico (v11.6). */
+export type DayBalanceStatus = 'dentro' | 'limite' | 'fuera-guia' | 'exceso';
+
+/** Alimento o comida cargada a mano en Dieta Recetada (v11.6, tabla clinicalExtras): "Ensure", "2 tutucas". */
+export interface ClinicalExtra {
+  id?: number;
+  date: string;
+  /** Comida del día a la que se sumó (id del plan, "colacion") o "extra". */
+  mealId: string;
+  mealLabel: string;
+  /** Tal como lo escribió o lo eligió del buscador. */
+  text: string;
+  /** Si salió de la base de alimentos. */
+  foodId?: number;
+  /** Semáforo de la guía al cargarlo (queda en el historial). */
+  status: 'permitido' | 'moderacion' | 'procesamiento' | 'prohibido' | 'no-figura';
+  /** Planificado para hoy, todavía sin comer (modo simulación). */
+  planned?: boolean;
+  createdAt: number;
+}
+
 /** Menú generado de un día (se guarda para que no cambie al recargar). */
 export interface PlanDay {
+  /** Último balance del día con lo comido (v11.6): para el historial y el resumen para el médico. */
+  balance?: { status: DayBalanceStatus; issues: string[]; updatedAt: number };
   id?: number;
   date: string;
   planId: number;

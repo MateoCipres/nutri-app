@@ -1,5 +1,6 @@
 import { db } from '../db/database';
-import type { Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, PlanDish, ToleranceLog, WeightLog, WellbeingLog } from '../types/nutrition';
+import type { ClinicalExtra, Medication, MedicationLog, MedicationStatus, NutritionistPlan, PlanDay, PlanDish, ToleranceLog, WeightLog, WellbeingLog } from '../types/nutrition';
+import { balanceHistory } from './dayBalance';
 import { shiftDateKey, toDateKey } from '../utils/helpers';
 
 /** Ventana de aviso: hasta 2 h después del horario programado. */
@@ -139,7 +140,18 @@ export interface SummaryInput {
   wellbeing: WellbeingLog[];
   /** "No cayó bien / Náuseas / Acidez" por comida (v11.1). */
   tolerance?: ToleranceLog[];
+  /** Alimentos y comidas cargadas a mano (v11.6). */
+  extras?: ClinicalExtra[];
 }
+
+const EXTRA_STATUS: Record<ClinicalExtra['status'], string> = {
+  permitido: 'permitido',
+  procesamiento: 'con procesamiento',
+  moderacion: 'con moderación',
+  prohibido: 'en "Limitar o evitar"',
+  'no-figura': 'no figura en la guía',
+};
+const BALANCE_EMOJI = { dentro: '🟢', limite: '🟠', 'fuera-guia': '🟡', exceso: '🔴' } as const;
 
 const SYMPTOM_TEXT: Record<ToleranceLog['symptom'], string> = { 'no-cayo-bien': 'No cayó bien', nauseas: 'Náuseas', acidez: 'Acidez' };
 
@@ -173,6 +185,21 @@ export function buildClinicalSummary(i: SummaryInput): string {
   if (byTime.length) {
     lines.push('Medicación por horario:');
     for (const x of byTime) lines.push(`• ${x.name} ${x.time}: ${x.taken} de ${x.scheduled} (${x.pct}%)`);
+  }
+  // Balance diario: lo comido contra los topes del médico, día por día.
+  if (i.plan) {
+    const hist = balanceHistory(i.plan, i.planDays, i.extras ?? [], from, i.today, i.today);
+    lines.push('');
+    if (hist.length) {
+      const n = (st: keyof typeof BALANCE_EMOJI) => hist.filter((h) => h.status === st).length;
+      lines.push(`Balance diario (lo comido vs. límites del médico): ${n('dentro') + n('limite')} de ${hist.length} días dentro de lo indicado (${n('limite')} al límite) · ${n('exceso')} con exceso · ${n('fuera-guia')} con alimentos fuera de la guía`);
+      for (const h of hist.filter((h) => h.issues.length)) lines.push(`• ${fmtDate(h.date)} ${BALANCE_EMOJI[h.status]} ${h.issues.join(' · ')}`);
+    } else lines.push('Balance diario: sin comidas registradas en el período.');
+    const extras = (i.extras ?? []).filter((x) => x.date >= from && x.date <= i.today && !x.planned).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+    if (extras.length) {
+      lines.push(`Alimentos cargados fuera del plan: ${extras.length}`);
+      for (const x of extras) lines.push(`• ${fmtDate(x.date)} ${x.mealLabel.replace(/\s*\(.*\)/, '')}: ${x.text} (${EXTRA_STATUS[x.status]})`);
+    }
   }
   const tol = (i.tolerance ?? []).filter((x) => x.date >= from && x.date <= i.today).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
   lines.push('');

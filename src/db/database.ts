@@ -26,6 +26,7 @@ import {
   type DailySleep,
   type ToleranceLog,
   type PlanFavorite,
+  type ClinicalExtra,
 } from '../types/nutrition';
 
 export class NutritionDB extends Dexie {
@@ -52,6 +53,7 @@ export class NutritionDB extends Dexie {
   dailySleep!: Table<DailySleep, number>;
   toleranceLogs!: Table<ToleranceLog, number>;
   planFavorites!: Table<PlanFavorite, number>;
+  clinicalExtras!: Table<ClinicalExtra, number>;
 
   constructor() {
     super('nutri-app');
@@ -118,6 +120,8 @@ export class NutritionDB extends Dexie {
     this.version(12).stores({ toleranceLogs: '++id, date, mealId' });
     // v13 (app v11.5): combinaciones favoritas del armador de comidas. Sólo una tabla nueva: no toca ningún dato.
     this.version(13).stores({ planFavorites: '++id, planId, createdAt' });
+    // v14 (app v11.6): alimentos y comidas cargadas a mano en Dieta Recetada. Sólo una tabla nueva: no toca ningún dato.
+    this.version(14).stores({ clinicalExtras: '++id, date, mealId' });
   }
 }
 
