@@ -156,7 +156,7 @@ export function dayItems(plan: NutritionistPlan, dishes: PlanDish[], extras: Cli
   const out: BalanceItem[] = [];
   for (const d of dishes) {
     if (d.skipped) continue;
-    for (const i of d.items) {
+    for (const i of d.items ?? []) {
       if (i.group === 'aceite' || !i.food.trim() || isPlaceholder(i.food)) continue;
       const part = canEatPhrase(i.food, plan)?.parts[0];
       const status: SafetyStatus = part?.status ?? 'permitido';
@@ -252,9 +252,9 @@ export function dayBalance(plan: NutritionistPlan, items: BalanceItem[], opts: {
   const over = rubros.filter((r) => r.level === 'over');
   const full = rubros.filter((r) => r.level === 'full' && r.limit != null);
   if (over.length)
-    return { status: 'exceso', title: `⚠️ Atención: la suma de las comidas de hoy supera el límite diario de ${joinY(over.map((r) => r.label))} indicado por el médico (${over.flatMap((r) => r.causes).join('; ')}).`, rubros };
+    return { status: 'exceso', title: `⚠️ Atención: la suma de las comidas de hoy supera el límite diario de ${joinY(over.map((r) => r.label.toLowerCase()))} indicado por el médico (${over.flatMap((r) => r.causes).join('; ')}).`, rubros };
   if (off.length) return { status: 'fuera-guia', title: `Hay alimentos que no figuran en la hoja del médico (${off.map((i) => i.name).join(', ')}). Quedan registrados en tu historial del día.`, rubros };
-  if (full.length) return { status: 'limite', title: `Ya cubriste tu cupo diario de ${joinY(full.map((r) => r.label))}. Si agregás otra porción hoy, vas a superar lo indicado.`, rubros };
+  if (full.length) return { status: 'limite', title: `Ya cubriste tu cupo diario de ${joinY(full.map((r) => r.label.toLowerCase()))}. Si agregás otra porción hoy, vas a superar lo indicado.`, rubros };
   return { status: 'dentro', title: 'Con estas comidas no superás ningún límite del día recetado por el médico.', rubros };
 }
 
@@ -316,7 +316,7 @@ export function balanceHistory(plan: NutritionistPlan, planDays: PlanDay[], extr
   for (const date of [...dates].sort()) {
     const day = planDays.find((d) => d.date === date);
     const ex = extras.filter((e) => e.date === date && !e.planned);
-    const anyEaten = ex.length > 0 || !!day?.dishes.some((d) => d.eatenAt);
+    const anyEaten = ex.length > 0 || !!day?.dishes?.some((d) => d.eatenAt);
     if (!anyEaten) continue;
     if (day?.balance && date < today) {
       out.push({ date, status: day.balance.status, issues: day.balance.issues });
