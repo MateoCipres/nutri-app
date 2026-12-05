@@ -48,7 +48,7 @@ export const UNITS: Record<string, { words: string[]; grams?: number; fixed?: bo
 const UNIT_LOOKUP = new Map<string, string>(Object.entries(UNITS).flatMap(([k, v]) => v.words.map((w) => [w, k] as [string, string])));
 
 /** Pesos típicos por unidad cuando el alimento no tiene porciones cargadas (promedios ARGENFOODS/USDA). */
-const PER_UNIT_GRAMS: [RegExp, number][] = [
+export const PER_UNIT_GRAMS: [RegExp, number][] = [
   [/\bhuevo/, 55],
   [/\bbanana|\bmanzana|\bnaranja|\bpera\b/, 150],
   [/\bempanada/, 110],

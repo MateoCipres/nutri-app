@@ -17,6 +17,7 @@ import {
 import { guideLookup, guideSeasonings, splitFoods } from './foodGuide';
 import { COMMON_FOODS, correctWords } from './fuzzyFood';
 import { describeProcessing, namedFoods, processingFor, processingWarnings } from './processing';
+import { PER_UNIT_GRAMS } from '../utils/naturalLanguageParser';
 
 /**
  * Herramientas del modo Dieta Recetada (v11.1). Todo es local, offline y sin API Key.
@@ -310,6 +311,8 @@ export interface PhrasePart {
   qty: number;
   /** Si se corrigió un error de tipeo: "Entendí: Banana (escribiste 'vanana')". */
   understood?: string;
+  /** La cantidad pedida pasa 1,5 veces la porción por comida del plan (🟡 "Excede la porción por comida"). */
+  overPortion?: boolean;
 }
 
 export interface PhraseResult {
@@ -325,6 +328,7 @@ export const PHRASE_TITLES: Record<'prohibido' | 'no-figura' | 'cuidado' | 'perm
   cuidado: 'Con cuidado / Procesamiento especial',
   permitido: 'Sí, puede comerlo (todos los ingredientes están permitidos)',
 };
+export const OVER_PORTION_TITLE = 'Excede la porción por comida';
 
 /** Momentos del día y comidas: no cambian qué es el alimento. */
 const TIME_PHRASES =
@@ -339,7 +343,8 @@ const CONNECTORS = / (y|e|o|u|con|mas|para|al|a la|en|junto con|junto a)(?= )/g;
 const QUANTITY_WORDS = new Set([
   'un', 'una', 'uno', 'unos', 'unas', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'medio', 'media', 'mitad', 'poco', 'poquito', 'poquita', 'algo', 'porcion',
   'porciones', 'plato', 'platos', 'platito', 'taza', 'tazas', 'tacita', 'vaso', 'vasos', 'feta', 'fetas', 'rodaja', 'rodajas', 'cucharada', 'cucharadas',
-  'cucharadita', 'cucharaditas', 'pedazo', 'pedacito', 'trozo', 'trozos', 'unidad', 'unidades', 'g', 'gr', 'gramos', 'ml', 'cc', 'kg',
+  'cucharadita', 'cucharaditas', 'pedazo', 'pedacito', 'trozo', 'trozos', 'unidad', 'unidades', 'g', 'gr', 'grs', 'gramo', 'gramos', 'ml', 'cc', 'kg', 'kilo',
+  'kilos', 'litro', 'litros', 'siete', 'ocho', 'nueve', 'diez', 'doce',
 ]);
 /** Palabras de la pregunta que no son comida. */
 const QUESTION_WORDS = new Set(['quiero', 'puedo', 'puede', 'podria', 'comer', 'come', 'tomar', 'toma', 'le', 'me', 'mi', 'se']);
@@ -372,7 +377,10 @@ const RESTRICTING_ALIASES: [RegExp, string][] = [
 
 /** Separa la frase en alimentos, sin cantidades ni momentos del día, conservando los modificadores clínicos. */
 export function splitPhrase(query: string): { text: string; label?: string; amount?: string }[] {
-  let s = ` ${query.split(/[,;+/]/).map(normalizeText).join(' ,, ')} `;
+  // "0,5 kg": la coma decimal no separa alimentos (se marca "0dec5", que sobrevive a normalizeText).
+  let s = ` ${query.replace(/(\d)[.,](\d)/g, '$1dec$2').split(/[,;+/]/).map(normalizeText).join(' ,, ')} `;
+  // "200g" → "200 g", "x4" → "4": la cantidad nunca queda pegada al alimento.
+  s = s.replace(/(\d)(?!dec\d)([a-z])/g, '$1 $2').replace(/(^| )x ?(?=\d)/g, ' ');
   s = s.replace(TIME_PHRASES, ' ').replace(PREP_PHRASES, ' ');
   s = s.replace(KEEP_TOGETHER, (m) => m.replace(/(\S) (\S)/, '$1\u0001$2'));
   s = s.replace(CONNECTORS, ' ,,');
@@ -385,8 +393,9 @@ export function splitPhrase(query: string): { text: string; label?: string; amou
     const amount: string[] = [];
     const food: string[] = [];
     for (const w of words) {
-      if (QUANTITY_WORDS.has(w) || /^\d+([.,]\d+)?$/.test(w)) {
-        if (!food.length) amount.push(w);
+      // Antes o después del alimento ("4 manzanas", "manzana 200 g"): siempre es cantidad, nunca parte del nombre.
+      if (QUANTITY_WORDS.has(w) || /^\d+(dec\d+)?$/.test(w)) {
+        amount.push(w.replace('dec', ','));
         continue;
       }
       if (QUESTION_WORDS.has(w) && !food.length) continue;
@@ -505,17 +514,138 @@ export function planVocabulary(plan: NutritionistPlan): string[] {
   return [...guide, ...(plan.allowed ?? []), ...plan.prohibited, ...meals, ...guideSeasonings(plan), ...COMMON_FOODS];
 }
 
-const QTY_WORDS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, medio: 0.5, media: 0.5, mitad: 0.5 };
+const QTY_WORDS: Record<string, number> = {
+  un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12, medio: 0.5, media: 0.5, mitad: 0.5,
+};
+
+/** Unidad dicha → cómo se mide. Las caseras traen su peso aproximado (g o ml). */
+const AMOUNT_UNITS: Record<string, { kind: 'g' | 'ml' | 'unidad'; factor?: number; each?: number; one: string; many: string }> = {
+  g: { kind: 'g', factor: 1, one: 'g', many: 'g' }, gr: { kind: 'g', factor: 1, one: 'g', many: 'g' }, grs: { kind: 'g', factor: 1, one: 'g', many: 'g' },
+  gramo: { kind: 'g', factor: 1, one: 'g', many: 'g' }, gramos: { kind: 'g', factor: 1, one: 'g', many: 'g' },
+  kg: { kind: 'g', factor: 1000, one: 'g', many: 'g' }, kilo: { kind: 'g', factor: 1000, one: 'g', many: 'g' }, kilos: { kind: 'g', factor: 1000, one: 'g', many: 'g' },
+  ml: { kind: 'ml', factor: 1, one: 'ml', many: 'ml' }, cc: { kind: 'ml', factor: 1, one: 'ml', many: 'ml' },
+  litro: { kind: 'ml', factor: 1000, one: 'ml', many: 'ml' }, litros: { kind: 'ml', factor: 1000, one: 'ml', many: 'ml' },
+  unidad: { kind: 'unidad', one: 'unidad', many: 'unidades' }, unidades: { kind: 'unidad', one: 'unidad', many: 'unidades' },
+  porcion: { kind: 'unidad', one: 'porción', many: 'porciones' }, porciones: { kind: 'unidad', one: 'porción', many: 'porciones' },
+  feta: { kind: 'unidad', each: 20, one: 'feta', many: 'fetas' }, fetas: { kind: 'unidad', each: 20, one: 'feta', many: 'fetas' },
+  rodaja: { kind: 'unidad', each: 30, one: 'rodaja', many: 'rodajas' }, rodajas: { kind: 'unidad', each: 30, one: 'rodaja', many: 'rodajas' },
+  taza: { kind: 'unidad', each: 200, one: 'taza', many: 'tazas' }, tazas: { kind: 'unidad', each: 200, one: 'taza', many: 'tazas' }, tacita: { kind: 'unidad', each: 100, one: 'tacita', many: 'tacitas' },
+  vaso: { kind: 'unidad', each: 200, one: 'vaso', many: 'vasos' }, vasos: { kind: 'unidad', each: 200, one: 'vaso', many: 'vasos' },
+  plato: { kind: 'unidad', each: 250, one: 'plato', many: 'platos' }, platos: { kind: 'unidad', each: 250, one: 'plato', many: 'platos' }, platito: { kind: 'unidad', each: 150, one: 'platito', many: 'platitos' },
+  cucharada: { kind: 'unidad', each: 15, one: 'cucharada', many: 'cucharadas' }, cucharadas: { kind: 'unidad', each: 15, one: 'cucharada', many: 'cucharadas' },
+  cucharadita: { kind: 'unidad', each: 5, one: 'cucharadita', many: 'cucharaditas' }, cucharaditas: { kind: 'unidad', each: 5, one: 'cucharadita', many: 'cucharaditas' },
+  pedazo: { kind: 'unidad', each: 30, one: 'pedazo', many: 'pedazos' }, pedacito: { kind: 'unidad', each: 15, one: 'pedacito', many: 'pedacitos' },
+  trozo: { kind: 'unidad', each: 30, one: 'trozo', many: 'trozos' }, trozos: { kind: 'unidad', each: 30, one: 'trozo', many: 'trozos' },
+};
+
+export interface ParsedAmount {
+  kind: 'g' | 'ml' | 'unidad';
+  /** g, ml o cantidad de unidades. */
+  value: number;
+  /** Peso aproximado de cada unidad casera (feta 20 g, taza 200…), si la unidad lo trae. */
+  each?: number;
+  /** Cómo se muestra ("200 g", "4 unidades", "2 fetas"). */
+  shown: string;
+  /** Un número sin unidad ≥ 30 se toma como gramos ("200 manzanas" → 200 g). */
+  assumedGrams?: boolean;
+}
+
+const fmtN = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',');
+
+/**
+ * Lee la cantidad de la frase, delante o detrás del alimento: "200 g", "0,5 kg", "1 litro", "2 fetas", "4", "dos".
+ * Un número pelado de 30 o más no son 30 unidades sino gramos (nadie come 200 manzanas de una vez).
+ */
+export function parseAmount(amount?: string): ParsedAmount | null {
+  if (!amount) return null;
+  const words = normalizeText(amount.replace(/(\d)[.,](\d)/g, '$1dec$2')).split(/\s+/).filter(Boolean);
+  let num: number | null = null;
+  let digits = false;
+  let unit: (typeof AMOUNT_UNITS)[string] | null = null;
+  for (const w of words) {
+    if (num == null && /^\d+(dec\d+)?$/.test(w)) {
+      num = Number(w.replace('dec', '.'));
+      digits = true;
+    } else if (num == null && QTY_WORDS[w] != null) num = QTY_WORDS[w];
+    else if (!unit && AMOUNT_UNITS[w]) unit = AMOUNT_UNITS[w];
+  }
+  if (num != null && !(num > 0)) return null;
+  if (unit && (unit.kind === 'g' || unit.kind === 'ml')) {
+    const v = (num ?? 1) * (unit.factor ?? 1);
+    return { kind: unit.kind, value: v, shown: `${fmtN(v)} ${unit.kind}` };
+  }
+  if (unit) {
+    const n = num ?? 1;
+    return { kind: 'unidad', value: n, ...(unit.each ? { each: unit.each } : {}), shown: `${fmtN(n)} ${n === 1 ? unit.one : unit.many}` };
+  }
+  if (num == null) return null;
+  if (digits && num >= 30) return { kind: 'g', value: num, shown: `${fmtN(num)} g`, assumedGrams: true };
+  return { kind: 'unidad', value: num, shown: digits ? `${fmtN(num)} ${num === 1 ? 'unidad' : 'unidades'}` : amount };
+}
+
+/** Porción habitual por comida cuando el plan no la escribe (g o ml), por grupo de alimentos. */
+const GROUP_PORTION: Partial<Record<PlanGroup, { amount: number; unit: 'g' | 'ml' }>> = {
+  fruta: { amount: 150, unit: 'g' },
+  verdura: { amount: 200, unit: 'g' },
+  proteina: { amount: 150, unit: 'g' },
+  cereal: { amount: 200, unit: 'g' },
+  legumbre: { amount: 150, unit: 'g' },
+  lacteo: { amount: 200, unit: 'ml' },
+  pan: { amount: 60, unit: 'g' },
+  huevo: { amount: 110, unit: 'g' },
+};
+/** Peso típico de una unidad por grupo, si el alimento no está en la tabla de pesos por unidad. */
+const GROUP_UNIT: Partial<Record<PlanGroup, number>> = { fruta: 150, verdura: 120, proteina: 150, huevo: 55, pan: 50, lacteo: 200 };
+
+/**
+ * Porción por comida para un alimento: la cantidad que el plan indica para ese alimento (o, si no lo nombra, para su
+ * grupo) en una comida; si el plan no da gramos, la porción habitual del grupo.
+ */
+export function mealPortion(plan: NutritionistPlan, text: string): { amount: number; unit: 'g' | 'ml'; fromPlan: boolean; label?: string } | null {
+  const group = classifyGroup(text);
+  const comps = plan.meals.flatMap((m) => m.components.map((c) => ({ c, meal: m.label }))).filter(({ c }) => (c.grams ?? c.ml ?? 0) > 0);
+  const named = comps.filter(({ c }) => inList(text, [c.label, ...(c.options ?? [])].flatMap(splitFoods)));
+  const pool = named.length ? named : group !== 'otro' ? comps.filter(({ c }) => c.group === group) : [];
+  if (pool.length) {
+    const best = pool.reduce((a, b) => ((b.c.grams ?? b.c.ml ?? 0) > (a.c.grams ?? a.c.ml ?? 0) ? b : a));
+    return { amount: (best.c.grams ?? best.c.ml)!, unit: best.c.grams ? 'g' : 'ml', fromPlan: true, label: `${best.c.label}, ${best.meal.toLowerCase()}` };
+  }
+  const d = GROUP_PORTION[group];
+  return d ? { ...d, fromPlan: false } : null;
+}
+
+/** Peso aproximado de UNA unidad del alimento (tabla de pesos por unidad, la unidad casera dicha o su grupo). */
+function unitWeight(text: string, amt: ParsedAmount, portion: number): number {
+  if (amt.each) return amt.each;
+  const t = normalizeText(text);
+  return PER_UNIT_GRAMS.find(([re]) => re.test(t))?.[1] ?? GROUP_UNIT[classifyGroup(text)] ?? portion;
+}
+
+/** Controla la cantidad pedida contra la porción por comida. Más de 1,5 veces = excede. */
+export function portionCheck(plan: NutritionistPlan, text: string, amt: ParsedAmount): { qty: number; notes: string[]; over: boolean } {
+  const notes: string[] = [];
+  if (amt.assumedGrams) notes.push(`Interpretado como ${fmtN(amt.value)} g (si te referís a ${fmtN(amt.value)} unidades, excede la porción).`);
+  const portion = mealPortion(plan, text);
+  if (!portion) return { qty: amt.kind === 'unidad' ? amt.value : 1, notes, over: false };
+  const each = unitWeight(text, amt, portion.amount);
+  const requested = amt.kind === 'unidad' ? amt.value * each : amt.value;
+  const ratio = requested / portion.amount;
+  const qty = amt.kind === 'unidad' && !amt.each ? amt.value : Math.max(0.5, Math.round(ratio * 2) / 2);
+  if (ratio <= 1.5) return { qty, notes, over: false };
+  const max = `${fmtN(portion.amount)} ${portion.unit}`;
+  const units = amt.kind === 'unidad' && !amt.each && each > 0 ? Math.max(1, Math.round(portion.amount / each)) : null;
+  notes.push(
+    `⚠️ Excede la porción por comida: ${amt.kind === 'unidad' ? `${amt.each ? amt.shown : `${fmtN(amt.value)} ${amt.value === 1 ? 'unidad' : 'unidades'}`} son unos ${fmtN(requested)} ${portion.unit}` : amt.shown}.`,
+    `Máximo recomendado por comida: ${max}${units ? ` (≈ ${units} ${units === 1 ? 'unidad' : 'unidades'})` : ''}${portion.fromPlan ? ` según tu plan (${portion.label})` : ' (porción habitual; tu plan no da los gramos)'}.`,
+  );
+  return { qty, notes, over: true };
+}
+
 /** "dos" → 2, "una porción" → 1, "media taza" → 0,5, "3" → 3. Gramos o ml no son unidades: cuentan como 1 porción. */
 export function amountQty(amount?: string): number {
-  if (!amount) return 1;
-  const words = normalizeText(amount).split(/\s+/);
-  if (words.some((w) => /^(g|gr|gramos|ml|cc|kg)$/.test(w))) return 1;
-  for (const w of words) {
-    if (/^\d+([.,]\d+)?$/.test(w)) return Number(w.replace(',', '.'));
-    if (QTY_WORDS[w] != null) return QTY_WORDS[w];
-  }
-  return 1;
+  const a = parseAmount(amount);
+  if (!a) return 1;
+  return a.kind === 'unidad' ? a.value : 1;
 }
 
 export function canEatPhrase(query: string, plan: NutritionistPlan): PhraseResult | null {
@@ -526,7 +656,20 @@ export function canEatPhrase(query: string, plan: NutritionistPlan): PhraseResul
       const fixed = correctWords(seg.text, vocab);
       const p = phrasePart(fixed.fixes.length ? { text: fixed.text, ...(seg.amount ? { amount: seg.amount } : {}) } : seg, plan);
       if (!p) return null;
-      return { ...p, qty: amountQty(seg.amount), ...(fixed.fixes.length ? { understood: `Entendí: ${capitalize(fixed.text)} (escribiste '${seg.label ?? seg.text}')` } : {}) };
+      const understood = fixed.fixes.length ? { understood: `Entendí: ${capitalize(fixed.text)} (escribiste '${seg.label ?? seg.text}')` } : {};
+      const amt = parseAmount(seg.amount);
+      if (!amt) return { ...p, qty: 1, ...understood };
+      // La cantidad se separa ANTES de comparar con la guía y se muestra leída ("200 g", "4 unidades"), nunca cruda.
+      const check = portionCheck(plan, p.text, amt);
+      const base = { ...p, amount: amt.shown, qty: check.qty, extra: [...check.notes, ...p.extra], ...understood };
+      if (!check.over || p.status === 'prohibido' || p.status === 'no-figura') return base;
+      return {
+        ...base,
+        status: 'moderacion' as const,
+        overPortion: true,
+        indication: `${OVER_PORTION_TITLE}. ${p.indication}`,
+        result: { ...p.result, status: 'moderacion' as const, title: OVER_PORTION_TITLE },
+      };
     })
     .filter((p): p is PhrasePart => !!p);
   return parts.length ? phraseResultFrom(parts) : null;
@@ -537,7 +680,11 @@ export function phraseResultFrom(parts: PhrasePart[]): PhraseResult {
   const has = (...s: SafetyStatus[]) => parts.some((p) => s.includes(p.status));
   if (has('prohibido')) return { status: 'prohibido', title: PHRASE_TITLES.prohibido, parts };
   if (has('no-figura')) return { status: 'no-figura', title: PHRASE_TITLES['no-figura'], parts };
-  if (has('moderacion', 'procesamiento')) return { status: has('moderacion') ? 'moderacion' : 'procesamiento', title: PHRASE_TITLES.cuidado, parts };
+  if (has('moderacion', 'procesamiento')) {
+    // Sólo se pasa de la cantidad (lo demás está permitido): 🟡 "Excede la porción por comida".
+    const onlyPortion = parts.every((p) => p.status === 'permitido' || p.overPortion);
+    return { status: has('moderacion') ? 'moderacion' : 'procesamiento', title: onlyPortion ? OVER_PORTION_TITLE : PHRASE_TITLES.cuidado, parts };
+  }
   return { status: 'permitido', title: PHRASE_TITLES.permitido, parts };
 }
 
