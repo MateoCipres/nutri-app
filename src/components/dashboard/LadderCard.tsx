@@ -22,10 +22,10 @@ export function LadderCard({ ladder, today }: { ladder: LadderResult; today: str
           <span>{ladder.pausedToday ? 'Sistema Escalera pausado hoy: tu meta es la de siempre.' : message}</span>
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary min-h-[40px] text-sm" onClick={() => setOpen(true)}>
+          <button type="button" className="btn-secondary min-h-[44px] text-sm" onClick={() => setOpen(true)}>
             Ver semana
           </button>
-          <button type="button" className="btn-secondary min-h-[40px] text-sm" onClick={togglePause}>
+          <button type="button" className="btn-secondary min-h-[44px] text-sm" onClick={togglePause}>
             {ladder.pausedToday ? <Play size={16} /> : <Pause size={16} />} {ladder.pausedToday ? 'Reanudar' : 'Pausar hoy'}
           </button>
         </div>

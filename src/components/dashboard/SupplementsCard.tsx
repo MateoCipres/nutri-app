@@ -208,7 +208,7 @@ function ShoppingList() {
               {it.name}
               {it.note ? <span className="text-creamMuted"> · {it.note}</span> : null}
             </span>
-            <button type="button" className="chip chip-off min-h-[36px] shrink-0 text-xs" onClick={() => db.shoppingItems.delete(it.id!)}>
+            <button type="button" className="chip chip-off min-h-[44px] shrink-0 text-xs" onClick={() => db.shoppingItems.delete(it.id!)}>
               <Check size={14} /> Comprado
             </button>
           </li>

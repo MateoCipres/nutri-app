@@ -98,7 +98,7 @@ export function OnTheGoCard({ date, active, flaggedToday, remaining, onAdded }: 
         </>
       )}
       {flaggedToday && (
-        <button type="button" className="min-h-[40px] text-sm font-semibold text-creamMuted" onClick={() => setDayFlag(date, { outOfHome: false })}>
+        <button type="button" className="min-h-[44px] text-sm font-semibold text-creamMuted" onClick={() => setDayFlag(date, { outOfHome: false })}>
           Ya no estoy fuera de casa
         </button>
       )}

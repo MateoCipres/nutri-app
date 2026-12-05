@@ -17,7 +17,7 @@ export function UpdateBanner() {
       <div className="mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-golden bg-surface p-2 pl-3 shadow-lg shadow-backdrop/15">
         <RefreshCw size={18} className="shrink-0 text-accent" />
         <p className="min-w-0 flex-1 text-sm font-semibold text-cream">Hay una versión nueva de KCALA: se aplica sola apenas termines lo que estás haciendo.</p>
-        <button type="button" className="btn-primary min-h-[40px] shrink-0 px-3 text-sm" onClick={reloadToUpdate}>
+        <button type="button" className="btn-primary min-h-[44px] shrink-0 px-3 text-sm" onClick={reloadToUpdate}>
           Recargar
         </button>
         <button

@@ -70,7 +70,7 @@ export function AdherenceChart({ targetCalories }: { targetCalories: number }) {
                 setRange(r);
                 setSelected(null);
               }}
-              className={`min-h-[36px] rounded-lg px-2.5 text-xs font-bold ${range === r ? 'bg-golden text-ink' : 'text-creamMuted'}`}
+              className={`min-h-[44px] rounded-lg px-2.5 text-xs font-bold ${range === r ? 'bg-golden text-ink' : 'text-creamMuted'}`}
             >
               {r} días
             </button>

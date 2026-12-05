@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { rangeError } from '../../services/domainLimits';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CalendarCheck, Check, ChevronDown, Dumbbell, PencilLine } from 'lucide-react';
 import { db } from '../../db/database';
@@ -199,6 +200,8 @@ function ExerciseCard({
   async function save() {
     const r = parseInt(reps, 10);
     if (!Number.isFinite(kgNum) || !Number.isFinite(r)) return onSaved('Cargá el peso y las repeticiones');
+    const bad = rangeError(kgNum, 'liftKg') ?? rangeError(r, 'reps');
+    if (bad) return onSaved(bad);
     setSaving(true);
     try {
       await saveExerciseMark({ date: today, name: exercise.name, weightKg: kgNum, reps: r, routineDayId: dayId });
@@ -260,7 +263,7 @@ function ExerciseCard({
 
       {progress.history.length > 0 && (
         <>
-          <button type="button" aria-expanded={open} className="flex min-h-[40px] w-full items-center justify-between text-sm font-semibold text-creamMuted" onClick={() => setOpen((o) => !o)}>
+          <button type="button" aria-expanded={open} className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-creamMuted" onClick={() => setOpen((o) => !o)}>
             Ver progreso 📈
             <ChevronDown size={18} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>

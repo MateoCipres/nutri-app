@@ -1,3 +1,4 @@
+import { ROW_INVARIANTS } from './domainLimits';
 /**
  * Respaldo portable de KCALA en JSON.
  * Formato: { app: "KCALA", schemaVersion, exportedAt, data: { tabla: filas[] } }.
@@ -153,6 +154,14 @@ export function parseBackup(raw: string): ParsedBackup {
     const check = ROW_CHECKS[t];
     const bad = rows.findIndex((r) => !isObj(r) || (check && !check(r)));
     if (bad >= 0) throw new Error(`La tabla de ${LABELS[t]} tiene un registro inválido (fila ${bad + 1}).`);
+    // Valores imposibles (999.999 kcal, pesos negativos, fechas rotas): se rechaza el archivo antes de tocar nada.
+    const inv = ROW_INVARIANTS[t];
+    if (inv) {
+      for (let i = 0; i < rows.length; i++) {
+        const problem = inv(rows[i] as Row);
+        if (problem) throw new Error(`La tabla de ${LABELS[t]} tiene un valor imposible en la fila ${i + 1}: ${problem}`);
+      }
+    }
     out[t] = rows as Row[];
   }
   if (!out.profile?.length) throw new Error('El respaldo no trae datos de perfil.');

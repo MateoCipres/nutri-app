@@ -67,7 +67,7 @@ function SupplementItemCard({ s, sex, onEdit }: { s: Supplement; sex: 'M' | 'F';
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
-            className="flex min-h-[40px] w-full items-center justify-between text-sm font-semibold text-accent"
+            className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-accent"
           >
             ¿Qué te aporta?
             <ChevronDown size={18} className={`transition ${expanded ? 'rotate-180' : ''}`} />

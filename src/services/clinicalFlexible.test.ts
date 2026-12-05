@@ -204,7 +204,7 @@ describe('Plan listo para un familiar (sin API Key)', () => {
     const oldPlanId = (await db.nutritionistPlans.add({ ...PLAN, id: undefined, name: 'Plan anterior', createdAt: 0 })) as number;
     await db.medications.add({ name: 'Enalapril', dose: '10 mg', times: ['07:00'], notify: false, active: true, createdAt: 0 });
     await db.medicationLogs.add({ medicationId: 1, date: '2026-12-01', time: '07:00', status: 'tomado', updatedAt: 0 });
-    await db.entries.add({ date: '2026-12-01', stage: 'almuerzo', foodName: 'Histórico' } as never);
+    await db.entries.add({ date: '2026-12-01', stage: 'almuerzo', foodName: 'Histórico', calories: 300 } as never);
 
     const pkg = await decodeClinicalShare(await encodeClinicalShare(buildClinicalShare(PLAN, MEDS)));
     const res = await importClinicalShare(pkg, 1000);

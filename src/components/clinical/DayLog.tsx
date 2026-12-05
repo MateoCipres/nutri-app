@@ -22,6 +22,7 @@ import { canListen, canSpeak, speak, useSpeechRecognition } from '../../utils/sp
 import { BottomSheet } from '../layout/MobileShell';
 import { PhraseResultView, SAFETY_STYLE } from './ClinicalTools';
 import { useUndo } from './Undo';
+import { LIMITS } from '../../services/domainLimits';
 
 /**
  * Carga del día en Dieta Recetada: balance acumulativo, alimentos fuera del plan (con su semáforo), y registro o
@@ -360,6 +361,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   const [asLog, setAsLog] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmRed, setConfirmRed] = useState(false);
+  const [confirmCrowded, setConfirmCrowded] = useState(false);
   const meals = effectiveMeals(plan);
   const mealOpts = mealOptions(plan);
   const [thinking, setThinking] = useState(false);
@@ -470,12 +472,22 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   // Cada líquido contra el tope del día, sumando lo ya anotado (agua + líquidos de los platos) y los anteriores de la lista.
   const liquidVerdicts = useMemo(() => liquidCapVerdicts(log?.liquids ?? [], fluidsMl, plan), [log, fluidsMl, plan]);
   const hasRed = foodVerdicts.some((r) => r?.status === 'prohibido') || liquidVerdicts.some((v) => v.status === 'prohibido');
+  // Comidas con más de 4 cosas (un plato real tiene 1 a 4): se confirma antes de guardar. Se recalcula al quitar ítems.
+  const crowdedMeals = useMemo(() => {
+    const byMeal = new Map<string, number>();
+    for (const f of log?.foods ?? []) byMeal.set(f.mealLabel, (byMeal.get(f.mealLabel) ?? 0) + 1);
+    return [...byMeal].filter(([, n]) => n > LIMITS.clinicalMealItemsConfirm).map(([m]) => m);
+  }, [log]);
   const empty = !log || (!log.foods.length && !log.liquids.length && !log.meds.length && !log.mood && !log.unnamedMeds.length);
 
   const saveAll = async () => {
     if (!log || busy || empty) return;
     if (hasRed && !confirmRed) {
       setConfirmRed(true);
+      return;
+    }
+    if (crowdedMeals.length && !confirmCrowded) {
+      setConfirmCrowded(true);
       return;
     }
     setBusy(true);
@@ -779,8 +791,13 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
             ) : (
               <>
                 {confirmRed && <p className="text-base font-bold text-avoid-ink">🔴 Hay algo que tu médico indicó evitar. ¿Lo registramos igual?</p>}
+                {confirmCrowded && crowdedMeals.length > 0 && (
+                  <p role="alert" className="text-base font-bold text-caution-ink">
+                    ⚠️ {crowdedMeals.join(', ')} tiene{crowdedMeals.length > 1 ? 'n' : ''} más de 4 cosas. ¿Lo registramos igual?
+                  </p>
+                )}
                 <button type="button" disabled={busy} className="btn-primary min-h-[56px] w-full text-lg" onClick={() => void saveAll()}>
-                  {confirmRed ? 'Sí, registrar igual' : '✅ Guardar todo en mi día'}
+                  {confirmRed || confirmCrowded ? 'Sí, registrar igual' : '✅ Guardar todo en mi día'}
                 </button>
               </>
             )}

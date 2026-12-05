@@ -86,7 +86,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
               <button
                 type="button"
                 disabled={copying}
-                className="btn-primary min-h-[40px] shrink-0 px-3 text-sm"
+                className="btn-primary min-h-[44px] shrink-0 px-3 text-sm"
                 onClick={async () => {
                   setCopying(true);
                   try {

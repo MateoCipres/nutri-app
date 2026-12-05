@@ -1,4 +1,5 @@
 import type { EnergyLevel, MoodLevel } from '../../api/parse-log';
+import { cleanText, inRange, LIMITS } from '../services/domainLimits';
 import type { FoodItem, MealStage, SavedRecipe, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
 import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
 import { macrosFor, splitPhrase } from './naturalLanguageParser';
@@ -398,7 +399,56 @@ export function extractSaveAsCombo(text: string): { name: string; rest: string }
   return { name: name.charAt(0).toUpperCase() + name.slice(1), rest: `${text.slice(0, m.index)} ${text.slice(m.index! + m[0].length)}`.trim() };
 }
 
+/**
+ * Topes de cordura sobre lo entendido (offline o por la IA): lo imposible no se inventa ni se recorta en silencio.
+ * Pasa a "No entendí" con el motivo, para que la persona lo corrija en la revisión.
+ */
+export function sanitizeDayLog(p: DayLogParse): DayLogParse {
+  const unknown = [...p.unknown];
+  const note = (what: string) => unknown.push(cleanText(what, 140));
+  const n = (v: number) => Math.round(v).toLocaleString('es-AR');
+  const liquids = p.liquids.filter((l) => {
+    if (inRange(l.ml, 'fluidMl')) return true;
+    note(`${l.label}: ${Number.isFinite(l.ml) ? n(l.ml) : '?'} ml de una vez no es posible, revisá la cantidad`);
+    return false;
+  });
+  const meals = p.meals
+    .map((m) => {
+      const ok = m.items.filter((i) => {
+        const bad = !Number.isFinite(i.grams) || i.grams < 0 || i.grams > LIMITS.entryGrams.max || !Number.isFinite(i.calories) || i.calories < 0 || i.calories > LIMITS.entryKcal.max;
+        if (bad) note(`${i.name}: ${Number.isFinite(i.grams) ? n(i.grams) : '?'} g no es una porción posible, revisá la cantidad`);
+        return !bad;
+      });
+      if (ok.length > LIMITS.mealItemsMax) note(`${m.stageLabel}: ${ok.length - LIMITS.mealItemsMax} cosas más quedaron afuera (máximo ${LIMITS.mealItemsMax} por comida)`);
+      return { ...m, items: ok.slice(0, LIMITS.mealItemsMax) };
+    })
+    .filter((m) => m.items.length > 0);
+  let { sleepHours, steps, weightKg } = p;
+  if (sleepHours != null && !inRange(sleepHours, 'sleepHours')) {
+    note(`Sueño de ${n(sleepHours)} h no es posible, revisalo`);
+    sleepHours = null;
+  }
+  if (steps != null && !inRange(steps, 'steps')) {
+    note(`${n(steps)} pasos no es posible, revisalo`);
+    steps = null;
+  }
+  if (weightKg != null && !inRange(weightKg, 'weightKg')) {
+    note(`Peso de ${n(weightKg)} kg no es posible, revisalo`);
+    weightKg = null;
+  }
+  const workouts = p.workouts.filter((w) => {
+    if (inRange(w.durationMin, 'workoutMin')) return true;
+    note(`${w.label}: ${n(w.durationMin)} min no es posible, revisalo`);
+    return false;
+  });
+  return { ...p, meals, liquids, sleepHours, steps, weightKg, workouts, unknown: unknown.map((u) => cleanText(u, 140)).filter(Boolean) };
+}
+
 export function parseFullDayConversationalLog(text: string, context: DayLogContext): DayLogParse {
+  return sanitizeDayLog(parseFullDayRaw(text, context));
+}
+
+function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
   const saveCombo = extractSaveAsCombo(text);
   const original = (saveCombo ? saveCombo.rest : text).trim();
   // Dictado continuo: se corta en cláusulas delante de cada verbo y de cada marcador de momento.

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { rangeError } from '../../services/domainLimits';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Footprints, Loader2, Moon, Save, Watch } from 'lucide-react';
 import { db } from '../../db/database';
@@ -47,7 +48,9 @@ export function ActivitySleepCard({ date, profile, weightKg, onToast }: Activity
 
   async function saveStepsManual() {
     const n = parseInt(stepsInput.replace(/\D/g, ''), 10);
-    if (!Number.isFinite(n)) return;
+    if (!Number.isFinite(n)) return onToast('Escribí la cantidad de pasos, por ejemplo 8500');
+    const err = rangeError(n, 'steps');
+    if (err) return onToast(err);
     await setSteps(date, n);
     setStepsInput('');
     onToast(`Pasos guardados: ${formatThousands(n)}`);
@@ -209,6 +212,7 @@ function WatchScanSheet({ open, date, onClose, onSaved }: { open: boolean; date:
     if (kgTxt && !hasKg) return setNote('Revisá el peso: tiene que estar entre 25 y 350 kg.');
     if (!Number.isFinite(steps) && !hasSleep && !hasKg) return setNote('Cargá los pasos, el sueño o el peso.');
     const source = engine === 'ia' ? 'reloj' : 'manual';
+    if (Number.isFinite(steps) && rangeError(steps, 'steps')) return setNote(rangeError(steps, 'steps'));
     if (Number.isFinite(steps)) await setSteps(date, steps, source);
     if (hasSleep) await setSleep(date, hh + mm / 60, source);
     if (hasKg) {

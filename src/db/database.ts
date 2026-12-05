@@ -30,6 +30,8 @@ import {
   type OnlineFoodCache,
 } from '../types/nutrition';
 
+import { assertRow, ROW_INVARIANTS } from '../services/domainLimits';
+
 export class NutritionDB extends Dexie {
   foods!: Table<FoodItem, number>;
   entries!: Table<MealEntry, number>;
@@ -142,6 +144,20 @@ export function fillSupplementDefaults(s: Supplement): void {
 }
 
 export const db = new NutritionDB();
+
+// Invariantes del dominio en la base misma (no cambia el esquema v15): nada absurdo (NaN, negativos, 999.999 kcal,
+// fechas rotas) se guarda, venga de un formulario, de la voz, de la IA o de un respaldo.
+for (const name of Object.keys(ROW_INVARIANTS)) {
+  const table = db.table(name);
+  table.hook('creating', (_pk, obj) => assertRow(name, obj as Record<string, unknown>));
+  table.hook('updating', (mods, _pk, obj) => {
+    const next: Record<string, unknown> = { ...(obj as Record<string, unknown>) };
+    for (const [k, v] of Object.entries(mods as Record<string, unknown>)) {
+      if (!k.includes('.')) next[k] = v;
+    }
+    assertRow(name, next);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Respaldo JSON (formato en services/backupService.ts)

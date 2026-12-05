@@ -53,7 +53,7 @@ export function computeWeeklyShareStats(p: {
 }
 
 // Paleta del modo Normal (la imagen se comparte fuera de la app): marfil, arena, ámbar para acentos y texto espresso.
-const C = { bg: '#FCFBF7', surface: '#F4F0E4', line: 'rgba(31, 29, 24, 0.08)', gold: '#B45309', cream: '#1F1D18', muted: '#6E6859' };
+const C = { bg: '#FCFBF7', surface: '#F4F0E4', line: 'rgba(31, 29, 24, 0.08)', gold: '#A84C08', cream: '#1F1D18', muted: '#645E50' };
 const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

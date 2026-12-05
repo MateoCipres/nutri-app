@@ -296,7 +296,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
             <p>{error}</p>
             <button
               type="button"
-              className="mt-2 inline-flex min-h-[40px] items-center gap-1 font-bold text-accent"
+              className="mt-2 inline-flex min-h-[44px] items-center gap-1 font-bold text-accent"
               onClick={() => onExtracted(manualDraft, 'Completá los valores a mano.')}
             >
               <PencilLine size={16} /> Cargar manualmente

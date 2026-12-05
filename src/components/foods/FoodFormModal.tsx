@@ -201,7 +201,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
                   type="button"
                   onClick={() => setUnitType(u)}
                   aria-pressed={unitType === u}
-                  className={`min-h-[40px] min-w-[48px] rounded-lg text-sm font-bold ${unitType === u ? 'bg-golden text-ink' : 'text-creamMuted'}`}
+                  className={`min-h-[44px] min-w-[48px] rounded-lg text-sm font-bold ${unitType === u ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                 >
                   {u}
                 </button>
