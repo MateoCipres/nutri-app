@@ -38,6 +38,7 @@ import { useWeeklyCheckIn } from './hooks/useWeeklyCheckIn';
 import { markSupplementTaken } from './services/supplementStock';
 import { MobileShell, releaseStrayScrollLock, type TabId } from './components/layout/MobileShell';
 import { DailySummaryCard } from './components/dashboard/DailySummaryCard';
+import { UtilityStrip } from './components/dashboard/UtilityStrip';
 import { MealStageSection } from './components/dashboard/MealStageSection';
 import { AddEntryModal } from './components/dashboard/AddEntryModal';
 import { SmartSuggestions } from './components/dashboard/SmartSuggestions';
@@ -279,6 +280,17 @@ export default function App() {
     },
     [yesterdayEntries, date],
   );
+  /** "↻ Repetir ayer" de la tira de Hoy: copia todas las comidas de ayer (cada una en su comida) y ofrece deshacer. */
+  const copyAllYesterday = useCallback(async () => {
+    const isTodayDate = date === toDateKey();
+    const rows = yesterdayEntries
+      .filter((e) => !e.supplementLogId)
+      .map(({ id: _id, ...rest }) => ({ ...rest, date, time: isTodayDate ? rest.time : defaultTimeForStage(rest.stage) }));
+    if (!rows.length) return;
+    const ids = (await db.entries.bulkAdd(rows, { allKeys: true })) as number[];
+    setToast(null);
+    setUndo({ entries: rows.map((r, i) => ({ ...r, id: ids[i] })), message: 'Copiado desde ayer', kind: 'added' });
+  }, [yesterdayEntries, date]);
 
   if (bootError) {
     return (
@@ -306,11 +318,6 @@ export default function App() {
       {tab === 'diario' && clinical && (
         <ClinicalToday
           plan={activePlan ?? null}
-          topSlot={
-            <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setAssistantOpen(true)}>
-              💬 Preguntarle al Asistente
-            </button>
-          }
           onLoadPlan={() => setPlanWizard({ initial: null })}
           onManageMeds={() => {
             setTab('perfil');
@@ -323,20 +330,20 @@ export default function App() {
         <RecipesIdeasView plan={activePlan ?? null} onLoadPlan={() => setPlanWizard({ initial: null })} onEditPlan={() => activePlan && setPlanWizard({ initial: activePlan })} />
       )}
       {tab === 'diario' && !clinical && (
-        <div className="space-y-3">
+        <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               aria-label="Día anterior"
               onClick={() => setDate((d) => shiftDateKey(d, -1))}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-cream"
+              className="press flex h-11 w-11 items-center justify-center rounded-full text-creamMuted"
             >
               <ChevronLeft size={22} />
             </button>
             <button
               type="button"
               onClick={() => setDate(toDateKey())}
-              className="min-h-[44px] flex-1 rounded-xl text-center text-xl font-extrabold capitalize text-cream"
+              className="min-h-[44px] flex-1 rounded-xl text-center text-base font-bold capitalize text-cream"
               aria-label="Volver a hoy"
             >
               {relativeDayLabel(date)}
@@ -345,22 +352,12 @@ export default function App() {
               type="button"
               aria-label="Día siguiente"
               onClick={() => setDate((d) => shiftDateKey(d, 1))}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-cream"
+              className="press flex h-11 w-11 items-center justify-center rounded-full text-creamMuted"
             >
               <ChevronRight size={22} />
             </button>
           </div>
 
-          <DayLogBar
-            date={date}
-            clinical={false}
-            foods={foods}
-            recipes={recipes}
-            weightKg={lastWeight?.weightKg ?? profile.weightKg}
-            remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
-            onToast={setToast}
-            onOpenAssistant={() => setAssistantOpen(true)}
-          />
 
           {hasAnyLog === false && <WelcomeCard
               onAddMeal={() => setAddStage(stageForHour())}
@@ -378,6 +375,12 @@ export default function App() {
           {isToday && <ShortNightCard hours={sleepHours} />}
 
           <DailySummaryCard consumed={consumed} goals={dayGoals} trainingExtra={trainingExtra} />
+          <UtilityStrip
+            steps={dayActivity?.steps?.steps ?? null}
+            sleepHours={sleepHours}
+            repeatKcal={entries.length === 0 ? yesterdayEntries.filter((e) => !e.supplementLogId).reduce((a, e) => a + e.calories, 0) : 0}
+            onRepeat={copyAllYesterday}
+          />
 
           {isToday && todayFlag !== undefined && (
             <OnTheGoCard
@@ -389,7 +392,12 @@ export default function App() {
             />
           )}
 
-          <div className="flex flex-col gap-3">
+          <section aria-label="Comidas de hoy" className="pt-3">
+            <div className="mb-1 flex items-center justify-between">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-creamMuted">Comidas de hoy</h2>
+              <span className="text-xs text-creamMuted">Tocá para ver macros</span>
+            </div>
+            <div className="border-b border-line">
             {MEAL_STAGES.map((stage) => (
               <MealStageSection
                 key={stage.id}
@@ -410,7 +418,8 @@ export default function App() {
                 }}
               />
             ))}
-          </div>
+            </div>
+          </section>
 
           <WaterTrackerCard date={date} goalMl={(profile.waterGoalMl ?? DEFAULT_WATER_GOAL_ML) + extraWaterForSleep} logs={waterRaw ?? []} />
           <ActivitySleepCard date={date} profile={profile} weightKg={lastWeight?.weightKg ?? profile.weightKg} onToast={setToast} />
@@ -422,6 +431,16 @@ export default function App() {
             onOpenEditor={(initial, scan) => setSuppEditor({ initial, scan })}
           />
           <SmartSuggestions goals={dayGoals} consumed={consumed} foods={foods} />
+          <DayLogBar
+            date={date}
+            clinical={false}
+            foods={foods}
+            recipes={recipes}
+            weightKg={lastWeight?.weightKg ?? profile.weightKg}
+            remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
+            onToast={setToast}
+            onOpenAssistant={() => setAssistantOpen(true)}
+          />
         </div>
       )}
 

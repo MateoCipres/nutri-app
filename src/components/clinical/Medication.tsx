@@ -85,7 +85,7 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
   const taken = items.filter((i) => i.status === 'tomado').length;
   if (items.length === 0)
     return (
-      <section className="card p-4" aria-label="Medicación de Hoy">
+      <section className="card py-4" aria-label="Medicación de Hoy">
         <h2 className="text-base font-bold text-cream">Medicación de Hoy 💊</h2>
         <div className="mt-2 space-y-2">
           <p className="text-sm text-creamMuted">No cargaste medicación. Si tu médico te indicó alguna, sumala para recibir los recordatorios.</p>
@@ -96,7 +96,7 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
       </section>
     );
   return (
-    <section className="card p-4" aria-label="Medicación de Hoy" data-med-collapsed={pending.length === 0 ? 'true' : 'false'}>
+    <section className="card py-4" aria-label="Medicación de Hoy" data-med-collapsed={pending.length === 0 ? 'true' : 'false'}>
       {pending.length > 0 && (
         <>
           <div className="flex items-center gap-2">
@@ -149,9 +149,9 @@ export function MedicationTodayCard({ onManage }: { onManage: () => void }) {
         </button>
       )}
       {open && marked.length > 0 && (
-        <ul className="kc-enter mt-1 space-y-2">
+        <ul className="kc-enter mt-1 divide-y divide-line">
           {marked.map((i) => (
-            <li key={`${i.medication.id}-${i.time}`} className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface px-3 py-2">
+            <li key={`${i.medication.id}-${i.time}`} className="flex flex-wrap items-center gap-2 py-2 opacity-65 transition-opacity duration-300 ease-soft">
               <span className="min-w-0 flex-1 break-words text-sm text-cream">
                 <span className="font-bold tabular-nums">{i.time}</span> {i.medication.name} · {i.status === 'tomado' ? `Tomado ✅ ${i.takenAt ?? ''}` : 'Omitido'}
               </span>

@@ -18,7 +18,7 @@ export default {
         ink: v('ink'),
         cream: v('text'),
         creamMuted: v('muted'),
-        backdrop: v('backdrop'),
+        backdrop: v('backdrop'), track: v('track'), limit: v('limit'),
         safe: { DEFAULT: v('safe-bg'), ink: v('safe-ink') },
         caution: { DEFAULT: v('caution-bg'), ink: v('caution-ink') },
         warn: { DEFAULT: v('warn-bg'), ink: v('warn-ink') },

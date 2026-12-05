@@ -1,5 +1,6 @@
 import { holdUpdates } from '../../services/swUpdate';
 import { useEffect, type ReactNode } from 'react';
+import { useOnline } from '../../hooks/useOnline';
 import { BookOpen, Camera, ChartLine, ChefHat, Dumbbell, MessageCircle, Target, UtensilsCrossed, X, type LucideIcon } from 'lucide-react';
 
 export type TabId = 'diario' | 'alimentos' | 'escanear' | 'entrenos' | 'progreso' | 'perfil' | 'recetas';
@@ -30,25 +31,42 @@ interface MobileShellProps {
   onAssistant?: () => void;
 }
 
+/** "Sábado, 5 Dic" (hoy, en castellano). */
+function headerDate(): string {
+  const d = new Date();
+  const wd = d.toLocaleDateString('es-AR', { weekday: 'long' });
+  const mo = d.toLocaleDateString('es-AR', { month: 'short' }).replace('.', '');
+  return `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${d.getDate()} ${mo.charAt(0).toUpperCase()}${mo.slice(1)}`;
+}
+
 export function MobileShell({ tab, onTabChange, children, clinical = false, onAssistant }: MobileShellProps) {
   const tabs = clinical ? CLINICAL_TABS : TABS;
+  const online = useOnline();
   return (
     <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-ink overflow-x-clip">
       {/* iPhone (barra de estado translúcida): franja fija del alto de la zona segura para que al bajar nada
           (+1 Vaso, Mate, ½ Litro…) pase por debajo de la hora y la batería. En Android/compu mide 0. */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)] bg-charcoal" />
-      <header className="app-header flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <p className="flex min-w-0 flex-1 items-baseline gap-2 leading-none">
-          <span className="text-base font-black tracking-[0.18em] text-accent">KCALA</span>
-          <span className="min-w-0 truncate text-[11px] font-medium text-creamMuted">Kilocalorías, Control, Alimentación y Logros Atléticos</span>
-        </p>
+      <header className="app-header flex items-center gap-2 px-5 pt-[max(0.9rem,env(safe-area-inset-top))]">
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="text-xl font-black tracking-[0.14em] text-cream">KCALA</p>
+          <p className="line-clamp-2 text-xs font-medium text-creamMuted">
+            {headerDate()} · {clinical ? 'Dieta Recetada' : 'Seguimiento diario'}
+          </p>
+        </div>
+        <span
+          className="inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-surface px-2.5 text-xs font-semibold text-creamMuted transition-colors duration-300 ease-soft"
+          title={online ? 'Con conexión: la IA de Gemini entiende lo que contás' : 'Sin conexión: KCALA entiende lo que contás con el motor del celular'}
+        >
+          {online ? '✨ IA Gemini' : '⚡ Offline'}
+        </span>
         {onAssistant && (
           <button type="button" onClick={onAssistant} aria-label="Preguntarle al Asistente" className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-golden text-ink">
             <MessageCircle size={20} />
           </button>
         )}
       </header>
-      <main className="screen-content px-4 pt-3">{children}</main>
+      <main className="screen-content px-5 pt-4">{children}</main>
 
       <nav
         aria-label="Navegación principal"

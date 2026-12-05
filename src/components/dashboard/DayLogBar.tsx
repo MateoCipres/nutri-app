@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Loader2, MessageCircle, Mic, MicOff, Send, X } from 'lucide-react';
+import { Loader2, Mic, MicOff, Send, X } from 'lucide-react';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { urgentHealthReply } from '../../services/localAssistantEngine';
@@ -17,8 +17,7 @@ import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
 import { canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import { fallbackLabel } from '../layout/EnginePill';
-import { MEAL_STAGES, type FoodItem, type MealStage, type SavedRecipe } from '../../types/nutrition';
-import { defaultTimeForStage, shiftDateKey } from '../../utils/helpers';
+import { MEAL_STAGES, type FoodItem, type SavedRecipe } from '../../types/nutrition';
 import type { ResolvedItem } from '../../utils/mealResolver';
 
 interface DayLogBarProps {
@@ -27,10 +26,11 @@ interface DayLogBarProps {
   foods: FoodItem[];
   recipes: SavedRecipe[];
   weightKg: number;
-  /** Modo Estándar: lo que queda del día (null en Dieta Recetada o sin metas). */
-  remaining: { calories: number; protein: number } | null;
+  /** Modo Estándar: lo que queda del día (lo muestra el héroe de Hoy; se conserva por compatibilidad). */
+  remaining?: { calories: number; protein: number } | null;
   onToast: (m: string) => void;
-  onOpenAssistant: () => void;
+  /** El Asistente se abre desde la cabecera; se conserva por compatibilidad. */
+  onOpenAssistant?: () => void;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -44,7 +44,7 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
 const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
 
 
-export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining, onToast, onOpenAssistant }: DayLogBarProps) {
+export function DayLogBar({ date, clinical, foods, recipes, weightKg, onToast }: DayLogBarProps) {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<DayLogParse | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -62,9 +62,6 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
     const t = setTimeout(() => setUndo(null), 8000);
     return () => clearTimeout(t);
   }, [undo]);
-
-  const yesterday = useLiveQuery(() => db.entries.where('date').equals(shiftDateKey(date, -1)).toArray(), [date]);
-  const yesterdayStages = useMemo(() => MEAL_STAGES.filter((s) => (yesterday ?? []).some((e) => e.stage === s.id && !e.supplementLogId)), [yesterday]);
 
   const meds = useLiveQuery(() => db.medications.toArray(), []);
   const [busy, setBusy] = useState(false);
@@ -118,105 +115,67 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
     setPreview(p);
   };
 
-  const repeatStage = async (stage: MealStage) => {
-    const list = (yesterday ?? []).filter((e) => e.stage === stage && !e.supplementLogId);
-    if (!list.length) return;
-    const ids = (await db.entries.bulkAdd(
-      list.map(({ id: _id, ...rest }) => ({ ...rest, date, time: rest.time || defaultTimeForStage(stage) })),
-      { allKeys: true },
-    )) as number[];
-    setUndo({ date, entryIds: ids, waterIds: [], workoutIds: [] });
-    onToast(`🔁 Repetido: ${MEAL_STAGES.find((s) => s.id === stage)?.label.toLowerCase()} de ayer (${list.reduce((a, e) => a + e.calories, 0)} kcal)`);
-  };
-
   return (
-    <section className="card card-action space-y-3 p-4" aria-label="Contame tu día">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-cream">Contame tu día</h2>
-        <button type="button" onClick={onOpenAssistant} className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-golden/70 px-3 text-sm font-bold text-accent">
-          <MessageCircle size={16} /> Preguntarle al Asistente
-        </button>
-      </div>
-      <div className="flex items-end gap-2">
-        <label className="min-w-0 flex-1">
+    <>
+    <div className="voice-dock-spacer" aria-hidden="true" />
+    <section className="voice-dock" aria-label="Contame tu día">
+      <div className="mx-auto max-w-md space-y-2 px-4">
+      {recorder.recording && (
+        <div className="voice-dock-note flex items-center gap-2" role="status" aria-live="polite">
+          <p className="min-w-0 flex-1 text-sm font-semibold text-accent tabular-nums">
+            <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-avoid-ink align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
+          </p>
+          <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="press flex h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-charcoal text-lg font-bold text-creamMuted">
+            ✕
+          </button>
+        </div>
+      )}
+      {audioBusy && (
+        <p className="voice-dock-note text-sm font-semibold text-accent" role="status">
+          ✨ Entendiendo lo que dijiste…
+        </p>
+      )}
+      {speech.listening && <p className="voice-dock-note text-sm font-semibold text-accent" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
+      {alarm && (
+        <p role="alert" data-testid="alarm-reply" className="max-h-[40vh] overflow-y-auto rounded-2xl bg-avoid px-3 py-2 text-base font-bold text-cream shadow-[0_8px_24px_rgb(var(--c-backdrop)/0.12)]">
+          {alarm}
+        </p>
+      )}
+      {(speech.error || recorder.error || notice) && <p className="voice-dock-note text-sm text-caution-ink">{speech.error ?? recorder.error ?? notice}</p>}
+      <div className="voice-dock-pill flex items-end gap-1.5 p-1.5 pl-4">
+        <label className="min-w-0 flex-1 self-center">
           <span className="sr-only">Contá lo que comiste, tomaste, dormiste o entrenaste</span>
           <textarea
-            className="field min-h-[52px] py-2 text-base leading-snug"
-            rows={2}
-            placeholder={clinical ? 'Ej: al mediodía comí pollo con zapallo y tomé dos vasos de agua' : 'Ej: dormí 7 h, hice 8500 pasos, al mediodía comí milanesa con puré y 2 botellas de agua de 500 ml'}
+            className="voice-dock-input block max-h-[7.5rem] min-h-[44px] w-full resize-none bg-transparent py-2.5 text-base leading-snug text-cream outline-none placeholder:text-creamMuted"
+            rows={1}
+            placeholder={clinical ? 'Contame qué comió o tomó…' : 'Contame tu día…'}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
         </label>
         <button
           type="button"
-          onClick={micTap}
-          disabled={audioBusy}
-          aria-label={recorder.recording ? 'Enviar audio' : speech.listening ? 'Dejar de escuchar' : 'Hablar'}
-          aria-pressed={recorder.recording || speech.listening}
-          className={`flex h-[52px] w-[52px] press shrink-0 items-center justify-center rounded-2xl ${recorder.recording || speech.listening ? 'animate-pulse bg-golden text-ink' : 'bg-surfaceHover text-accent'}`}
-        >
-          {recorder.recording ? <Send size={22} /> : speech.listening ? <MicOff size={22} /> : <Mic size={22} />}
-        </button>
-        <button
-          type="button"
           onClick={analyze}
           disabled={(!text.trim() && !recorder.recording) || busy || audioBusy}
           aria-label="Analizar"
           aria-busy={busy || audioBusy}
-          className="btn-primary h-[52px] w-[52px] shrink-0 p-0"
+          className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-charcoal text-accent disabled:opacity-40"
         >
-          {busy || audioBusy ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
+          {busy || audioBusy ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+        </button>
+        <button
+          type="button"
+          onClick={micTap}
+          disabled={audioBusy}
+          aria-label={recorder.recording ? 'Enviar audio' : speech.listening ? 'Dejar de escuchar' : 'Hablar'}
+          aria-pressed={recorder.recording || speech.listening}
+          className={`press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-golden text-ink ${recorder.recording || speech.listening ? 'animate-pulse' : ''}`}
+        >
+          {recorder.recording ? <Send size={20} /> : speech.listening ? <MicOff size={20} /> : <Mic size={20} />}
         </button>
       </div>
-      {recorder.recording && (
-        <div className="flex items-center gap-2" role="status" aria-live="polite">
-          <p className="min-w-0 flex-1 text-sm font-semibold text-accent tabular-nums">
-            <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-avoid-ink align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
-          </p>
-          <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-line text-lg font-bold text-creamMuted">
-            ✕
-          </button>
-        </div>
-      )}
-      {audioBusy && (
-        <p className="text-sm font-semibold text-accent" role="status">
-          ✨ Entendiendo lo que dijiste…
-        </p>
-      )}
-      {speech.listening && <p className="text-sm font-semibold text-accent" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
-      {alarm && (
-        <p role="alert" data-testid="alarm-reply" className="rounded-xl bg-avoid px-3 py-2 text-base font-bold text-cream">
-          {alarm}
-        </p>
-      )}
-      {(speech.error || recorder.error || notice) && <p className="text-sm text-caution-ink">{speech.error ?? recorder.error ?? notice}</p>}
-      {(remaining || yesterdayStages.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {remaining && (
-            <p className="min-w-0 flex-1 text-sm text-creamMuted tabular-nums" aria-live="polite">
-              {remaining.calories >= 0 ? (
-                <>
-                  Te quedan <strong className="text-cream">{remaining.calories.toLocaleString('es-AR')} kcal</strong>
-                  {remaining.protein > 0 ? (
-                    <>
-                      {' '}
-                      y <strong className="text-cream">{remaining.protein} g</strong> de proteína
-                    </>
-                  ) : null}
-                </>
-              ) : (
-                <>Te pasaste {(-remaining.calories).toLocaleString('es-AR')} kcal</>
-              )}
-            </p>
-          )}
-          {yesterdayStages.slice(0, 2).map((s) => (
-            <button key={s.id} type="button" className="chip chip-off min-h-[44px] text-sm" onClick={() => repeatStage(s.id)}>
-              🔁 {s.label} de ayer
-            </button>
-          ))}
-        </div>
-      )}
+      </div>
+    </section>
       <DayLogPreviewSheet
         parse={preview}
         foods={foods}
@@ -231,7 +190,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
         }}
       />
       {undo && (
-        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
+        <div className="fixed inset-x-0 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
           <div className="flex items-center gap-3 rounded-full bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-backdrop/15">
             <span>Guardado en tu día</span>
             <button
@@ -249,7 +208,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
           </div>
         </div>
       )}
-    </section>
+    </>
   );
 }
 

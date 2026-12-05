@@ -228,18 +228,33 @@ export function SafetyCheckCard({ plan, today, fluidsMl }: { plan: NutritionistP
     else rec.start();
   };
   return (
-    <section className="card space-y-3 p-4" aria-label="¿Puede comer esto?">
+    <section className="card space-y-3 py-4" aria-label="¿Puede comer esto?">
       <h2 className="text-base font-bold text-cream">¿Puede comer esto? 🚦</h2>
-      <label className="relative block">
-        <span className="sr-only">Alimento, comida o frase</span>
-        <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-creamMuted" />
-        <input className="field pl-10" type="search" enterKeyHint="search" placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"' value={query} onChange={(e) => setQuery(e.target.value)} />
-      </label>
-      {(canListen() || audioRecordingSupported()) && (
-        <button type="button" disabled={hearing} className={`${listening ? 'btn-secondary border-avoid-ink/25' : 'btn-secondary'} min-h-[52px] w-full text-base`} onClick={micTap}>
-          {listening ? '⏹️ Listo, ya pregunté' : hearing ? '✨ Entendiendo lo que dijiste…' : '🎙️ Preguntar hablando'}
-        </button>
-      )}
+      <div className="flex items-center gap-2">
+        <label className="relative block min-w-0 flex-1">
+          <span className="sr-only">Alimento, comida o frase</span>
+          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-creamMuted" />
+          <input
+            className="block min-h-[52px] w-full rounded-full border-0 bg-surface pl-11 pr-4 text-base text-cream outline-none transition placeholder:text-creamMuted focus:ring-2 focus:ring-golden/40"
+            type="search"
+            enterKeyHint="search"
+            placeholder='Ej: "dos tomates a la mañana" o "arroz con pollo"'
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        {(canListen() || audioRecordingSupported()) && (
+          <button
+            type="button"
+            disabled={hearing}
+            aria-label={listening ? 'Listo, ya pregunté' : hearing ? 'Entendiendo lo que dijiste' : 'Preguntar hablando'}
+            className={`press flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full text-xl ${listening ? 'bg-avoid text-avoid-ink' : 'bg-surface text-cream'}`}
+            onClick={micTap}
+          >
+            <span aria-hidden>{listening ? '⏹️' : hearing ? '✨' : '🎙️'}</span>
+          </button>
+        )}
+      </div>
       {recorder.recording && (
         <div className="flex items-center gap-2" role="status" aria-live="polite">
           <p className="min-w-0 flex-1 text-lg font-bold text-avoid-ink tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>

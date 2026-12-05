@@ -70,7 +70,7 @@ export function BalancePanel({ plan, date }: { plan: NutritionistPlan; date: str
   if (!ready) return null;
   const st = DAY_STYLE[shown.status];
   return (
-    <section className="card space-y-3 p-4" aria-label="Balance clínico del día" data-balance={shown.status}>
+    <section className="card space-y-3 py-4" aria-label="Balance clínico del día" data-balance={shown.status}>
       <h2 className="text-base font-bold text-cream">Balance clínico del día ⚖️</h2>
       <div className="grid grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="Qué sumar">
         {(
@@ -295,15 +295,28 @@ export function VoiceBar({ plan, date }: { plan: NutritionistPlan; date: string 
     <>
       <div className="voice-bar-spacer" aria-hidden="true" />
       <div ref={bar} className="voice-bar" role="region" aria-label="Contar lo que comió o preguntar">
-        <div className="mx-auto flex max-w-md gap-2 px-3">
-          {mic && (
-            <button type="button" className="btn-primary min-h-[56px] min-w-0 flex-[7] whitespace-normal px-2 text-base font-bold leading-tight" onClick={() => setMode('voz')}>
-              🎙️ Hablar (comí o pregunto)
+        <div className="mx-auto max-w-md px-4">
+          <div className="voice-dock-pill flex items-center gap-1.5 p-1.5">
+            <button
+              type="button"
+              aria-label={mic ? 'Escribir: contame qué comió o tomó' : undefined}
+              className="press flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-full px-3 text-left text-base text-creamMuted"
+              onClick={() => setMode('texto')}
+            >
+              <span aria-hidden>⌨️</span>
+              <span className="truncate">{mic ? 'Contame qué comió o tomó…' : 'Escribir lo que comí o pregunto'}</span>
             </button>
-          )}
-          <button type="button" className={`${mic ? 'btn-secondary flex-[3]' : 'btn-primary flex-1'} min-h-[56px] min-w-0 whitespace-normal px-2 text-base font-bold leading-tight`} onClick={() => setMode('texto')}>
-            {mic ? '⌨️ Escribir' : '⌨️ Escribir lo que comí o pregunto'}
-          </button>
+            {mic && (
+              <button
+                type="button"
+                aria-label="Hablar (comí o pregunto)"
+                className="press flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full bg-golden text-2xl text-ink"
+                onClick={() => setMode('voz')}
+              >
+                <span aria-hidden>🎙️</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {mode && <VoiceLogSheet plan={plan} date={date} voice={mode === 'voz'} onClose={() => setMode(null)} />}
