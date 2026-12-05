@@ -23,8 +23,9 @@ export function buildAdherence(entries: { date: string; calories: number }[], to
   });
 }
 
-// Validado (dataviz/validate_palette.js, modo oscuro sobre #262626): dorado vs. #EA580C ΔE CVD 16,6 y contraste ≥ 3:1.
-const COLORS: Record<Status, string> = { ok: '#F5B700', off: '#EA580C', empty: '#4A4A4A' };
+// Sobre fondo claro: ámbar del modo (≥ 3:1) para lo que está en la meta y rojo ladrillo para lo que no (se distinguen también
+// en daltonismo por luminosidad); sin registro, gris cálido tenue.
+const COLORS: Record<Status, string> = { ok: 'rgb(var(--c-chart))', off: 'rgb(var(--c-avoid-ink))', empty: 'rgb(var(--c-muted) / 0.3)' };
 const LABELS: Record<Status, string> = { ok: 'Dentro de ±10 %', off: 'Fuera de la meta', empty: 'Sin registro' };
 
 const dayLabel = (key: string, long = false) => {
@@ -56,7 +57,7 @@ export function AdherenceChart({ targetCalories }: { targetCalories: number }) {
   return (
     <section className="card relative space-y-3 overflow-hidden p-4" aria-label="Adherencia calórica">
       <div className="flex items-center gap-2">
-        <BarChart3 size={20} className="shrink-0 text-golden" />
+        <BarChart3 size={20} className="shrink-0 text-accent" />
         <h2 className="min-w-0 flex-1 text-base font-bold text-cream">Adherencia calórica</h2>
         <div className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-charcoal p-1" role="radiogroup" aria-label="Período">
           {([7, 30] as const).map((r) => (
@@ -69,7 +70,7 @@ export function AdherenceChart({ targetCalories }: { targetCalories: number }) {
                 setRange(r);
                 setSelected(null);
               }}
-              className={`min-h-[36px] rounded-lg px-2.5 text-xs font-bold ${range === r ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              className={`min-h-[36px] rounded-lg px-2.5 text-xs font-bold ${range === r ? 'bg-golden text-ink' : 'text-creamMuted'}`}
             >
               {r} días
             </button>
@@ -84,7 +85,7 @@ export function AdherenceChart({ targetCalories }: { targetCalories: number }) {
       </p>
 
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full touch-manipulation" role="img" aria-label={`Calorías por día de los últimos ${range} días frente a la meta`}>
-        <line x1={0} x2={W} y1={H - bottom} y2={H - bottom} stroke="#333333" strokeWidth={1} />
+        <line x1={0} x2={W} y1={H - bottom} y2={H - bottom} style={{ stroke: 'var(--c-line)' }} strokeWidth={1} />
         {days.map((d, i) => {
           const x = i * slot + gap / 2;
           const h = d.status === 'empty' ? 3 : Math.max(3, H - bottom - y(d.calories));
@@ -96,19 +97,19 @@ export function AdherenceChart({ targetCalories }: { targetCalories: number }) {
               <rect x={i * slot} y={0} width={slot} height={H} fill="transparent" />
               <path
                 d={`M${x},${H - bottom} V${yTop + Math.min(4, h / 2)} Q${x},${yTop} ${x + Math.min(4, bw / 2)},${yTop} H${x + bw - Math.min(4, bw / 2)} Q${x + bw},${yTop} ${x + bw},${yTop + Math.min(4, h / 2)} V${H - bottom} Z`}
-                fill={COLORS[d.status]}
+                style={{ fill: COLORS[d.status] }}
                 opacity={selected && !active ? 0.45 : 1}
               />
               {(range === 7 || i % 5 === 4) && (
-                <text x={x + bw / 2} y={H - 4} fontSize="9" fill="#D6CEB8" textAnchor="middle">
+                <text x={x + bw / 2} y={H - 4} fontSize="9" style={{ fill: 'rgb(var(--c-muted))' }} textAnchor="middle">
                   {dayLabel(d.date)}
                 </text>
               )}
             </g>
           );
         })}
-        <line x1={0} x2={W} y1={y(targetCalories)} y2={y(targetCalories)} stroke="#FFF8E6" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.8} />
-        <text x={W - 2} y={y(targetCalories) - 4} fontSize="9" fill="#FFF8E6" textAnchor="end">
+        <line x1={0} x2={W} y1={y(targetCalories)} y2={y(targetCalories)} style={{ stroke: 'rgb(var(--c-text))' }} strokeWidth={1.5} strokeDasharray="5 4" opacity={0.8} />
+        <text x={W - 2} y={y(targetCalories) - 4} fontSize="9" style={{ fill: 'rgb(var(--c-text))' }} textAnchor="end">
           Meta {targetCalories}
         </text>
       </svg>

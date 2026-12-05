@@ -19,7 +19,7 @@ function SupplementItemCard({ s, sex, onEdit }: { s: Supplement; sex: 'M' | 'F';
   const [expanded, setExpanded] = useState(false);
   const m = s.macrosPerServing;
   return (
-    <li className={`rounded-2xl border border-line bg-surface p-3 ${s.active ? '' : 'opacity-60'}`}>
+    <li className={`rounded-2xl bg-surface p-3 ${s.active ? '' : 'opacity-60'}`}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold text-cream">{s.name}</p>
@@ -36,7 +36,7 @@ function SupplementItemCard({ s, sex, onEdit }: { s: Supplement; sex: 'M' | 'F';
       {!!s.benefitsSummary?.length && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {s.benefitsSummary.map((t) => (
-            <span key={t} className="rounded-full border border-golden/40 px-2 py-0.5 text-[11px] font-semibold text-golden">
+            <span key={t} className="rounded-full border border-golden/40 px-2 py-0.5 text-[11px] font-semibold text-accent">
               {t}
             </span>
           ))}
@@ -45,14 +45,14 @@ function SupplementItemCard({ s, sex, onEdit }: { s: Supplement; sex: 'M' | 'F';
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4">
         <label className="flex min-h-[44px] items-center gap-2 text-sm text-creamMuted">
-          <input type="checkbox" className="h-5 w-5 accent-[#F5B700]" checked={s.active} onChange={(e) => db.supplements.update(s.id!, { active: e.target.checked })} />
+          <input type="checkbox" className="h-5 w-5 accent-golden" checked={s.active} onChange={(e) => db.supplements.update(s.id!, { active: e.target.checked })} />
           Activo
         </label>
         {m && (
           <label className="flex min-h-[44px] items-center gap-2 text-sm text-creamMuted">
             <input
               type="checkbox"
-              className="h-5 w-5 accent-[#F5B700]"
+              className="h-5 w-5 accent-golden"
               checked={!!s.addMacrosToDiary}
               onChange={(e) => db.supplements.update(s.id!, { addMacrosToDiary: e.target.checked })}
             />
@@ -67,7 +67,7 @@ function SupplementItemCard({ s, sex, onEdit }: { s: Supplement; sex: 'M' | 'F';
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
-            className="flex min-h-[40px] w-full items-center justify-between text-sm font-semibold text-golden"
+            className="flex min-h-[40px] w-full items-center justify-between text-sm font-semibold text-accent"
           >
             ¿Qué te aporta?
             <ChevronDown size={18} className={`transition ${expanded ? 'rotate-180' : ''}`} />

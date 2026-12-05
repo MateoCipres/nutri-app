@@ -130,10 +130,10 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
   };
 
   return (
-    <section className="card space-y-3 p-3" aria-label="Contame tu día">
+    <section className="card card-action space-y-3 p-4" aria-label="Contame tu día">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-bold text-cream">Contame tu día</h2>
-        <button type="button" onClick={onOpenAssistant} className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-golden/70 px-3 text-sm font-bold text-golden">
+        <button type="button" onClick={onOpenAssistant} className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-golden/70 px-3 text-sm font-bold text-accent">
           <MessageCircle size={16} /> Preguntarle al Asistente
         </button>
       </div>
@@ -154,7 +154,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
           disabled={audioBusy}
           aria-label={recorder.recording ? 'Enviar audio' : speech.listening ? 'Dejar de escuchar' : 'Hablar'}
           aria-pressed={recorder.recording || speech.listening}
-          className={`flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl border ${recorder.recording || speech.listening ? 'animate-pulse border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-golden'}`}
+          className={`flex h-[52px] w-[52px] press shrink-0 items-center justify-center rounded-2xl ${recorder.recording || speech.listening ? 'animate-pulse bg-golden text-ink' : 'bg-surfaceHover text-accent'}`}
         >
           {recorder.recording ? <Send size={22} /> : speech.listening ? <MicOff size={22} /> : <Mic size={22} />}
         </button>
@@ -171,8 +171,8 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
       </div>
       {recorder.recording && (
         <div className="flex items-center gap-2" role="status" aria-live="polite">
-          <p className="min-w-0 flex-1 text-sm font-semibold text-golden tabular-nums">
-            <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[#DC2626] align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
+          <p className="min-w-0 flex-1 text-sm font-semibold text-accent tabular-nums">
+            <span className="mr-1 inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-avoid-ink align-middle" aria-hidden /> Grabando… {mmss(recorder.elapsed)} · tocá para enviar
           </p>
           <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-line text-lg font-bold text-creamMuted">
             ✕
@@ -180,17 +180,17 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
         </div>
       )}
       {audioBusy && (
-        <p className="text-sm font-semibold text-golden" role="status">
+        <p className="text-sm font-semibold text-accent" role="status">
           ✨ Entendiendo lo que dijiste…
         </p>
       )}
-      {speech.listening && <p className="text-sm font-semibold text-golden" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
+      {speech.listening && <p className="text-sm font-semibold text-accent" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
       {alarm && (
-        <p role="alert" data-testid="alarm-reply" className="rounded-xl border-2 border-red-400 bg-red-500/15 px-3 py-2 text-base font-bold text-cream">
+        <p role="alert" data-testid="alarm-reply" className="rounded-xl bg-avoid px-3 py-2 text-base font-bold text-cream">
           {alarm}
         </p>
       )}
-      {(speech.error || recorder.error || notice) && <p className="text-sm text-[#D97706]">{speech.error ?? recorder.error ?? notice}</p>}
+      {(speech.error || recorder.error || notice) && <p className="text-sm text-caution-ink">{speech.error ?? recorder.error ?? notice}</p>}
       {(remaining || yesterdayStages.length > 0) && (
         <div className="flex flex-wrap items-center gap-2">
           {remaining && (
@@ -232,11 +232,11 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, remaining,
       />
       {undo && (
         <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
-          <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
+          <div className="flex items-center gap-3 rounded-full bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-backdrop/15">
             <span>Guardado en tu día</span>
             <button
               type="button"
-              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
+              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-ink"
               onClick={async () => {
                 const u = undo;
                 setUndo(null);
@@ -323,7 +323,7 @@ function UnknownRow({ raw, open, foods, onOpen, onPick, onRemove }: { raw: strin
     return [...mine, ...cat].slice(0, 8);
   }, [open, q, foods]);
   return (
-    <div className="space-y-2 rounded-xl border border-[#D97706]/70 bg-surfaceHover px-3 py-2">
+    <div className="space-y-2 rounded-xl border border-caution-ink/25 bg-surfaceHover px-3 py-2">
       <div className="flex min-h-[44px] items-center gap-2">
         <p className="min-w-0 flex-1 break-words font-semibold text-cream">
           ⚠️ No reconocido: “{raw.length > 60 ? `${raw.slice(0, 60)}…` : raw}”
@@ -339,7 +339,7 @@ function UnknownRow({ raw, open, foods, onOpen, onPick, onRemove }: { raw: strin
           <ul className="space-y-1" aria-label="Resultados">
             {results.map((f) => (
               <li key={`${f.id ?? 'c'}-${f.name}`}>
-                <button type="button" className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-line px-3 text-left" onClick={() => onPick(f)}>
+                <button type="button" className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl bg-surface px-3 text-left" onClick={() => onPick(f)}>
                   <span className="min-w-0 break-words font-semibold text-cream">{f.name}</span>
                   <span className="shrink-0 text-xs text-creamMuted tabular-nums">{f.calories} kcal/{f.baseAmount} {f.unitType}</span>
                 </button>
@@ -356,7 +356,7 @@ function UnknownRow({ raw, open, foods, onOpen, onPick, onRemove }: { raw: strin
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-bold uppercase tracking-wide text-golden">{title}</h3>
+      <h3 className="text-sm font-bold uppercase tracking-wide text-accent">{title}</h3>
       {children}
     </section>
   );
@@ -364,12 +364,12 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const Row = ({ children, below }: { children: ReactNode; below?: ReactNode }) =>
   below ? (
-    <div className="rounded-xl border border-line bg-surfaceHover px-3 py-1.5">
+    <div className="rounded-xl bg-surfaceHover px-3 py-1.5">
       <div className="flex min-h-[52px] items-center gap-2">{children}</div>
       {below}
     </div>
   ) : (
-    <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line bg-surfaceHover px-3 py-1.5">{children}</div>
+    <div className="flex min-h-[52px] items-center gap-2 rounded-xl bg-surfaceHover px-3 py-1.5">{children}</div>
   );
 
 export function DayLogPreviewSheet({
@@ -636,7 +636,7 @@ export function DayLogPreviewSheet({
             </Row>
           </Section>
         )}
-        {p.unknown.length > 0 && <p className="text-sm text-[#D97706]">No reconocí: {p.unknown.map(shortUnknown).join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
+        {p.unknown.length > 0 && <p className="text-sm text-caution-ink">No reconocí: {p.unknown.map(shortUnknown).join(', ')}. Si era una comida, cargala desde su momento del día.</p>}
         {unresolved > 0 && <p className="text-sm text-creamMuted">Lo marcado con ⚠️ no se guarda hasta que elijas el alimento.</p>}
         {p.engine === 'ia' && <p className="text-xs text-creamMuted">Calorías, macros y minerales salen de tu base de alimentos.</p>}
         {empty && <p className="text-sm text-creamMuted">No queda nada para guardar.</p>}

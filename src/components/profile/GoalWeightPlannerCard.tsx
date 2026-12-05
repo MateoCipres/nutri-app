@@ -33,10 +33,10 @@ function ProjectionRow({ title, subtitle, p }: { title: string; subtitle: string
       {!p ? (
         <p className="mt-1 text-sm text-creamMuted">Cargá comidas al menos 3 de los últimos 7 días para calcular tu ritmo real.</p>
       ) : p.status === 'reached' ? (
-        <p className="mt-1 text-sm font-semibold text-golden">Ya estás en tu peso objetivo.</p>
+        <p className="mt-1 text-sm font-semibold text-accent">Ya estás en tu peso objetivo.</p>
       ) : p.status === 'on_track' ? (
         <>
-          <p className="mt-1 text-xl font-extrabold text-golden tabular-nums">
+          <p className="mt-1 text-xl font-extrabold text-accent tabular-nums">
             {p.days} días <span className="text-sm font-semibold text-cream">· {num(p.weeks!)} semanas · {num(p.months!)} meses</span>
           </p>
           <p className="text-sm text-cream">
@@ -49,7 +49,7 @@ function ProjectionRow({ title, subtitle, p }: { title: string; subtitle: string
           </p>
         </>
       ) : (
-        <p className="mt-1 text-sm text-[#D97706]">
+        <p className="mt-1 text-sm text-caution-ink">
           {p.status === 'no_delta'
             ? `Con un balance de ${p.dailyDelta} kcal/día tu peso se mantiene: no te acercás al objetivo.`
             : `Con ${p.dailyDelta > 0 ? '+' : ''}${p.dailyDelta} kcal/día vas en sentido contrario al objetivo.`}
@@ -100,14 +100,14 @@ export function GoalWeightPlannerCard({ profile, goals, goalData }: { profile: U
     <section className="card space-y-4 p-4" aria-label="Peso objetivo">
       <div>
         <h2 className="flex items-center gap-2 text-lg font-bold text-cream">
-          <Scale size={20} className="text-golden" /> Peso objetivo
+          <Scale size={20} className="text-accent" /> Peso objetivo
         </h2>
         <p className="text-sm text-creamMuted tabular-nums">
           Peso actual {kg(current)} · {profile.heightCm} cm
           {target != null && (
             <>
               {' '}
-              · Objetivo <span className="font-semibold text-golden">{kg(target)}</span>
+              · Objetivo <span className="font-semibold text-accent">{kg(target)}</span>
             </>
           )}
         </p>
@@ -133,7 +133,7 @@ export function GoalWeightPlannerCard({ profile, goals, goalData }: { profile: U
             <li key={r.id} className={`rounded-2xl border p-3 ${active ? 'border-golden bg-golden/10' : 'border-line bg-surface'}`}>
               <div className="flex items-baseline justify-between gap-2">
                 <p className="font-semibold text-cream">{r.label}</p>
-                <p className="shrink-0 font-bold text-golden tabular-nums">
+                <p className="shrink-0 font-bold text-accent tabular-nums">
                   {num(r.min)}–{kg(r.max)}
                 </p>
               </div>
@@ -160,7 +160,7 @@ export function GoalWeightPlannerCard({ profile, goals, goalData }: { profile: U
         </button>
       </div>
       {saved && (
-        <p className="text-sm text-golden" role="status">
+        <p className="text-sm text-accent" role="status">
           {saved}
         </p>
       )}
@@ -179,8 +179,8 @@ export function GoalWeightPlannerCard({ profile, goals, goalData }: { profile: U
             p={real}
           />
           {rateWarning && (
-            <p className="flex gap-2 rounded-xl border border-[#D97706]/60 p-3 text-sm text-cream">
-              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[#D97706]" /> {rateWarning}
+            <p className="flex gap-2 rounded-xl bg-caution p-3 text-sm text-cream">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-caution-ink" /> {rateWarning}
             </p>
           )}
           <p className="text-xs leading-snug text-creamMuted">
@@ -195,7 +195,7 @@ export function GoalWeightPlannerCard({ profile, goals, goalData }: { profile: U
           type="button"
           aria-expanded={sourcesOpen}
           onClick={() => setSourcesOpen((v) => !v)}
-          className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-golden"
+          className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-accent"
         >
           Fuentes y supuestos
           <ChevronDown size={18} className={`transition ${sourcesOpen ? 'rotate-180' : ''}`} />

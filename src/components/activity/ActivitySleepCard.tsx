@@ -72,14 +72,14 @@ export function ActivitySleepCard({ date, profile, weightKg, onToast }: Activity
       <div className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <p className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-cream">
-            <Footprints size={16} className="text-golden" /> Pasos de hoy
+            <Footprints size={16} className="text-accent" /> Pasos de hoy
           </p>
           <p className="text-sm tabular-nums text-creamMuted">
             <span className="font-bold text-cream">{formatThousands(steps)}</span> / {formatThousands(goal)}
           </p>
         </div>
         <div className="h-2.5 overflow-hidden rounded-full bg-surfaceHover" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Pasos hacia la meta">
-          <div className="h-full rounded-full bg-golden transition-[width]" style={{ width: `${pct}%` }} />
+          <div className="kc-bar h-full w-full rounded-full bg-golden" style={{ transform: `scaleX(${pct / 100})` }} />
         </div>
         {steps > 0 && (
           <p className="text-xs leading-snug text-creamMuted tabular-nums">
@@ -114,7 +114,7 @@ export function ActivitySleepCard({ date, profile, weightKg, onToast }: Activity
       <div className="space-y-2 border-t border-line pt-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <p className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-cream">
-            <Moon size={16} className="text-golden" /> Sueño de anoche
+            <Moon size={16} className="text-accent" /> Sueño de anoche
           </p>
           <p className="text-sm tabular-nums text-creamMuted">
             {sleep != null ? <span className="font-bold text-cream">{formatSleep(sleep)}</span> : 'Sin cargar'} · meta {String(sleepGoal).replace('.', ',')} h
@@ -249,7 +249,7 @@ function WatchScanSheet({ open, date, onClose, onSaved }: { open: boolean; date:
         )}
         {step === 'loading' && (
           <p className="flex items-center justify-center gap-2 py-8 text-cream" role="status">
-            <Loader2 size={20} className="animate-spin text-golden" /> Leyendo la pantalla…
+            <Loader2 size={20} className="animate-spin text-accent" /> Leyendo la pantalla…
           </p>
         )}
         {step === 'confirm' && (

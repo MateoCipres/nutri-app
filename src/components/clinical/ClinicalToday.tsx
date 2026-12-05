@@ -62,7 +62,7 @@ export function ClinicalToday({ plan, onLoadPlan, onManageMeds, onReceivePlan, t
         ) : (
           <section className="card space-y-3 p-4">
             <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-              <ClipboardList size={20} className="text-golden" /> Tu plan del día
+              <ClipboardList size={20} className="text-accent" /> Tu plan del día
             </h2>
             <p className="text-sm text-creamMuted">Cargá la indicación de tu médico o nutricionista y KCALA arma cada día un menú con esos gramos exactos.</p>
             <button type="button" className="btn-primary w-full" onClick={onLoadPlan}>
@@ -106,8 +106,8 @@ function NowCard({ plan, date }: { plan: NutritionistPlan | null; date: string }
   const nextMed = med.items.find((i) => i.status === 'pendiente' && !i.late);
   if (!lateMed && !dish && !nextMed && !med.items.length && !plan) return null;
   return (
-    <section className="card border-2 border-golden/70 p-4" aria-label="Lo que toca ahora">
-      <h2 className="text-lg font-extrabold text-golden">Lo que toca ahora</h2>
+    <section className="card card-action !bg-golden/15 p-4" aria-label="Lo que toca ahora">
+      <h2 className="text-lg font-extrabold text-accent">Lo que toca ahora</h2>
       {lateMed ? (
         <>
           <p className="mt-1 break-words text-xl font-bold text-cream">
@@ -212,7 +212,7 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
       <button type="button" className="btn-secondary mt-2 min-h-[52px] w-full" onClick={() => setAdding({})}>
         <Plus size={18} /> Agregar alimento / comida libre
       </button>
-      <ul className="mt-3 space-y-3">
+      <ul className="kc-enter mt-2 divide-y divide-line">
         {day.dishes.map((d) => (
           <DishCard
             key={d.mealId}
@@ -279,14 +279,14 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
           />
         ))}
         {extras.some((e) => e.mealId === EXTRA_MEAL.id) && (
-          <li className="rounded-2xl border border-line p-3" data-meal="extra">
-            <p className="text-xs font-bold uppercase tracking-wide text-golden">Extra (fuera de las comidas)</p>
+          <li className="py-4" data-meal="extra">
+            <p className="text-xs font-bold uppercase tracking-wide text-accent">Extra (fuera de las comidas)</p>
             <ExtrasList extras={extras.filter((e) => e.mealId === EXTRA_MEAL.id)} />
           </li>
         )}
       </ul>
       {canAddSnack && (
-        <button type="button" className="mt-3 min-h-[44px] text-sm font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => void setPlanSnack(plan.id!, true)}>
+        <button type="button" className="mt-3 min-h-[44px] text-sm font-semibold text-accent underline decoration-dotted underline-offset-4" onClick={() => void setPlanSnack(plan.id!, true)}>
           + Sumar colación de media mañana
         </button>
       )}
@@ -325,8 +325,8 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
   const skipped = !!dish.skipped;
   const shortLabel = dish.mealLabel.replace(/\s*\(.*\)/, '');
   return (
-    <li className={`rounded-2xl border p-3 ${done ? 'border-golden/40 bg-golden/5' : 'border-line'}`} data-meal={dish.mealId}>
-      <p className="text-xs font-bold uppercase tracking-wide text-golden">
+    <li className={`py-4 transition-colors duration-300 ease-soft ${done ? '-mx-3 rounded-2xl bg-golden/10 px-3' : ''}`} data-meal={dish.mealId}>
+      <p className="text-xs font-bold uppercase tracking-wide text-accent">
         {dish.mealLabel}
         {dish.time && <span className="font-semibold text-creamMuted"> · {dish.time}</span>}
         {dish.optional && <span className="font-semibold normal-case text-creamMuted"> · opcional</span>}
@@ -334,7 +334,7 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
       {skipped ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <p className="flex-1 text-sm text-creamMuted">Hoy no hiciste colación (no cuenta para tu cumplimiento).</p>
-          <button type="button" disabled={busy} className="min-h-[44px] text-sm font-semibold text-golden" onClick={onSkip}>
+          <button type="button" disabled={busy} className="min-h-[44px] text-sm font-semibold text-accent" onClick={onSkip}>
             <Undo2 size={14} className="inline" /> deshacer
           </button>
         </div>
@@ -342,7 +342,7 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
         <>
           <p className={`mt-0.5 font-bold ${done ? 'text-creamMuted line-through decoration-1' : 'text-cream'}`}>
             {dish.name}
-            {dish.custom && <span className="ml-1 text-xs font-semibold text-golden">· armada por vos</span>}
+            {dish.custom && <span className="ml-1 text-xs font-semibold text-accent">· armada por vos</span>}
           </p>
           {dish.items.length > 0 ? (
             <>
@@ -357,14 +357,14 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
               type="button"
               disabled={busy}
               onClick={onRepeat.run}
-              className="mt-2 inline-flex min-h-[44px] items-center rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
+              className="mt-2 inline-flex min-h-[44px] items-center press rounded-xl bg-golden/15 px-3 text-sm font-bold text-accent disabled:opacity-50"
             >
               {onRepeat.label}
             </button>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             {done ? (
-              <button type="button" disabled={busy} className="col-span-2 inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-golden" onClick={onEat}>
+              <button type="button" disabled={busy} className="col-span-2 inline-flex min-h-[48px] items-center gap-1.5 text-sm font-semibold text-accent" onClick={onEat}>
                 <Check size={18} /> Comido a las {dish.eatenAt} · <Undo2 size={14} /> deshacer
               </button>
             ) : (
@@ -422,7 +422,7 @@ function SubstitutableIngredients({ plan, date, dish }: { plan: NutritionistPlan
             <div className="flex justify-between gap-2 tabular-nums">
               <span className="min-w-0 break-words">
                 {i.food}
-                {i.substitutedFrom && <span className="text-xs text-golden"> (equivalente de {i.substitutedFrom.food})</span>}
+                {i.substitutedFrom && <span className="text-xs text-accent"> (equivalente de {i.substitutedFrom.food})</span>}
               </span>
               <span className="max-w-[50%] shrink-0 text-right font-semibold text-cream">{amount(i, plan.proteinPortion)}</span>
             </div>
@@ -430,7 +430,7 @@ function SubstitutableIngredients({ plan, date, dish }: { plan: NutritionistPlan
               <button
                 type="button"
                 aria-expanded={open === k}
-                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-golden"
+                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-accent"
                 onClick={() => setOpen(open === k ? null : k)}
               >
                 <ArrowLeftRight size={14} /> Cambiar por equivalente del médico
@@ -502,14 +502,14 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
     const id = await db.waterLogs.add({ date, time: currentTimeHHmm(), ml: n, kind: k });
     offer(`Sumaste ${name} (${n} ml).`, () => db.waterLogs.delete(id));
   };
-  const bar = reached ? 'bg-emerald-400' : level === 'tope' ? 'bg-red-500' : level === 'cerca' ? 'bg-[#D97706]' : 'bg-golden';
+  const bar = reached ? 'bg-safe-ink' : level === 'tope' ? 'bg-avoid-ink' : level === 'cerca' ? 'bg-caution-ink' : 'bg-golden';
   return (
     <section className="card space-y-3 p-4" aria-label="Líquidos del día" data-fluid-type={goal?.type ?? 'none'}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <h2 className="flex items-center gap-1.5 text-base font-bold text-cream">
-          <Droplet size={18} className="text-golden" /> Líquidos del día
+          <Droplet size={18} className="text-accent" /> Líquidos del día
         </h2>
-        <span className={`text-sm tabular-nums ${level === 'ok' ? 'text-creamMuted' : 'font-bold text-amber-300'}`}>
+        <span className={`text-sm tabular-nums ${level === 'ok' ? 'text-creamMuted' : 'font-bold text-caution-ink'}`}>
           {goal ? `${ml} / ${target} ml ${isMin ? 'mínimo' : 'máx.'}` : `${ml} ml hoy`}
         </span>
       </div>
@@ -522,7 +522,7 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
         <p className="text-xs text-creamMuted">Tu plan no tiene un tope de líquidos escrito. Anotalos igual para que el médico los vea.</p>
       ) : isMin ? (
         reached ? (
-          <p role="status" className="rounded-xl border border-emerald-400 bg-emerald-500/15 px-3 py-2 text-sm font-bold text-cream">
+          <p role="status" className="rounded-xl bg-safe px-3 py-2 text-sm font-bold text-cream">
             ✅ Llegaste a tu mínimo de líquidos del día ({target} ml), como indicó tu médico.
           </p>
         ) : (
@@ -531,11 +531,11 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
           </p>
         )
       ) : level === 'tope' ? (
-        <p role="alert" className="rounded-xl border border-red-400 bg-red-500/15 px-3 py-2 text-sm font-bold text-cream">
+        <p role="alert" className="rounded-xl bg-avoid px-3 py-2 text-sm font-bold text-cream">
           🚫 Llegaste al tope de líquidos que indicó tu profesional{ml > target ? ` (te pasaste ${ml - target} ml)` : ''}. No tomes más hoy sin consultarlo.
         </p>
       ) : level === 'cerca' ? (
-        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-400/15 px-3 py-2 text-sm font-bold text-cream">
+        <p role="alert" className="rounded-xl bg-caution px-3 py-2 text-sm font-bold text-cream">
           ⚠️ Estás cerca del tope: te quedan {target - ml} ml para todo el día.
         </p>
       ) : (
@@ -563,7 +563,7 @@ function LimitsCard({ plan, date }: { plan: NutritionistPlan; date: string }) {
             ↩️ Deshacer último ({last.ml} ml)
           </button>
         )}
-        <button type="button" aria-expanded={other} className="min-h-[52px] text-base font-semibold text-golden underline decoration-dotted underline-offset-4" onClick={() => setOther((o) => !o)}>
+        <button type="button" aria-expanded={other} className="min-h-[52px] text-base font-semibold text-accent underline decoration-dotted underline-offset-4" onClick={() => setOther((o) => !o)}>
           Otra bebida o cantidad
         </button>
       </div>
@@ -622,7 +622,7 @@ function WellbeingCard({ date }: { date: string }) {
             aria-checked={log?.feeling === f.id}
             onClick={() => save(f.id)}
             className={`flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-xs font-bold leading-tight ${
-              log?.feeling === f.id ? 'border-golden bg-golden text-charcoal' : 'border-line bg-surfaceHover text-cream'
+              log?.feeling === f.id ? 'border-golden bg-golden text-ink' : 'border-line bg-surfaceHover text-cream'
             }`}
           >
             <span className="text-xl" aria-hidden>

@@ -52,7 +52,8 @@ export function computeWeeklyShareStats(p: {
   };
 }
 
-const C = { bg: '#1C1C1C', surface: '#262626', line: '#333333', gold: '#F5B700', cream: '#FFF8E6', muted: '#D6CEB8' };
+// Paleta del modo Normal (la imagen se comparte fuera de la app): marfil, arena, ámbar para acentos y texto espresso.
+const C = { bg: '#FCFBF7', surface: '#F4F0E4', line: 'rgba(31, 29, 24, 0.08)', gold: '#B45309', cream: '#1F1D18', muted: '#6E6859' };
 const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

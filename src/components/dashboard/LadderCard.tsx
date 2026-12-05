@@ -18,7 +18,7 @@ export function LadderCard({ ladder, today }: { ladder: LadderResult; today: str
     <>
       <section className="rounded-2xl border border-golden/50 bg-surface p-3" aria-label="Sistema Escalera">
         <p className="flex items-start gap-2 text-sm text-cream">
-          <TrendingUp size={18} className="mt-0.5 shrink-0 text-golden" />
+          <TrendingUp size={18} className="mt-0.5 shrink-0 text-accent" />
           <span>{ladder.pausedToday ? 'Sistema Escalera pausado hoy: tu meta es la de siempre.' : message}</span>
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -50,7 +50,7 @@ export function LadderCard({ ladder, today }: { ladder: LadderResult; today: str
             </thead>
             <tbody className="divide-y divide-line">
               {ladder.days.map((d) => (
-                <tr key={d.date} className={d.phase === 'hoy' ? 'text-golden' : 'text-cream'}>
+                <tr key={d.date} className={d.phase === 'hoy' ? 'text-accent' : 'text-cream'}>
                   <td className="py-2 capitalize">
                     {weekdayName(d.date).slice(0, 3)}
                     {d.phase === 'hoy' && ' · hoy'}

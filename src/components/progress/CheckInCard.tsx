@@ -17,7 +17,7 @@ export function CheckInCard({ goals }: { goals: GoalResult }) {
   if (done) {
     return (
       <section className="card flex items-start gap-3 p-4" aria-label="Check-in semanal">
-        <Check size={20} className="mt-0.5 shrink-0 text-golden" />
+        <Check size={20} className="mt-0.5 shrink-0 text-accent" />
         <p className="text-sm text-cream">{done}</p>
       </section>
     );
@@ -28,7 +28,7 @@ export function CheckInCard({ goals }: { goals: GoalResult }) {
     return (
       <section className="card space-y-1 p-4" aria-label="Check-in semanal">
         <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-          <ClipboardCheck size={20} className="text-golden" /> Check-in semanal
+          <ClipboardCheck size={20} className="text-accent" /> Check-in semanal
         </h2>
         <p className="text-sm text-creamMuted">
           Se habilita con {CHECKIN_MIN_DAYS} días con comidas y 2 pesajes en las últimas 2 semanas. Llevás {r.daysLogged} {r.daysLogged === 1 ? 'día' : 'días'} y {r.weighIns}{' '}
@@ -57,7 +57,7 @@ export function CheckInCard({ goals }: { goals: GoalResult }) {
   return (
     <section className="card space-y-3 border-golden/60 p-4" aria-label="Check-in semanal">
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <ClipboardCheck size={20} className="text-golden" /> Check-in semanal disponible 📊
+        <ClipboardCheck size={20} className="text-accent" /> Check-in semanal disponible 📊
       </h2>
       <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums">
         <div className="rounded-xl bg-surfaceHover px-3 py-2">

@@ -30,17 +30,17 @@ export function WeightTrendChart({ logs }: { logs: WeightLog[] }) {
     <div className="space-y-2">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full touch-manipulation rounded-xl bg-charcoal" role="img" aria-label="Pesajes diarios y peso de tendencia">
         {points.map((p, i) => (
-          <circle key={p.date} cx={x(i)} cy={y(p.weightKg)} r={selected === i ? 5 : 3.5} fill="#FFF8E6" opacity={selected === i ? 0.95 : 0.35} />
+          <circle key={p.date} cx={x(i)} cy={y(p.weightKg)} r={selected === i ? 5 : 3.5} style={{ fill: 'rgb(var(--c-text))' }} opacity={selected === i ? 0.95 : 0.35} />
         ))}
-        <polyline points={points.map((p, i) => `${x(i)},${y(p.trendKg)}`).join(' ')} fill="none" stroke="#F5B700" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        {selected != null && <line x1={x(selected)} x2={x(selected)} y1={pad / 2} y2={H - 14} stroke="#D6CEB8" strokeWidth={1} strokeDasharray="3 3" opacity={0.6} />}
-        <text x={x(points.length - 1)} y={y(last.trendKg) - 7} fontSize="10" fontWeight="700" fill="#FFF8E6" textAnchor="end">
+        <polyline points={points.map((p, i) => `${x(i)},${y(p.trendKg)}`).join(' ')} fill="none" style={{ stroke: 'rgb(var(--c-chart))' }} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        {selected != null && <line x1={x(selected)} x2={x(selected)} y1={pad / 2} y2={H - 14} style={{ stroke: 'rgb(var(--c-muted))' }} strokeWidth={1} strokeDasharray="3 3" opacity={0.6} />}
+        <text x={x(points.length - 1)} y={y(last.trendKg) - 7} fontSize="10" fontWeight="700" style={{ fill: 'rgb(var(--c-text))' }} textAnchor="end">
           {kg(last.trendKg)} kg
         </text>
-        <text x={pad} y={H - 3} fontSize="10" fill="#D6CEB8">
+        <text x={pad} y={H - 3} fontSize="10" style={{ fill: 'rgb(var(--c-muted))' }}>
           {shortDate(points[0].date)}
         </text>
-        <text x={W - pad} y={H - 3} fontSize="10" fill="#D6CEB8" textAnchor="end">
+        <text x={W - pad} y={H - 3} fontSize="10" style={{ fill: 'rgb(var(--c-muted))' }} textAnchor="end">
           {shortDate(last.date)}
         </text>
         {/* Zonas de toque por pesaje */}

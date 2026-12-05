@@ -189,7 +189,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
                 setMode(m);
                 setError(null);
               }}
-              className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
             >
               {label}
             </button>
@@ -203,7 +203,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
               {apiKey ? 'Se analiza con Gemini.' : 'Se lee offline en tu celular (cargá tu API Key de Gemini en Perfil para más precisión).'}
             </p>
             {preview && (
-              <div className="overflow-hidden rounded-2xl border border-line">
+              <div className="overflow-hidden rounded-2xl bg-surface">
                 <img src={preview} alt="Foto de la etiqueta" className="max-h-56 w-full bg-charcoal object-contain" />
               </div>
             )}
@@ -228,7 +228,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
             <div id={READER_ID} className={`overflow-hidden rounded-2xl border border-line bg-charcoal ${cameraOn ? '' : 'hidden'}`} />
             {camera.status === 'starting' && (
               <p className="flex items-center gap-2 text-sm text-creamMuted" aria-live="polite">
-                <Loader2 size={16} className="animate-spin text-golden" /> Abriendo la cámara trasera…
+                <Loader2 size={16} className="animate-spin text-accent" /> Abriendo la cámara trasera…
               </p>
             )}
             {!busy && (
@@ -282,7 +282,7 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
 
         {busy && (
           <div className="flex min-h-[56px] items-center justify-center gap-2 rounded-2xl bg-surfaceHover px-3 text-cream" aria-live="polite">
-            <Loader2 size={20} className="animate-spin text-golden" />
+            <Loader2 size={20} className="animate-spin text-accent" />
             <span className="text-sm font-semibold">{progress || 'Procesando…'}</span>
           </div>
         )}
@@ -292,11 +292,11 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
         <input ref={barcodeFileRef} type="file" accept="image/*" className="hidden" onChange={handleBarcodeFile} />
 
         {error && (
-          <div role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+          <div role="alert" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
             <p>{error}</p>
             <button
               type="button"
-              className="mt-2 inline-flex min-h-[40px] items-center gap-1 font-bold text-golden"
+              className="mt-2 inline-flex min-h-[40px] items-center gap-1 font-bold text-accent"
               onClick={() => onExtracted(manualDraft, 'Completá los valores a mano.')}
             >
               <PencilLine size={16} /> Cargar manualmente

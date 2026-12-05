@@ -32,8 +32,8 @@ export function AutoBackupNotice() {
   if (!event && !done) return null;
   return (
     <div className="fixed inset-x-0 top-[calc(4.25rem+env(safe-area-inset-top))] z-[45] px-3" role="status" aria-live="polite">
-      <div className="mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-golden bg-surface p-2 pl-3 shadow-lg shadow-black/40">
-        <ShieldCheck size={20} className="shrink-0 text-golden" />
+      <div className="mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-golden bg-surface p-2 pl-3 shadow-lg shadow-backdrop/15">
+        <ShieldCheck size={20} className="shrink-0 text-accent" />
         {done ? (
           <p className="min-w-0 flex-1 text-sm font-semibold text-cream">{done}</p>
         ) : event?.kind === 'restored' ? (

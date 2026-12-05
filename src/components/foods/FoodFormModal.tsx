@@ -172,7 +172,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
       }
     >
       <div className="space-y-4">
-        {notice && <p className="rounded-xl border border-golden/40 bg-golden/10 px-3 py-2 text-sm text-cream">{notice}</p>}
+        {notice && <p className="rounded-xl bg-golden/15 px-3 py-2 text-sm text-cream">{notice}</p>}
         <p className="text-xs text-creamMuted">Origen: {SOURCE_LABEL[draft.source]}</p>
 
         <label className="block">
@@ -201,7 +201,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
                   type="button"
                   onClick={() => setUnitType(u)}
                   aria-pressed={unitType === u}
-                  className={`min-h-[40px] min-w-[48px] rounded-lg text-sm font-bold ${unitType === u ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                  className={`min-h-[40px] min-w-[48px] rounded-lg text-sm font-bold ${unitType === u ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                 >
                   {u}
                 </button>
@@ -264,7 +264,7 @@ export function FoodFormModal({ open, initial, notice, onClose, onSaved }: FoodF
         {draft.id != null && <ShareFoodButton food={draft} />}
 
         {error && (
-          <p role="alert" className="rounded-xl border border-line bg-surfaceHover px-3 py-2 text-sm text-cream">
+          <p role="alert" className="rounded-xl bg-surfaceHover px-3 py-2 text-sm text-cream">
             {error}
           </p>
         )}

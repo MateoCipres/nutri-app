@@ -45,10 +45,10 @@ export function useTodayItems(plan: NutritionistPlan, date: string) {
 
 const LEVEL_EMOJI: Record<RubroLevel, string> = { ok: '🟢', full: '🟠', over: '🔴', 'off-guide': '🟡' };
 const DAY_STYLE: Record<DayBalanceStatus, { emoji: string; box: string }> = {
-  dentro: { emoji: '🟢', box: 'border-emerald-400 bg-emerald-500/15' },
-  limite: { emoji: '🟠', box: 'border-orange-400 bg-orange-500/15' },
-  'fuera-guia': { emoji: '🟡', box: 'border-amber-300 bg-amber-400/15' },
-  exceso: { emoji: '🔴', box: 'border-red-400 bg-red-500/15' },
+  dentro: { emoji: '🟢', box: 'border-safe-ink/25 bg-safe' },
+  limite: { emoji: '🟠', box: 'border-warn-ink/25 bg-warn' },
+  'fuera-guia': { emoji: '🟡', box: 'border-caution-ink/25 bg-caution' },
+  exceso: { emoji: '🔴', box: 'border-avoid-ink/25 bg-avoid' },
 };
 
 // ---------------------------------------------------------------------------
@@ -79,19 +79,19 @@ export function BalancePanel({ plan, date }: { plan: NutritionistPlan; date: str
             ['comido', 'Lo que ya comí'],
           ] as const
         ).map(([v, label]) => (
-          <button key={v} type="button" role="radio" aria-checked={scope === v} className={`min-h-[52px] rounded-lg px-1 text-sm font-bold leading-tight ${scope === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`} onClick={() => setScope(v)}>
+          <button key={v} type="button" role="radio" aria-checked={scope === v} className={`min-h-[52px] rounded-lg px-1 text-sm font-bold leading-tight ${scope === v ? 'bg-golden text-ink' : 'text-creamMuted'}`} onClick={() => setScope(v)}>
             {label}
           </button>
         ))}
       </div>
-      <p role="status" className={`break-words rounded-xl border-2 px-3 py-2 text-base font-bold leading-snug text-cream ${st.box}`}>
+      <p role="status" className={`break-words rounded-2xl px-3 py-2 text-base font-bold leading-snug text-cream ${st.box}`}>
         {shown.status === 'exceso' ? '' : `${st.emoji} `}
         {shown.title}
       </p>
       {shown.rubros.length > 0 && (
         <ul className="space-y-2" aria-label="Por rubro">
           {shown.rubros.map((r) => (
-            <li key={r.id} data-rubro={r.id} data-level={r.level} className="break-words rounded-lg bg-black/20 px-3 py-2 text-sm text-cream">
+            <li key={r.id} data-rubro={r.id} data-level={r.level} className="break-words rounded-lg bg-backdrop/5 px-3 py-2 text-sm text-cream">
               <span className="font-bold">
                 {LEVEL_EMOJI[r.level]} {r.label}
               </span>{' '}
@@ -197,7 +197,7 @@ export function ClinicalAddSheet({ plan, date, initialMealId, onClose }: { plan:
               [false, 'Lo planifico'],
             ] as const
           ).map(([v, l]) => (
-            <button key={l} type="button" role="radio" aria-checked={eaten === v} className={`min-h-[52px] rounded-lg text-sm font-bold ${eaten === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`} onClick={() => setEaten(v)}>
+            <button key={l} type="button" role="radio" aria-checked={eaten === v} className={`min-h-[52px] rounded-lg text-sm font-bold ${eaten === v ? 'bg-golden text-ink' : 'text-creamMuted'}`} onClick={() => setEaten(v)}>
               {l}
             </button>
           ))}
@@ -214,7 +214,7 @@ export function ClinicalAddSheet({ plan, date, initialMealId, onClose }: { plan:
                 {projected.title}
               </p>
             )}
-            <button type="button" disabled={busy} className={`min-h-[56px] w-full text-lg ${st === 'prohibido' ? 'btn-secondary border-red-400' : 'btn-primary'}`} onClick={() => void add()}>
+            <button type="button" disabled={busy} className={`min-h-[56px] w-full text-lg ${st === 'prohibido' ? 'btn-secondary border-avoid-ink/25' : 'btn-primary'}`} onClick={() => void add()}>
               <Plus size={20} /> {label}
             </button>
           </>
@@ -231,7 +231,7 @@ export function ExtrasList({ extras }: { extras: ClinicalExtra[] }) {
   return (
     <ul className="mt-2 space-y-1" aria-label="Agregado por vos">
       {extras.map((e) => (
-        <li key={e.id} data-extra-status={e.status} className="flex items-center gap-2 rounded-lg bg-black/20 py-1 pl-2 text-sm text-cream">
+        <li key={e.id} data-extra-status={e.status} className="flex items-center gap-2 rounded-lg bg-backdrop/5 py-1 pl-2 text-sm text-cream">
           <span className="min-w-0 flex-1 break-words">
             {SAFETY_STYLE[e.status].emoji} {e.text}
             <span className="text-creamMuted"> · {e.planned ? 'planificado' : 'comido'}</span>
@@ -239,7 +239,7 @@ export function ExtrasList({ extras }: { extras: ClinicalExtra[] }) {
           {e.planned && (
             <button
               type="button"
-              className="min-h-[48px] shrink-0 px-2 text-sm font-bold text-golden"
+              className="min-h-[48px] shrink-0 px-2 text-sm font-bold text-accent"
               onClick={async () => {
                 await setExtraEaten(e.id!, true);
                 offer(`Marcaste "${e.text}" como comido.`, () => setExtraEaten(e.id!, false));
@@ -522,24 +522,24 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
           <div className="space-y-2">
             {recorder.recording ? (
               <div className="flex items-center gap-2" role="status" aria-live="polite">
-                <p className="min-w-0 flex-1 text-lg font-bold text-red-300 tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>
+                <p className="min-w-0 flex-1 text-lg font-bold text-avoid-ink tabular-nums">🔴 Grabando… {mmss(recorder.elapsed)} · hablá tranquila</p>
                 <button type="button" onClick={recorder.cancel} aria-label="Cancelar grabación" className="flex h-[52px] min-w-[52px] shrink-0 items-center justify-center rounded-full border border-line text-xl font-bold text-creamMuted">
                   ✕
                 </button>
               </div>
             ) : thinking && audioMode ? (
-              <p role="status" className="text-lg font-bold text-golden">
+              <p role="status" className="text-lg font-bold text-accent">
                 ✨ Entendiendo lo que dijiste…
               </p>
             ) : rec.listening ? (
-              <p role="status" className="text-lg font-bold text-red-300">
+              <p role="status" className="text-lg font-bold text-avoid-ink">
                 🔴 Escuchando... hablá tranquila
               </p>
             ) : (
               <p className="text-sm text-creamMuted">Podés decir: "Hoy desayunó té con galletitas, merendó una manzana y tomó el Losartán" o "¿Puede comer dos duraznos?".</p>
             )}
             {(rec.error || recorder.error || notice) && (
-              <p role="alert" className="text-sm font-semibold text-amber-200">
+              <p role="alert" className="text-sm font-semibold text-caution-ink">
                 {rec.error ?? recorder.error ?? notice}
               </p>
             )}
@@ -582,7 +582,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
         )}
 
         {health && (
-          <div role="alert" data-testid="health-reply" className={`space-y-2 rounded-xl border-2 px-3 py-3 text-base font-semibold text-cream ${health.light === 'rojo' ? 'border-red-400 bg-red-500/15' : 'border-amber-300 bg-amber-400/15'}`}>
+          <div role="alert" data-testid="health-reply" className={`space-y-2 rounded-2xl px-3 py-3 text-base font-semibold text-cream ${health.light === 'rojo' ? 'border-avoid-ink/25 bg-avoid' : 'border-caution-ink/25 bg-caution'}`}>
             <p className="break-words">{health.text}</p>
             {canSpeak() && (
               <button type="button" className="btn-secondary min-h-[52px] w-full" onClick={() => speak(health.text.replace(/^[🚨🔴🟡]\s*/u, ''))}>
@@ -595,7 +595,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
           <div className="space-y-2" data-testid="voice-answer">
             <PhraseResultView result={answer.result} />
             {answer.answers.map((a) => (
-              <div key={a.label} className="rounded-xl border border-line px-3 py-2 text-base text-cream">
+              <div key={a.label} className="rounded-xl bg-surface px-3 py-2 text-base text-cream">
                 <p className="font-bold">
                   {SAFETY_STYLE[a.status].emoji} {a.label}
                 </p>
@@ -636,7 +636,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                   const s = r?.status ?? 'no-figura';
                   const warn = r?.parts.flatMap((p) => p.extra.filter((x) => x.startsWith('⚠️'))) ?? [];
                   return (
-                    <div key={f.key} data-food-status={s} className={`rounded-xl border-2 px-3 py-2 ${SAFETY_STYLE[s].box}`}>
+                    <div key={f.key} data-food-status={s} className={`rounded-2xl px-3 py-2 ${SAFETY_STYLE[s].box}`}>
                       <div className="flex items-start gap-2">
                         <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
                           {SAFETY_STYLE[s].emoji} {f.text.charAt(0).toUpperCase() + f.text.slice(1)}
@@ -680,7 +680,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                 {log.liquids.map((l, i) => {
                   const v = liquidVerdicts[i] ?? { status: l.status, warning: '' };
                   return (
-                  <div key={l.key} data-liquid-status={v.status} className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 ${SAFETY_STYLE[v.status].box}`}>
+                  <div key={l.key} data-liquid-status={v.status} className={`flex items-center gap-2 rounded-2xl px-3 py-2 ${SAFETY_STYLE[v.status].box}`}>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-base font-bold text-cream">
                         {SAFETY_STYLE[v.status].emoji} {l.text} · {l.ml.toLocaleString('es-AR')} ml
@@ -699,7 +699,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
               <section aria-label="Medicamentos" className="space-y-2">
                 <h3 className="text-lg font-bold text-cream">💊 Medicamentos</h3>
                 {log.meds.map((m) => (
-                  <div key={m.key} className="flex items-center gap-2 rounded-xl border-2 border-emerald-400 bg-emerald-500/15 px-3 py-2">
+                  <div key={m.key} className="flex items-center gap-2 rounded-xl bg-safe px-3 py-2">
                     <p className="min-w-0 flex-1 break-words text-base font-bold text-cream">
                       ✅ {m.name} · toma de las {m.time}
                     </p>
@@ -744,7 +744,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
             {log.mood && (
               <section aria-label="Estado de ánimo / Síntomas" className="space-y-2">
                 <h3 className="text-lg font-bold text-cream">🧠 Estado de ánimo / Síntomas</h3>
-                <div className="flex items-center gap-2 rounded-xl border-2 border-line px-3 py-2">
+                <div className="flex items-center gap-2 rounded-2xl bg-surface px-3 py-2">
                   <div className="min-w-0 flex-1">
                     <p data-testid="mood-summary" className="break-words text-base font-bold text-cream">{moodSummary(log.mood)}</p>
                     {log.mood.energy && <p className="text-sm text-cream">Energía: {log.mood.energy}</p>}
@@ -757,7 +757,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
               </section>
             )}
             {log.notes.map((n) => (
-              <p key={n} className="text-sm font-semibold text-amber-200">
+              <p key={n} className="text-sm font-semibold text-caution-ink">
                 {n}
               </p>
             ))}
@@ -765,7 +765,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
               <p className="text-base text-cream">No entendí ninguna comida, bebida ni remedio. Probá decirlo de otra forma, por ejemplo: "almorcé pollo con arroz".</p>
             ) : (
               <>
-                {confirmRed && <p className="text-base font-bold text-red-300">🔴 Hay algo que tu médico indicó evitar. ¿Lo registramos igual?</p>}
+                {confirmRed && <p className="text-base font-bold text-avoid-ink">🔴 Hay algo que tu médico indicó evitar. ¿Lo registramos igual?</p>}
                 <button type="button" disabled={busy} className="btn-primary min-h-[56px] w-full text-lg" onClick={() => void saveAll()}>
                   {confirmRed ? 'Sí, registrar igual' : '✅ Guardar todo en mi día'}
                 </button>

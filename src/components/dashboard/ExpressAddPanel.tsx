@@ -256,7 +256,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       <p className="flex items-center gap-1.5 text-xs text-creamMuted">
         <Mic size={14} /> {apiKey ? 'Se interpreta con Gemini; si falla, offline con tu base y el catálogo.' : 'Se interpreta offline con tu base, tus combos y el catálogo KCALA.'}
       </p>
-      {notice && <p className="text-sm text-[#D97706]">{notice}</p>}
+      {notice && <p className="text-sm text-caution-ink">{notice}</p>}
 
       {rows && rows.length > 0 && (
         <>
@@ -268,7 +268,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
                   <div className="flex items-start gap-2">
                     <input
                       type="checkbox"
-                      className="mt-1 h-5 w-5 shrink-0 accent-[#F5B700]"
+                      className="mt-1 h-5 w-5 shrink-0 accent-golden"
                       checked={r.checked}
                       disabled={!usable}
                       aria-label={`Incluir ${r.food?.name ?? r.foodText}`}

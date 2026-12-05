@@ -10,10 +10,10 @@ import { daysBetween } from '../../services/goalProgressMath';
 
 const DOT_CLASS: Record<DayDotStatus, string> = {
   completed: 'bg-golden',
-  off_target: 'bg-[#D97706]/60',
-  missed: 'bg-[#3F3F46]',
+  off_target: 'bg-caution-ink/60',
+  missed: 'bg-creamMuted/35',
   today: 'bg-golden/30 ring-2 ring-golden ring-offset-1 ring-offset-surface animate-pulse',
-  future: 'bg-surfaceHover border border-[#404040]',
+  future: 'bg-surfaceHover border border-line',
 };
 
 const STATUS_LABEL: Record<DayDotStatus, string> = {
@@ -78,7 +78,7 @@ function MilestoneDetail({ m }: { m: Milestone }) {
       <p className="text-creamMuted">
         <span className="font-semibold text-cream">Consejo:</span> {m.tip}
       </p>
-      {m.slowedReason && <p className="text-xs font-semibold text-amber-300">⚠ {m.slowedReason}</p>}
+      {m.slowedReason && <p className="text-xs font-semibold text-caution-ink">⚠ {m.slowedReason}</p>}
     </div>
   );
 }
@@ -137,7 +137,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
     return (
       <section className="card p-4" aria-label="Cuenta regresiva">
         <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-          <CalendarDays size={20} className="text-golden" /> Cuenta regresiva
+          <CalendarDays size={20} className="text-accent" /> Cuenta regresiva
         </h2>
         <p className="mt-2 text-sm text-creamMuted">Elegí un peso objetivo en Perfil para ver un puntito por cada día que te falta.</p>
         {onSetGoal && (
@@ -161,7 +161,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-wide text-creamMuted">Cuenta regresiva</p>
-          <h2 className="text-2xl font-extrabold leading-tight text-golden tabular-nums">{headline}</h2>
+          <h2 className="text-2xl font-extrabold leading-tight text-accent tabular-nums">{headline}</h2>
           {journey.estimatedDate && !journey.reached && (
             <p className="text-sm text-cream">
               Llegada estimada: <span className="font-semibold">{formatLongDate(journey.estimatedDate)}</span>
@@ -189,7 +189,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
         </span>
         <div className="min-w-0">
           <p className="text-creamMuted">Actual</p>
-          <p className="font-bold text-golden">{fmtKg(goalData.currentWeightKg)}</p>
+          <p className="font-bold text-accent">{fmtKg(goalData.currentWeightKg)}</p>
         </div>
         <span className="text-creamMuted" aria-hidden>
           →
@@ -226,7 +226,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
             >
               {ms ? (
                 <span
-                  className={`flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-golden text-[9px] font-black leading-none text-golden ${ms.reached ? 'bg-golden text-charcoal' : 'bg-charcoal'} ${selectedMilestone?.n === ms.n ? 'outline outline-2 outline-offset-1 outline-cream' : ''}`}
+                  className={`flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-golden text-[9px] font-black leading-none text-accent ${ms.reached ? 'bg-golden text-ink' : 'bg-charcoal'} ${selectedMilestone?.n === ms.n ? 'outline outline-2 outline-offset-1 outline-cream' : ''}`}
                 >
                   {ms.badge}
                 </span>
@@ -256,7 +256,7 @@ export function GoalDotsCalendar({ profile, goals, goalData, onSetGoal }: { prof
                   aria-pressed={selectedMilestone?.n === m.n}
                   className={`flex min-h-[56px] w-full items-center gap-2 rounded-xl border p-2 text-left ${selectedMilestone?.n === m.n ? 'border-golden bg-golden/10' : 'border-line bg-charcoal'}`}
                 >
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-golden text-xs font-black ${m.reached ? 'bg-golden text-charcoal' : 'text-golden'}`}>
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-golden text-xs font-black ${m.reached ? 'bg-golden text-ink' : 'text-accent'}`}>
                     {m.reached ? '✓' : m.badge}
                   </span>
                   <span className="min-w-0">

@@ -33,7 +33,7 @@ export function CalorieCyclingCard({ profile, targetCalories }: { profile: UserP
   return (
     <section className="card space-y-3 p-4" aria-label="Ciclado calórico">
       <div className="flex items-center gap-3">
-        <Dumbbell size={20} className="shrink-0 text-golden" />
+        <Dumbbell size={20} className="shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
           <h2 className="font-semibold text-cream">Ciclado calorías: días de entreno vs. descanso</h2>
           <p className="text-xs text-creamMuted">Se activa solo en Hoy cuando registrás un entreno ese día.</p>
@@ -65,7 +65,7 @@ export function CalorieCyclingCard({ profile, targetCalories }: { profile: UserP
                   role="radio"
                   aria-checked={c.mode === m}
                   onClick={() => save({ mode: m, value: m === 'pct' ? 15 : 200 })}
-                  className={`min-h-[40px] rounded-lg px-3 text-sm font-bold ${c.mode === m ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                  className={`min-h-[40px] rounded-lg px-3 text-sm font-bold ${c.mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                 >
                   {label}
                 </button>
@@ -99,7 +99,7 @@ export function ReadingSizeCard({ profile }: { profile: UserProfile }) {
   return (
     <section className="card space-y-3 p-4" aria-label="Apariencia y accesibilidad">
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <Type size={20} className="text-golden" /> Apariencia y accesibilidad
+        <Type size={20} className="text-accent" /> Apariencia y accesibilidad
       </h2>
       <div>
         <p className="field-label">Tamaño de letra</p>
@@ -117,7 +117,7 @@ export function ReadingSizeCard({ profile }: { profile: UserProfile }) {
               role="radio"
               aria-checked={size === v}
               onClick={() => patchProfile(() => ({ textSize: v }))}
-              className={`min-h-[52px] rounded-lg px-1 font-bold leading-tight ${v === 'extra' ? 'text-lg' : v === 'grande' ? 'text-base' : 'text-sm'} ${size === v ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+              className={`min-h-[52px] rounded-lg px-1 font-bold leading-tight ${v === 'extra' ? 'text-lg' : v === 'grande' ? 'text-base' : 'text-sm'} ${size === v ? 'bg-golden text-ink' : 'text-creamMuted'}`}
             >
               {label}
             </button>
@@ -149,7 +149,7 @@ export function OutOfHomeDaysCard({ profile }: { profile: UserProfile }) {
   return (
     <section className="card space-y-3 p-4" aria-label="Días fuera de casa">
       <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
-        <Backpack size={16} className="text-golden" /> Días fuera de casa
+        <Backpack size={16} className="text-accent" /> Días fuera de casa
       </h2>
       <p className="text-sm text-creamMuted">Esos días, Hoy te sugiere combos de kiosco, panadería, rotisería o asado para cubrir lo que falta sin cocinar.</p>
       <div className="grid grid-cols-7 gap-1" role="group" aria-label="Días habituales fuera de casa">
@@ -160,7 +160,7 @@ export function OutOfHomeDaysCard({ profile }: { profile: UserProfile }) {
             aria-pressed={days.includes(w.d)}
             aria-label={w.long}
             onClick={() => toggle(w.d)}
-            className={`min-h-[44px] rounded-xl text-sm font-bold ${days.includes(w.d) ? 'bg-golden text-charcoal' : 'bg-surfaceHover text-creamMuted'}`}
+            className={`min-h-[44px] rounded-xl text-sm font-bold ${days.includes(w.d) ? 'bg-golden text-ink' : 'bg-surfaceHover text-creamMuted'}`}
           >
             {w.short}
           </button>
@@ -194,7 +194,7 @@ export function ActivityGoalsCard({ profile }: { profile: UserProfile }) {
   return (
     <section className="card space-y-3 p-4" aria-label="Metas de pasos y sueño">
       <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-creamMuted">
-        <Footprints size={16} className="text-golden" /> Pasos y sueño
+        <Footprints size={16} className="text-accent" /> Pasos y sueño
       </h2>
       <div className="grid grid-cols-2 gap-2">
         <label>

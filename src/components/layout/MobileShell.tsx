@@ -33,17 +33,17 @@ interface MobileShellProps {
 export function MobileShell({ tab, onTabChange, children, clinical = false, onAssistant }: MobileShellProps) {
   const tabs = clinical ? CLINICAL_TABS : TABS;
   return (
-    <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-charcoal overflow-x-clip">
+    <div className="max-w-md mx-auto min-h-screen bg-charcoal text-cream pb-24 selection:bg-golden selection:text-ink overflow-x-clip">
       {/* iPhone (barra de estado translúcida): franja fija del alto de la zona segura para que al bajar nada
           (+1 Vaso, Mate, ½ Litro…) pase por debajo de la hora y la batería. En Android/compu mide 0. */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-40 h-[env(safe-area-inset-top)] bg-charcoal" />
-      <header className="flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <header className="app-header flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <p className="flex min-w-0 flex-1 items-baseline gap-2 leading-none">
-          <span className="text-base font-black tracking-[0.18em] text-golden">KCALA</span>
+          <span className="text-base font-black tracking-[0.18em] text-accent">KCALA</span>
           <span className="min-w-0 truncate text-[11px] font-medium text-creamMuted">Kilocalorías, Control, Alimentación y Logros Atléticos</span>
         </p>
         {onAssistant && (
-          <button type="button" onClick={onAssistant} aria-label="Preguntarle al Asistente" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-golden/60 text-golden">
+          <button type="button" onClick={onAssistant} aria-label="Preguntarle al Asistente" className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-golden text-ink">
             <MessageCircle size={20} />
           </button>
         )}
@@ -52,7 +52,7 @@ export function MobileShell({ tab, onTabChange, children, clinical = false, onAs
 
       <nav
         aria-label="Navegación principal"
-        className="fixed inset-x-0 bottom-0 z-40 bg-charcoal/95 backdrop-blur border-t border-line pb-[env(safe-area-inset-bottom)]"
+        className="fixed inset-x-0 bottom-0 z-40 bg-charcoal/90 backdrop-blur-md border-t border-line pb-[env(safe-area-inset-bottom)]"
       >
         <ul className={`max-w-md mx-auto grid h-16 ${clinical ? 'grid-cols-4' : 'grid-cols-6'}`}>
           {tabs.map(({ id, label, icon: Icon }) => {
@@ -66,13 +66,13 @@ export function MobileShell({ tab, onTabChange, children, clinical = false, onAs
                   className="flex min-h-[48px] w-full flex-col items-center justify-center gap-0.5"
                 >
                   <span
-                    className={`flex h-8 w-11 items-center justify-center rounded-full transition ${
-                      active ? 'bg-golden text-charcoal' : 'text-creamMuted'
+                    className={`flex h-8 w-12 items-center justify-center rounded-full transition-[background-color,color,transform] duration-300 ease-soft ${
+                      active ? 'scale-100 bg-golden text-ink' : 'scale-95 text-creamMuted'
                     }`}
                   >
                     <Icon size={20} strokeWidth={active ? 2.5 : 2} />
                   </span>
-                  <span className={`text-[11px] font-semibold ${active ? 'text-golden' : 'text-creamMuted'}`}>{label}</span>
+                  <span className={`text-[11px] font-semibold transition-colors duration-300 ${active ? 'text-cream' : 'text-creamMuted'}`}>{label}</span>
                 </button>
               </li>
             );
@@ -139,27 +139,27 @@ export function BottomSheet({ open, title, onClose, children, footer }: BottomSh
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70" onClick={onClose}>
+    <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-backdrop/45" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[min(92dvh,calc(100dvh-env(safe-area-inset-top)-0.5rem))] w-full max-w-md flex-col rounded-t-3xl border border-b-0 border-line bg-surface"
+        className="sheet-panel flex max-h-[min(92dvh,calc(100dvh-env(safe-area-inset-top)-0.5rem))] w-full max-w-md flex-col rounded-t-[1.75rem] bg-charcoal shadow-[0_-12px_40px_rgb(var(--c-backdrop)/0.18)]"
       >
-        <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
+        <header className="flex items-center justify-between gap-2 border-b border-line px-5 py-2">
           {/* Sin truncar: con letra Extra Grande el título se parte en 2 líneas en vez de cortarse con "…". */}
           <h2 className="min-w-0 break-words text-lg font-bold leading-tight text-cream">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-line text-cream hover:bg-surfaceHover"
+            className="press flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface text-cream hover:bg-surfaceHover"
           >
             <X size={22} />
           </button>
         </header>
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4">{children}</div>
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">{children}</div>
         {footer && <footer className="border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</footer>}
       </div>
     </div>

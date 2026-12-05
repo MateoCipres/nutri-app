@@ -34,7 +34,7 @@ export function OnTheGoCard({ date, active, flaggedToday, remaining, onAdded }: 
   return (
     <section className="card space-y-3 p-4" aria-label="Fuera de casa">
       <div className="flex items-start gap-2">
-        <Backpack size={20} className="mt-0.5 shrink-0 text-golden" />
+        <Backpack size={20} className="mt-0.5 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-bold text-cream">Fuera de casa hoy</h2>
           <p className="text-sm text-creamMuted tabular-nums">
@@ -58,10 +58,10 @@ export function OnTheGoCard({ date, active, flaggedToday, remaining, onAdded }: 
           </div>
           <ul className="space-y-2">
             {suggestions.map(({ combo, totals, leftKcal }) => (
-              <li key={combo.id} className="rounded-2xl border border-line p-3">
+              <li key={combo.id} className="rounded-2xl bg-surface p-3">
                 <p className="font-semibold text-cream">{combo.name}</p>
                 <p className="text-xs text-creamMuted">{combo.places.map((p) => PLACE_LABELS[p]).join(' · ')}</p>
-                <p className="mt-1 text-sm font-semibold text-golden tabular-nums">
+                <p className="mt-1 text-sm font-semibold text-accent tabular-nums">
                   {totals.calories} kcal · P {fmt(totals.protein)} · C {fmt(totals.carbs)} · G {fmt(totals.fat)} · Fibra {fmt(totals.fiber)} g
                 </p>
                 <ul className="mt-1 space-y-0.5 text-xs text-creamMuted">

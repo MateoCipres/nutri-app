@@ -32,7 +32,7 @@ export function EnginePill({ engine, reason }: { engine: 'ia' | 'local'; reason?
       <span
         data-testid="engine-pill"
         data-engine={engine}
-        className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-bold ${engine === 'ia' ? 'border-golden/70 text-golden' : 'border-line text-creamMuted'}`}
+        className={`inline-flex min-w-[6.75rem] shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-xs font-bold transition-[background-color,color] duration-300 ease-soft ${engine === 'ia' ? 'bg-golden/20 text-accent' : 'bg-surface text-creamMuted'}`}
       >
         {engine === 'ia' ? '✨ IA Gemini' : '⚡ Offline'}
       </span>

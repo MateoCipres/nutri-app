@@ -49,7 +49,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
           type="button"
           onClick={() => onAdd(stage.id)}
           aria-label={`Agregar a ${stage.label}`}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-golden font-bold text-charcoal active:scale-95"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-golden font-bold text-ink active:scale-95"
         >
           <Plus size={22} strokeWidth={3} />
         </button>
@@ -58,8 +58,8 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
       {open && (
         <div className="border-t border-line">
           {sorted.length === 0 && habit && onAddHabit && (
-            <div className="mx-3 mt-3 flex items-center gap-2 rounded-xl border border-golden/50 bg-golden/10 p-2.5">
-              <Repeat size={18} className="shrink-0 text-golden" />
+            <div className="mx-3 mt-3 flex items-center gap-2 rounded-xl bg-golden/15 p-2.5">
+              <Repeat size={18} className="shrink-0 text-accent" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-cream">¿Repetir tu habitual?</p>
                 <p className="truncate text-xs text-creamMuted">
@@ -100,14 +100,14 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                       setCopying(false);
                     }
                   }}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 press rounded-xl bg-golden/15 px-3 text-sm font-bold text-accent disabled:opacity-50"
                 >
                   ↻ Repetir ayer ({yesterdayKcal} kcal)
                 </button>
               )}
             </div>
           ) : (
-            <ul className="divide-y divide-line">
+            <ul className="kc-enter divide-y divide-line">
               {sorted.map((e) => {
                 const isRecipe = !!e.ingredients?.length;
                 const unit = unitByFoodId.get(e.foodId) ?? 'g';
@@ -123,7 +123,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
                         <p className="line-clamp-2 break-words font-semibold leading-snug text-cream">{e.foodName}</p>
-                        <p className="shrink-0 font-bold text-golden tabular-nums">{e.calories} kcal</p>
+                        <p className="shrink-0 font-bold text-accent tabular-nums">{e.calories} kcal</p>
                       </div>
                       {isRecipe && (
                         <p className="text-xs leading-snug text-creamMuted">
@@ -159,7 +159,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                   <button
                     type="button"
                     onClick={() => onActions(sorted, `${stage.label} completo`)}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 text-sm font-semibold text-golden"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 text-sm font-semibold text-accent"
                   >
                     <CopyPlus size={16} /> Copiar o eliminar {stage.label.toLowerCase()} completo
                   </button>

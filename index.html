@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#1C1C1C" />
+    <meta name="theme-color" content="#FCFBF7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="description" content="KCALA — Kilocalorías, Control, Alimentación y Logros Atléticos. Conteo de calorías, macros y entrenos, gratis y offline." />
     <meta name="apple-mobile-web-app-title" content="KCALA" />
     <link
@@ -15,6 +15,19 @@
     />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>KCALA — Kilocalorías, Control, Alimentación y Logros Atléticos</title>
+    <script>
+      // Tema del modo (Normal / Dieta Recetada) antes del primer pintado: sin parpadeo de colores al abrir.
+      (function () {
+        try {
+          var m = localStorage.getItem('kcala_theme_mode') === 'recetada' ? 'recetada' : 'normal';
+          document.documentElement.setAttribute('data-mode', m);
+          var t = document.querySelector('meta[name="theme-color"]');
+          if (t) t.setAttribute('content', m === 'recetada' ? '#FDF8E7' : '#FCFBF7');
+        } catch (e) {
+          document.documentElement.setAttribute('data-mode', 'normal');
+        }
+      })();
+    </script>
     <script>
       // v11.3: el plan compartido por enlace (?importClinicalPlan=…) se copia a sessionStorage ANTES de que cargue
       // React o el service worker. Si la app se recarga por una versión nueva, el plan se importa igual.

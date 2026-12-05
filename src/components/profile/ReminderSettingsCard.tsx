@@ -65,12 +65,12 @@ export function ReminderSettingsCard({ profile }: { profile: UserProfile }) {
   return (
     <section className="card space-y-4 p-4" aria-label="Recordatorios cotidianos">
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <Bell size={20} className="text-golden" /> Recordatorios cotidianos
+        <Bell size={20} className="text-accent" /> Recordatorios cotidianos
       </h2>
 
       <div className="space-y-2">
         <div className="flex items-center gap-3">
-          <Pill size={20} className="shrink-0 text-golden" />
+          <Pill size={20} className="shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-cream">Creatina diaria</p>
             <p className="text-xs text-creamMuted">Aviso si pasó la hora y no la marcaste.</p>
@@ -87,7 +87,7 @@ export function ReminderSettingsCard({ profile }: { profile: UserProfile }) {
 
       <div className="space-y-2">
         <div className="flex items-center gap-3">
-          <Droplet size={20} className="shrink-0 text-golden" />
+          <Droplet size={20} className="shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-cream">Hidratación periódica</p>
             <p className="text-xs text-creamMuted">Sólo si todavía no llegaste a tu meta.</p>
@@ -126,7 +126,7 @@ export function ReminderSettingsCard({ profile }: { profile: UserProfile }) {
 
       <div className="space-y-2 border-t border-line pt-4">
         <div className="flex items-center gap-3">
-          <Utensils size={20} className="shrink-0 text-golden" />
+          <Utensils size={20} className="shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-cream">Recordatorios de comidas</p>
             <p className="text-xs text-creamMuted">Aviso si pasó la hora y esa comida sigue vacía.</p>
@@ -152,7 +152,7 @@ export function ReminderSettingsCard({ profile }: { profile: UserProfile }) {
 
       {(r.creatine.enabled || r.water.enabled || Object.values(meals).some((m) => m.enabled)) && (
         <p className="flex gap-2 text-xs leading-snug text-creamMuted">
-          {permission === 'granted' ? <Bell size={14} className="mt-0.5 shrink-0 text-golden" /> : <BellOff size={14} className="mt-0.5 shrink-0" />}
+          {permission === 'granted' ? <Bell size={14} className="mt-0.5 shrink-0 text-accent" /> : <BellOff size={14} className="mt-0.5 shrink-0" />}
           {permission === 'granted'
             ? 'Las notificaciones llegan mientras KCALA esté abierta o en segundo plano. En Hoy también vas a ver un aviso.'
             : permission === 'denied'

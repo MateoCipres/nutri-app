@@ -255,7 +255,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                 role="tab"
                 aria-selected={kind === k}
                 onClick={() => setKind(k)}
-                className={`min-h-[44px] rounded-lg px-0.5 text-[12.5px] font-bold leading-tight ${kind === k ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                className={`min-h-[44px] rounded-lg px-0.5 text-[12.5px] font-bold leading-tight ${kind === k ? 'bg-golden text-ink' : 'text-creamMuted'}`}
               >
                 {label}
               </button>
@@ -286,7 +286,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                     <button
                       type="button"
                       onClick={() => setFoodId(f.id ?? null)}
-                      className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-surfaceHover px-3 py-2 text-left"
                     >
                       <span className="min-w-0">
                         <span className="block break-words font-semibold leading-snug text-cream">{f.name}</span>
@@ -295,21 +295,21 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                           {f.brand ? ` · ${f.brand}` : ''}
                         </span>
                       </span>
-                      <Plus size={18} className="shrink-0 text-golden" />
+                      <Plus size={18} className="shrink-0 text-accent" />
                     </button>
                   </li>
                 ))}
               </ul>
               {catalogResults.length > 0 && (
                 <>
-                  <p className="pt-1 text-xs font-bold uppercase tracking-wide text-golden">Catálogo KCALA · offline</p>
+                  <p className="pt-1 text-xs font-bold uppercase tracking-wide text-accent">Catálogo KCALA · offline</p>
                   <ul className="space-y-2">
                     {catalogResults.map((c) => (
                       <li key={c.key}>
                         <button
                           type="button"
                           onClick={() => void selectNewFood(catalogToFood(c))}
-                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
+                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-surfaceHover px-3 py-2 text-left"
                         >
                           <span className="min-w-0">
                             <span className="block font-semibold leading-tight text-cream">{c.name}</span>
@@ -317,7 +317,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                               {Math.round((c.calories * c.portions[0].gramsOrMl) / 100)} kcal · {c.portions[0].label} ({c.portions[0].gramsOrMl} {c.unitType})
                             </span>
                           </span>
-                          <Plus size={18} className="shrink-0 text-golden" />
+                          <Plus size={18} className="shrink-0 text-accent" />
                         </button>
                       </li>
                     ))}
@@ -326,14 +326,14 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
               )}
               {[...cached, ...(world?.results ?? []).filter((r) => !cached.some((c) => c.key === r.key))].length > 0 && (
                 <>
-                  <p className="pt-1 text-xs font-bold uppercase tracking-wide text-golden">Base mundial 🌐{world?.fromCache || (!world && cached.length) ? ' · guardado offline' : ''}</p>
+                  <p className="pt-1 text-xs font-bold uppercase tracking-wide text-accent">Base mundial 🌐{world?.fromCache || (!world && cached.length) ? ' · guardado offline' : ''}</p>
                   <ul className="space-y-2">
                     {[...cached, ...(world?.results ?? []).filter((r) => !cached.some((c) => c.key === r.key))].slice(0, 20).map((r) => (
                       <li key={r.key}>
                         <button
                           type="button"
                           onClick={() => void selectNewFood(null, r.draft)}
-                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
+                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-surfaceHover px-3 py-2 text-left"
                         >
                           <span className="min-w-0">
                             <span className="block break-words font-semibold leading-snug text-cream">{r.draft.name}</span>
@@ -342,7 +342,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                               {r.draft.brand ? ` · ${r.draft.brand}` : ''}
                             </span>
                           </span>
-                          <Plus size={18} className="shrink-0 text-golden" />
+                          <Plus size={18} className="shrink-0 text-accent" />
                         </button>
                       </li>
                     ))}
@@ -350,7 +350,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                 </>
               )}
               {filteredFoods.length === 0 && catalogResults.length === 0 && !world && <p className="text-sm text-creamMuted">No hay coincidencias en tu base ni en el catálogo.</p>}
-              {world?.errors.length ? <p className="text-sm text-[#FFF8E6]">{world.errors.join(' ')}</p> : null}
+              {world?.errors.length ? <p className="text-sm text-cream">{world.errors.join(' ')}</p> : null}
               {world && !world.results.length && !world.errors.length && <p className="text-sm text-creamMuted">La base mundial no encontró "{query}".</p>}
               {normalizeText(query).length >= 2 && (
                 <button type="button" className="btn-secondary w-full" onClick={runWorld} disabled={worldBusy}>
@@ -394,7 +394,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                     <button
                       type="button"
                       onClick={() => setRecipeId(r.id ?? null)}
-                      className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surfaceHover px-3 py-2 text-left"
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-surfaceHover px-3 py-2 text-left"
                     >
                       <span className="min-w-0">
                         <span className="block break-words font-semibold leading-snug text-cream">{r.name}</span>
@@ -403,7 +403,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                           {r.ingredients.map((i) => i.foodName).join(' + ')}
                         </span>
                       </span>
-                      <Plus size={18} className="shrink-0 text-golden" />
+                      <Plus size={18} className="shrink-0 text-accent" />
                     </button>
                   </li>
                 ))}
@@ -439,7 +439,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                     aria-selected={mode === m}
                     disabled={m === 'porcion' && food.portions.length === 0}
                     onClick={() => setMode(m)}
-                    className={`min-h-[44px] rounded-lg text-sm font-bold transition disabled:opacity-40 ${mode === m ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                    className={`min-h-[44px] rounded-lg text-sm font-bold transition disabled:opacity-40 ${mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                   >
                     {m === 'porcion' ? 'Porción' : `Cantidad exacta (${food.unitType})`}
                   </button>
@@ -478,7 +478,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                   role="tab"
                   aria-selected={mode === m}
                   onClick={() => setMode(m)}
-                  className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+                  className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                 >
                   {m === 'porcion' ? 'Por porción' : 'Servir por gramos'}
                 </button>

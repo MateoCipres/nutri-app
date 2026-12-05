@@ -115,7 +115,7 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
 
       <div className="rounded-xl bg-charcoal p-3">
         <p className="flex items-center gap-2 text-sm font-semibold text-cream">
-          <HeartPulse size={18} className="text-golden" /> Zona {ZONE_LABELS[a.zone].toLowerCase()}
+          <HeartPulse size={18} className="text-accent" /> Zona {ZONE_LABELS[a.zone].toLowerCase()}
           <span className="text-xs font-normal text-creamMuted">({ZONE_RANGES[a.zone]} FCmáx)</span>
         </p>
         <p className="mt-1 text-xs text-creamMuted tabular-nums">
@@ -126,24 +126,24 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl border border-line p-3">
+        <div className="rounded-xl bg-surface p-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-creamMuted">
             <BedDouble size={14} /> Descanso
           </p>
-          <p className="text-2xl font-extrabold text-golden tabular-nums">{rest.label}</p>
+          <p className="text-2xl font-extrabold text-accent tabular-nums">{rest.label}</p>
           <p className="text-xs text-creamMuted">Listo desde: {hoursFrom(workout, rest.minHours)}</p>
         </div>
-        <div className="rounded-xl border border-line p-3">
+        <div className="rounded-xl bg-surface p-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-creamMuted">
             <Droplet size={14} /> Agua extra
           </p>
-          <p className="text-2xl font-extrabold text-golden tabular-nums">{a.waterMl} ml</p>
+          <p className="text-2xl font-extrabold text-accent tabular-nums">{a.waterMl} ml</p>
           <p className="text-xs text-creamMuted">≈ 1,2 ml por kcal quemada</p>
         </div>
       </div>
       <p className="-mt-2 text-xs leading-snug text-creamMuted">{a.rest.reason}</p>
       {impact && impact.level !== 'optima' && (
-        <p className={`-mt-2 rounded-xl border bg-charcoal p-2 text-xs leading-snug text-cream ${impact.level === 'insuficiente' ? 'border-amber-600' : 'border-golden/60'}`}>
+        <p className={`-mt-2 rounded-xl border bg-charcoal p-2 text-xs leading-snug text-cream ${impact.level === 'insuficiente' ? 'border-caution-ink/25' : 'border-golden/60'}`}>
           {impact.emoji} {impact.label}: dormiste {formatSleep(impact.hours)}.{' '}
           {rest.extra ? `Sumamos ${impact.extraRestHours[0]}–${impact.extraRestHours[1]} h de recuperación a los músculos trabajados.` : impact.training}
         </p>
@@ -156,7 +156,7 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
 
       <div className="space-y-3 rounded-xl bg-charcoal p-3">
         <p className="flex items-center gap-2 text-sm font-semibold text-cream">
-          <Utensils size={18} className="text-golden" /> Comida post-entreno
+          <Utensils size={18} className="text-accent" /> Comida post-entreno
         </p>
         <div className="grid grid-cols-2 gap-2 text-center tabular-nums">
           <div>
@@ -184,7 +184,7 @@ export function RecoveryCard({ workout, profile, weightKg, foods, recipes, suppl
       </div>
 
       <p className="flex items-center gap-1.5 text-xs text-creamMuted">
-        <Flame size={14} className="text-golden" /> Las {workout.caloriesBurned} kcal se suman a tu balance real de {relativeDayLabel(workout.date).toLowerCase()} si ese día tiene comidas cargadas.
+        <Flame size={14} className="text-accent" /> Las {workout.caloriesBurned} kcal se suman a tu balance real de {relativeDayLabel(workout.date).toLowerCase()} si ese día tiene comidas cargadas.
       </p>
     </section>
   );

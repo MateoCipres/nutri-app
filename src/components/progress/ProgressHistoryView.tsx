@@ -38,8 +38,8 @@ interface ProgressHistoryViewProps {
 const MACRO_COLORS = { protein: 'bg-golden', carbs: 'bg-cream', fat: 'bg-creamMuted' } as const;
 
 const STATUS_DOT: Record<DayStatus, string> = {
-  ok: 'bg-golden border-golden text-charcoal',
-  off: 'bg-orange-600/20 border-orange-500 text-orange-200',
+  ok: 'bg-golden border-golden text-ink',
+  off: 'bg-warn border-warn-ink/25 text-warn-ink',
   empty: 'bg-surfaceHover border-line text-creamMuted',
 };
 
@@ -94,7 +94,7 @@ export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile
             role="tab"
             aria-selected={mode === m}
             onClick={() => setMode(m)}
-            className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+            className={`min-h-[44px] rounded-lg text-sm font-bold ${mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
           >
             {label}
           </button>
@@ -234,7 +234,7 @@ function DayDetail({
         <p className="text-sm text-creamMuted tabular-nums">
           {consumed.calories === 0 ? 'Sin comidas cargadas.' : vsTarget >= 0 ? `${vsTarget} kcal por encima del objetivo.` : `${Math.abs(vsTarget)} kcal por debajo del objetivo.`}
         </p>
-        <div className={`rounded-2xl border px-3 py-2 ${BADGE_STYLES[balance.status]}`}>
+        <div className={`rounded-2xl px-3 py-2 ${BADGE_STYLES[balance.status]}`}>
           <p className="text-sm font-bold leading-snug">{balance.title}</p>
           <p className="text-xs opacity-90">{balance.subtitle}</p>
         </div>
@@ -277,7 +277,7 @@ function DayDetail({
                   {i < timeline.length - 1 && <span className="absolute left-[17px] top-9 h-[calc(100%-28px)] w-px bg-line" aria-hidden />}
                   <span
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                      item.kind === 'meal' ? 'bg-golden text-charcoal' : 'bg-surfaceHover text-golden'
+                      item.kind === 'meal' ? 'bg-golden text-ink' : 'bg-surfaceHover text-accent'
                     }`}
                   >
                     <Icon size={16} />
@@ -351,7 +351,7 @@ function WeekView({
                 aria-label={`${relativeDayLabel(d.date)}: ${d.hasEntries ? `${d.macros.calories} kcal` : 'sin registros'}`}
                 className={`flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-xl ${isSel ? 'bg-surfaceHover ring-1 ring-cream/60' : ''}`}
               >
-                <span className={`text-xs font-bold ${d.date === today ? 'text-golden' : 'text-creamMuted'}`}>{WEEKDAY_LETTERS[i]}</span>
+                <span className={`text-xs font-bold ${d.date === today ? 'text-accent' : 'text-creamMuted'}`}>{WEEKDAY_LETTERS[i]}</span>
                 <span className={`flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-bold tabular-nums ${STATUS_DOT[d.status]}`}>
                   {Number(d.date.slice(8))}
                 </span>
@@ -364,7 +364,7 @@ function WeekView({
             <span className="h-2.5 w-2.5 rounded-full bg-golden" /> En rango (±150 kcal)
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full border border-orange-500 bg-orange-600/20" /> Fuera de rango
+            <span className="h-2.5 w-2.5 rounded-full bg-warn" /> Fuera de rango
           </span>
           <span className="flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-full bg-surfaceHover" /> Sin registros
@@ -375,13 +375,13 @@ function WeekView({
           <p className="text-sm font-bold capitalize text-cream">{relativeDayLabel(selected.date)}</p>
           {selected.hasEntries || selected.waterMl > 0 ? (
             <p className="text-sm text-creamMuted tabular-nums">
-              <span className="font-bold text-golden">{selected.macros.calories}</span> / {goals.targetCalories} kcal · P: {fmt(selected.macros.protein)}g · Agua{' '}
+              <span className="font-bold text-accent">{selected.macros.calories}</span> / {goals.targetCalories} kcal · P: {fmt(selected.macros.protein)}g · Agua{' '}
               {formatLiters(selected.waterMl)} · Supl. {new Set(supplementLogs.filter((l) => l.date === selected.date).map((l) => l.supplementId)).size}
             </p>
           ) : (
             <p className="text-sm text-creamMuted">Sin registros.</p>
           )}
-          <button type="button" onClick={() => onOpenDay(selected.date)} className="mt-1 min-h-[40px] text-sm font-bold text-golden">
+          <button type="button" onClick={() => onOpenDay(selected.date)} className="mt-1 min-h-[40px] text-sm font-bold text-accent">
             Ver detalle del día →
           </button>
         </div>
@@ -395,16 +395,16 @@ function WeekView({
             const x = gap + i * (barW + gap);
             return (
               <g key={d.date}>
-                <rect x={x} y={0} width={barW} height={chartH} rx={6} fill="#2F2F2F" />
-                {h > 0 && <rect x={x} y={chartH - h} width={barW} height={h} rx={6} fill={d.status === 'ok' ? '#F5B700' : '#EA7A2B'} />}
-                <text x={x + barW / 2} y={chartH + 16} textAnchor="middle" fontSize="11" fontWeight="700" fill={d.date === today ? '#F5B700' : '#D6CEB8'}>
+                <rect x={x} y={0} width={barW} height={chartH} rx={6} style={{ fill: 'rgb(var(--c-surface))' }} />
+                {h > 0 && <rect x={x} y={chartH - h} width={barW} height={h} rx={6} style={{ fill: d.status === 'ok' ? 'rgb(var(--c-chart))' : 'rgb(var(--c-avoid-ink))' }} />}
+                <text x={x + barW / 2} y={chartH + 16} textAnchor="middle" fontSize="11" fontWeight="700" style={{ fill: d.date === today ? 'rgb(var(--c-chart))' : 'rgb(var(--c-muted))' }}>
                   {WEEKDAY_LETTERS[i]}
                 </text>
               </g>
             );
           })}
-          <line x1={4} x2={316} y1={goalY} y2={goalY} stroke="#FFF8E6" strokeWidth={1.5} strokeDasharray="5 4" />
-          <text x={316} y={Math.max(10, goalY - 4)} textAnchor="end" fontSize="10" fill="#FFF8E6">
+          <line x1={4} x2={316} y1={goalY} y2={goalY} style={{ stroke: 'rgb(var(--c-text))' }} strokeWidth={1.5} strokeDasharray="5 4" />
+          <text x={316} y={Math.max(10, goalY - 4)} textAnchor="end" fontSize="10" style={{ fill: 'rgb(var(--c-text))' }}>
             Meta {goals.targetCalories}
           </text>
         </svg>
@@ -428,7 +428,7 @@ function WeekView({
 
       <section className="card p-4" aria-label="Balance semanal">
         <h2 className="text-sm font-bold uppercase tracking-wide text-creamMuted">Balance calórico semanal</h2>
-        <p className={`mt-1 text-2xl font-extrabold tabular-nums ${balance < 0 ? 'text-emerald-300' : balance > 0 ? 'text-amber-300' : 'text-cream'}`}>
+        <p className={`mt-1 text-2xl font-extrabold tabular-nums ${balance < 0 ? 'text-safe-ink' : balance > 0 ? 'text-caution-ink' : 'text-cream'}`}>
           {balance > 0 ? '+' : ''}
           {formatThousands(balance)} kcal
         </p>
@@ -451,7 +451,7 @@ function WeekView({
                 <li key={a.supplementId}>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="truncate text-sm font-semibold text-cream">{a.name}</span>
-                    <span className="shrink-0 text-sm font-bold text-golden tabular-nums">
+                    <span className="shrink-0 text-sm font-bold text-accent tabular-nums">
                       {a.daysTaken}/{a.daysCounted} días
                     </span>
                   </div>
@@ -461,7 +461,7 @@ function WeekView({
                         key={d}
                         title={WEEKDAY_LETTERS[i]}
                         className={`flex h-6 items-center justify-center rounded-md text-[10px] font-bold ${
-                          takenDays.has(d) ? 'bg-golden text-charcoal' : d <= today ? 'bg-surfaceHover text-creamMuted' : 'border border-dashed border-line text-creamMuted/50'
+                          takenDays.has(d) ? 'bg-golden text-ink' : d <= today ? 'bg-surfaceHover text-creamMuted' : 'border border-dashed border-line text-creamMuted/50'
                         }`}
                       >
                         {takenDays.has(d) ? <Check size={12} strokeWidth={3.5} /> : WEEKDAY_LETTERS[i]}
@@ -502,7 +502,7 @@ function WeightCard({ profile, today, logs }: { profile: UserProfile; today: str
   return (
     <section className="card space-y-3 p-4" aria-label="Peso corporal">
       <div className="flex items-center gap-2">
-        <Scale size={20} className="text-golden" />
+        <Scale size={20} className="text-accent" />
         <h2 className="flex-1 text-base font-bold text-cream">Peso corporal</h2>
         {last && (
           <span className="text-sm text-creamMuted tabular-nums">
@@ -534,7 +534,7 @@ function WeightCard({ profile, today, logs }: { profile: UserProfile; today: str
         <>
           <WeightTrendChart logs={logs} />
           <p className="text-sm text-creamMuted tabular-nums">
-            <span className={`font-bold ${variation < 0 ? 'text-emerald-300' : variation > 0 ? 'text-amber-300' : 'text-cream'}`}>
+            <span className={`font-bold ${variation < 0 ? 'text-safe-ink' : variation > 0 ? 'text-caution-ink' : 'text-cream'}`}>
               {variation > 0 ? '+' : ''}
               {fmt(variation)} kg
             </span>{' '}

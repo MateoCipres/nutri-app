@@ -8,6 +8,7 @@ import { useDayFlag, useWeeklyLadder } from './hooks/useWeeklyLadder';
 import { applyLadder } from './utils/weeklyBalanceLadder';
 import { isOutOfHome } from './data/onTheGoReplacements';
 import { ClinicalToday } from './components/clinical/ClinicalToday';
+import { applyThemeMode } from './utils/themeMode';
 import { ClinicalProgressView, RecipesIdeasView } from './components/clinical/ClinicalViews';
 import { PlanWizard } from './components/clinical/PlanWizard';
 import { useMedicationReminders } from './hooks/useMedicationReminders';
@@ -201,6 +202,12 @@ export default function App() {
   const [planWizard, setPlanWizard] = useState<{ initial: NutritionistPlan | null } | null>(null);
   const [openNewMed, setOpenNewMed] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
+  // Tema del modo: marfil + amarillo solar (Normal) o manteca + miel (Dieta Recetada). Se recuerda para el próximo
+  // arranque (index.html lo aplica antes de pintar, sin parpadeo).
+  useEffect(() => {
+    if (!profile) return;
+    applyThemeMode(clinical ? 'recetada' : 'normal');
+  }, [clinical, profile]);
   useEffect(() => {
     if (!profile) return;
     if (clinical && (tab === 'alimentos' || tab === 'escanear' || tab === 'entrenos')) setTab('diario');
@@ -283,7 +290,7 @@ export default function App() {
 
   if (!ready || !profile || !goals || !dayGoals || !foodsRaw || !recipesRaw || !supplementsRaw) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-charcoal text-golden">
+      <div className="flex min-h-screen items-center justify-center bg-charcoal text-accent">
         <Loader2 className="animate-spin" size={32} aria-label="Cargando" />
       </div>
     );
@@ -434,7 +441,7 @@ export default function App() {
         <div className="space-y-4">
           <h1 className="text-2xl font-extrabold text-cream">Escanear</h1>
           <div className="card flex flex-col items-center gap-4 p-6 text-center">
-            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-golden/15 text-golden">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-golden/15 text-accent">
               <ScanLine size={40} />
             </span>
             <p className="text-sm text-creamMuted">
@@ -577,16 +584,16 @@ export default function App() {
       <ReminderRunner profile={profile} supplements={supplements} clinical={clinical} />
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] flex justify-center px-4" role="status" aria-live="polite">
-          <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-black/40">{toast}</p>
+          <p className="rounded-full border border-golden bg-surface px-4 py-2 text-sm font-semibold text-cream shadow-lg shadow-backdrop/15">{toast}</p>
         </div>
       )}
       {undo && (
         <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
-          <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-black/40">
+          <div className="flex items-center gap-3 rounded-full bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-backdrop/15">
             <span className="max-w-[180px] truncate">{undo.message}</span>
             <button
               type="button"
-              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-charcoal"
+              className="min-h-[44px] rounded-full bg-golden px-4 text-sm font-bold text-ink"
               onClick={async () => {
                 const { entries: list, kind } = undo;
                 setUndo(null);
@@ -611,7 +618,7 @@ function CheckInNotice({ goals, onOpen }: { goals: GoalResult; onOpen: () => voi
     <button type="button" onClick={onOpen} className="flex min-h-[44px] w-full items-center gap-2 rounded-full border border-golden/60 bg-surface px-3 text-left text-sm text-cream">
       <span aria-hidden>📊</span>
       <span className="min-w-0 flex-1 truncate">Check-in semanal disponible</span>
-      <span className="shrink-0 font-bold text-golden">Ver</span>
+      <span className="shrink-0 font-bold text-accent">Ver</span>
     </button>
   );
 }
@@ -648,7 +655,7 @@ function ReminderPills({
     <div className="space-y-2">
       {mealsPending.map((m) => (
         <div key={m.stage} className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
-          <Utensils size={16} className="shrink-0 text-golden" />
+          <Utensils size={16} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate text-cream">
             {m.label} sin cargar ({m.time})
           </span>
@@ -659,7 +666,7 @@ function ReminderPills({
       ))}
       {creatinePending && creatine && (
         <div className="flex items-center gap-2 rounded-full border border-golden/60 bg-surface py-1 pl-3 pr-1 text-sm" role="status">
-          <Pill size={16} className="shrink-0 text-golden" />
+          <Pill size={16} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate text-cream">Creatina pendiente ({creatineTime})</span>
           <button type="button" className="btn-primary min-h-[36px] shrink-0 rounded-full px-3 text-sm" onClick={take}>
             <Check size={16} /> Tomada

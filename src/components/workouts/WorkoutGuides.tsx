@@ -27,7 +27,7 @@ export function PrePostGuideCard({ weightKg, foods }: { weightKg: number; foods:
   return (
     <section className="card space-y-3 p-4" aria-label="Guía pre y post entreno">
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <Timer size={20} className="text-golden" /> Guía pre / post entreno
+        <Timer size={20} className="text-accent" /> Guía pre / post entreno
       </h2>
       <div>
         <p className="mb-1.5 text-sm text-creamMuted">¿Cuánto falta para entrenar?</p>
@@ -47,7 +47,7 @@ export function PrePostGuideCard({ weightKg, foods }: { weightKg: number; foods:
 
       <div className="rounded-xl bg-charcoal p-3">
         <p className="text-sm font-semibold text-cream">{pre.title}</p>
-        <p className="mt-1 text-sm text-golden tabular-nums">
+        <p className="mt-1 text-sm text-accent tabular-nums">
           Carbohidratos {pre.carbs.min}–{pre.carbs.max} g{pre.protein && ` · Proteína ${pre.protein.min}–${pre.protein.max} g`}
         </p>
         <ul className="mt-2 list-disc space-y-1 pl-4 text-sm text-creamMuted">
@@ -68,9 +68,9 @@ export function PrePostGuideCard({ weightKg, foods }: { weightKg: number; foods:
         )}
       </div>
 
-      <div className="rounded-xl border border-line p-3">
+      <div className="rounded-xl bg-surface p-3">
         <p className="text-sm font-semibold text-cream">Después (dentro de las 2 h)</p>
-        <p className="mt-1 text-sm text-golden tabular-nums">
+        <p className="mt-1 text-sm text-accent tabular-nums">
           Proteína {post.protein.min}–{post.protein.max} g · Carbohidratos {post.carbs.min}–{post.carbs.max} g
         </p>
         <p className="mt-1 text-sm text-creamMuted">Cuando registrás un entreno, la tarjeta de recuperación ajusta los carbohidratos a lo que hiciste.</p>
@@ -111,7 +111,7 @@ export function SchedulePlannerCard() {
   return (
     <section className="card space-y-3 p-4" aria-label="Planificador de horarios">
       <h2 className="flex items-center gap-2 text-base font-bold text-cream">
-        <CalendarClock size={20} className="text-golden" /> Planificador de horarios
+        <CalendarClock size={20} className="text-accent" /> Planificador de horarios
       </h2>
       <div className="grid grid-cols-3 gap-2">
         <label className="min-w-0">
@@ -130,17 +130,17 @@ export function SchedulePlannerCard() {
 
       <ol className="relative space-y-1 border-l border-line pl-4">
         {schedule.items.map((it) => (
-          <li key={it.id} className={`relative rounded-xl px-3 py-2 ${it.kind === 'gym' ? 'bg-golden text-charcoal' : 'bg-charcoal'}`}>
+          <li key={it.id} className={`relative rounded-xl px-3 py-2 ${it.kind === 'gym' ? 'bg-golden text-ink' : 'bg-charcoal'}`}>
             <span className={`absolute -left-[21px] top-1/2 h-2.5 w-2.5 -translate-y-1/2 rounded-full ${it.kind === 'gym' ? 'bg-golden' : 'bg-creamMuted'}`} aria-hidden />
             <div className="flex items-center justify-between gap-2">
               <span className={`flex min-w-0 items-center gap-1.5 font-semibold ${it.kind === 'gym' ? '' : 'text-cream'}`}>
                 {it.kind === 'gym' && <Dumbbell size={16} />}
                 <span className="truncate">{it.label}</span>
                 {it.tag && (
-                  <span className="shrink-0 rounded-full border border-golden/50 px-1.5 text-[10px] font-semibold uppercase text-golden">{it.tag === 'pre' ? 'Pre' : 'Post'}</span>
+                  <span className="shrink-0 rounded-full border border-golden/50 px-1.5 text-[10px] font-semibold uppercase text-accent">{it.tag === 'pre' ? 'Pre' : 'Post'}</span>
                 )}
               </span>
-              <span className={`shrink-0 text-sm font-bold tabular-nums ${it.kind === 'gym' ? '' : 'text-golden'}`}>
+              <span className={`shrink-0 text-sm font-bold tabular-nums ${it.kind === 'gym' ? '' : 'text-accent'}`}>
                 {fromMinutes(it.start)}
                 {it.end != null && `–${fromMinutes(it.end)}`}
               </span>
@@ -152,13 +152,13 @@ export function SchedulePlannerCard() {
       <ul className="space-y-1.5">
         {schedule.checks.map((c) => (
           <li key={c.text} className="flex gap-2 text-sm">
-            {c.ok ? <Check size={18} className="mt-0.5 shrink-0 text-golden" /> : <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[#D97706]" />}
-            <span className={c.ok ? 'text-cream' : 'text-[#D97706]'}>{c.text}</span>
+            {c.ok ? <Check size={18} className="mt-0.5 shrink-0 text-accent" /> : <AlertTriangle size={18} className="mt-0.5 shrink-0 text-caution-ink" />}
+            <span className={c.ok ? 'text-cream' : 'text-caution-ink'}>{c.text}</span>
           </li>
         ))}
       </ul>
       {schedule.tips.map((t) => (
-        <p key={t} className="rounded-xl border border-line p-3 text-sm text-creamMuted">
+        <p key={t} className="rounded-xl bg-surface p-3 text-sm text-creamMuted">
           {t}
         </p>
       ))}

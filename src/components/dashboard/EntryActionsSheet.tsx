@@ -101,7 +101,7 @@ export function EntryActionsSheet({ target, onClose, onDone, onDelete }: EntryAc
           )}
           <div>
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-cream">
-              <CopyPlus size={18} className="text-golden" /> Copiar a hoy (otra etapa)
+              <CopyPlus size={18} className="text-accent" /> Copiar a hoy (otra etapa)
             </p>
             <div className="grid grid-cols-3 gap-2">
               {MEAL_STAGES.filter((s) => !(target.date === today && s.id === stage)).map((s) => (
@@ -117,7 +117,7 @@ export function EntryActionsSheet({ target, onClose, onDone, onDelete }: EntryAc
           <button
             type="button"
             disabled={busy}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-red-500/40 text-sm font-bold text-red-300"
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-avoid-ink/25 text-sm font-bold text-avoid-ink"
             onClick={() => {
               onDelete(target.entries);
               onClose();

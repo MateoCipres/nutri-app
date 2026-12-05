@@ -62,7 +62,7 @@ export function AboutKcalaCard() {
   }
 
   return (
-    <section className="space-y-4 rounded-2xl border border-[#333333] bg-[#262626] p-4" aria-label="Acerca de KCALA">
+    <section className="space-y-4 rounded-3xl bg-surface p-4" aria-label="Acerca de KCALA">
       <div>
         <h2 className="text-base font-bold text-cream">© 2026 KCALA · Creado por Mateo Ciprés</h2>
         <p className="text-sm text-creamMuted">Desarrollador Full-Stack · Reconquista, Santa Fe, Argentina</p>
@@ -70,16 +70,16 @@ export function AboutKcalaCard() {
 
       <div className="space-y-2">
         <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="btn-secondary w-full justify-start">
-          <Github size={18} className="shrink-0 text-golden" />
+          <Github size={18} className="shrink-0 text-accent" />
           <span className="min-w-0 break-all text-left">github.com/MateoCipres</span>
         </a>
         <div className="flex gap-2">
           <a href={`mailto:${CONTACT_EMAIL}`} className="btn-secondary min-w-0 flex-1 justify-start">
-            <Mail size={18} className="shrink-0 text-golden" />
+            <Mail size={18} className="shrink-0 text-accent" />
             <span className="min-w-0 break-all text-left">{CONTACT_EMAIL}</span>
           </a>
           <button type="button" className="btn-secondary w-11 shrink-0 px-0" onClick={copyEmail} aria-label="Copiar email">
-            {emailCopied ? <Check size={18} className="text-golden" /> : <Copy size={18} />}
+            {emailCopied ? <Check size={18} className="text-accent" /> : <Copy size={18} />}
           </button>
         </div>
       </div>
@@ -92,15 +92,15 @@ export function AboutKcalaCard() {
           <Link2 size={18} /> Copiar link
         </button>
         {status && (
-          <p className="text-sm text-golden" role="status">
+          <p className="text-sm text-accent" role="status">
             {status}
           </p>
         )}
       </div>
 
-      <div className="rounded-xl bg-[#1C1C1C] p-3 text-sm">
+      <div className="rounded-xl bg-charcoal p-3 text-sm">
         <p className="flex items-center gap-2 font-semibold text-cream">
-          <Smartphone size={18} className="text-golden" /> Cómo instalarla
+          <Smartphone size={18} className="text-accent" /> Cómo instalarla
         </p>
         <ul className="mt-2 space-y-1.5 text-creamMuted">
           <li>

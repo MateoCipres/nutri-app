@@ -102,7 +102,7 @@ export function RoutineWizard({ open, apiKey, initial, onClose, onSaved }: Routi
         <input ref={pdfRef} type="file" accept="application/pdf" className="hidden" aria-label="PDF de la rutina" onChange={(e) => read([...(e.target.files ?? [])], 'pdf')} />
         <input ref={photosRef} type="file" accept="image/*" multiple className="hidden" aria-label="Fotos de la rutina" onChange={(e) => read([...(e.target.files ?? [])], 'fotos')} />
         {error && (
-          <p className="rounded-xl border border-amber-600/60 bg-charcoal p-3 text-sm text-cream" role="alert">
+          <p className="rounded-xl border border-caution-ink/25 bg-charcoal p-3 text-sm text-cream" role="alert">
             {error}
           </p>
         )}
@@ -131,7 +131,7 @@ export function RoutineWizard({ open, apiKey, initial, onClose, onSaved }: Routi
 
         {step === 'loading' && (
           <p className="flex items-center justify-center gap-2 py-10 text-cream" role="status">
-            <Loader2 size={20} className="animate-spin text-golden" /> Leyendo la rutina…
+            <Loader2 size={20} className="animate-spin text-accent" /> Leyendo la rutina…
           </p>
         )}
 
@@ -144,7 +144,7 @@ export function RoutineWizard({ open, apiKey, initial, onClose, onSaved }: Routi
             {draft.days.map((d, di) => {
               const list = sortedExercises(d);
               return (
-                <section key={d.id} className="space-y-2 rounded-2xl border border-line p-3" aria-label={d.dayName || `Día ${di + 1}`}>
+                <section key={d.id} className="space-y-2 rounded-2xl bg-surface p-3" aria-label={d.dayName || `Día ${di + 1}`}>
                   <div className="flex items-end gap-2">
                     <label className="min-w-0 flex-1">
                       <span className="field-label">Día {di + 1}</span>
@@ -163,7 +163,7 @@ export function RoutineWizard({ open, apiKey, initial, onClose, onSaved }: Routi
                     {list.map((e, ei) => (
                       <li key={e.id} className="space-y-2 rounded-xl bg-charcoal p-2">
                         <div className="flex items-center gap-1">
-                          <span className="w-6 shrink-0 text-center text-xs font-bold text-golden tabular-nums">{ei + 1}</span>
+                          <span className="w-6 shrink-0 text-center text-xs font-bold text-accent tabular-nums">{ei + 1}</span>
                           <input
                             className="field min-w-0 flex-1"
                             placeholder="Ejercicio"

@@ -77,7 +77,7 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
         </div>
         <div className="card p-2">
           <p className="text-xs text-creamMuted">Quemadas</p>
-          <p className="text-lg font-bold text-golden">{weekKcal.toLocaleString('es-AR')}</p>
+          <p className="text-lg font-bold text-accent">{weekKcal.toLocaleString('es-AR')}</p>
         </div>
       </div>
 
@@ -113,7 +113,7 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
       ) : (
         workouts && (
           <section className="card flex flex-col items-center gap-3 p-6 text-center">
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-golden/15 text-golden">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-golden/15 text-accent">
               <Dumbbell size={32} />
             </span>
             <p className="text-sm text-creamMuted">
@@ -155,7 +155,7 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
                         {w.startTime ? ` · ${w.startTime}` : ''} · {formatDuration(w.durationMin)} · carga {sessionLoad(w.rpe, w.durationMin)}
                       </span>
                     </span>
-                    <span className="shrink-0 text-sm font-bold text-golden tabular-nums">{w.caloriesBurned} kcal</span>
+                    <span className="shrink-0 text-sm font-bold text-accent tabular-nums">{w.caloriesBurned} kcal</span>
                   </button>
                 </li>
               );
@@ -172,7 +172,7 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
           type="button"
           aria-expanded={sourcesOpen}
           onClick={() => setSourcesOpen((v) => !v)}
-          className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-golden"
+          className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-accent"
         >
           Fuentes y supuestos
           <ChevronDown size={18} className={`transition ${sourcesOpen ? 'rotate-180' : ''}`} />

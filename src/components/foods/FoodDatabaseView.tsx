@@ -85,7 +85,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
             role="tab"
             aria-selected={mode === m.id}
             onClick={() => setMode(m.id)}
-            className={`min-h-[44px] rounded-lg px-1 text-xs font-bold leading-tight ${mode === m.id ? 'bg-golden text-charcoal' : 'text-creamMuted'}`}
+            className={`min-h-[44px] rounded-lg px-1 text-xs font-bold leading-tight ${mode === m.id ? 'bg-golden text-ink' : 'text-creamMuted'}`}
           >
             {m.label}
           </button>
@@ -118,7 +118,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
               <button type="button" onClick={() => onEdit(f)} className="card block w-full p-3 text-left active:scale-[0.99]">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="break-words font-bold leading-snug text-cream">{f.name}</p>
-                  <p className="shrink-0 font-bold text-golden tabular-nums">{f.calories} kcal</p>
+                  <p className="shrink-0 font-bold text-accent tabular-nums">{f.calories} kcal</p>
                 </div>
                 <p className="text-xs text-creamMuted tabular-nums">
                   cada {fmt(f.baseAmount)} {f.unitType} · P: {fmt(f.protein)}g · C: {fmt(f.carbs)}g · G: {fmt(f.fat)}g
@@ -127,7 +127,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
                 {f.portions.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {f.portions.map((p) => (
-                      <span key={p.id} className="rounded-full border border-line bg-surfaceHover px-2 py-0.5 text-xs text-creamMuted">
+                      <span key={p.id} className="rounded-full bg-surfaceHover px-2 py-0.5 text-xs text-creamMuted">
                         {p.label} ({fmt(p.gramsOrMl)}
                         {f.unitType})
                       </span>
@@ -140,7 +140,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
           {mine.length === 0 && (
             <li className="card p-4 text-sm text-creamMuted">
               No encontraste lo que buscás. Probá en{' '}
-              <button type="button" className="font-bold text-golden underline" onClick={() => setMode('online')}>
+              <button type="button" className="font-bold text-accent underline" onClick={() => setMode('online')}>
                 Buscar Online
               </button>{' '}
               o creá uno nuevo.
@@ -156,7 +156,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
               <button type="button" onClick={() => onEditRecipe(r)} className="card block w-full p-3 text-left active:scale-[0.99]">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="break-words font-bold leading-snug text-cream">{r.name}</p>
-                  <p className="shrink-0 font-bold text-golden tabular-nums">
+                  <p className="shrink-0 font-bold text-accent tabular-nums">
                     {r.servings && r.servings > 1 ? `${Math.round(r.totalCalories / r.servings)} kcal/porción` : `${r.totalCalories} kcal`}
                   </p>
                 </div>
@@ -180,12 +180,12 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
         <div className="space-y-3">
           {errors.length > 0 && (
             <div role="alert" className="card flex gap-2 p-3 text-sm text-cream">
-              <AlertCircle size={18} className="mt-0.5 shrink-0 text-golden" />
+              <AlertCircle size={18} className="mt-0.5 shrink-0 text-accent" />
               <div>
                 {errors.map((e) => (
                   <p key={e}>{e}</p>
                 ))}
-                <button type="button" className="mt-2 font-bold text-golden underline" onClick={() => onCreate({ ...blankDraft, name: query.trim() })}>
+                <button type="button" className="mt-2 font-bold text-accent underline" onClick={() => onCreate({ ...blankDraft, name: query.trim() })}>
                   Cargarlo manualmente
                 </button>
               </div>
@@ -198,7 +198,7 @@ export function FoodDatabaseView({ foods, recipes, onEdit, onCreate, onEditRecip
               <li key={r.key} className="card p-3">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="min-w-0 break-words font-bold leading-snug text-cream">{r.draft.name}</p>
-                  <p className="shrink-0 font-bold text-golden tabular-nums">{r.draft.calories} kcal</p>
+                  <p className="shrink-0 font-bold text-accent tabular-nums">{r.draft.calories} kcal</p>
                 </div>
                 <p className="text-xs text-creamMuted tabular-nums">
                   {r.sourceLabel}
@@ -240,7 +240,7 @@ function ImportSharedField({ onImport }: { onImport: (draft: FoodDraft) => void 
           Importar
         </button>
       </div>
-      {error && <p className="mt-2 text-sm text-[#D97706]">{error}</p>}
+      {error && <p className="mt-2 text-sm text-caution-ink">{error}</p>}
     </details>
   );
 }

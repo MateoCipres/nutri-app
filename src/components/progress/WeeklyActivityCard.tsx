@@ -23,9 +23,9 @@ export function WeeklyActivityCard({ profile }: { profile: UserProfile }) {
       <div className="mt-3 grid grid-cols-2 gap-2 tabular-nums">
         <div className="rounded-xl bg-charcoal p-3">
           <p className="flex items-center gap-1.5 text-xs text-creamMuted">
-            <Footprints size={14} className="text-golden" /> Pasos / día
+            <Footprints size={14} className="text-accent" /> Pasos / día
           </p>
-          <p className={`text-xl font-extrabold ${data.stepsAvg != null && data.stepsAvg >= stepsGoal ? 'text-golden' : 'text-cream'}`}>
+          <p className={`text-xl font-extrabold ${data.stepsAvg != null && data.stepsAvg >= stepsGoal ? 'text-accent' : 'text-cream'}`}>
             {data.stepsAvg != null ? formatThousands(data.stepsAvg) : '—'}
           </p>
           <p className="text-[11px] text-creamMuted">
@@ -34,9 +34,9 @@ export function WeeklyActivityCard({ profile }: { profile: UserProfile }) {
         </div>
         <div className="rounded-xl bg-charcoal p-3">
           <p className="flex items-center gap-1.5 text-xs text-creamMuted">
-            <Moon size={14} className="text-golden" /> Sueño / noche
+            <Moon size={14} className="text-accent" /> Sueño / noche
           </p>
-          <p className={`text-xl font-extrabold ${data.sleepAvg != null && data.sleepAvg >= sleepGoal ? 'text-golden' : 'text-cream'}`}>
+          <p className={`text-xl font-extrabold ${data.sleepAvg != null && data.sleepAvg >= sleepGoal ? 'text-accent' : 'text-cream'}`}>
             {data.sleepAvg != null ? formatSleep(data.sleepAvg) : '—'}
           </p>
           <p className="text-[11px] text-creamMuted">
