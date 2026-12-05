@@ -3,6 +3,7 @@ import { CheckInCard } from './CheckInCard';
 import { AdherenceChart } from './AdherenceChart';
 import { WeeklyActivityCard } from './WeeklyActivityCard';
 import { WelcomeCard } from '../dashboard/WelcomeCard';
+import { WeeklySummaryButton } from './WeeklySummary';
 import { WeeklyShareButton } from './WeeklyShareButton';
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -73,6 +74,7 @@ export function ProgressHistoryView({ profile, goals, supplements, onOpenProfile
         <>
           <CheckInCard goals={goals} />
           <WeeklyShareButton />
+          <WeeklySummaryButton clinical={false} kcalGoal={goals.targetCalories} />
           <GoalDotsCalendar profile={profile} goals={goals} goalData={goalData} onSetGoal={onOpenProfile} />
           <AdherenceChart targetCalories={goals.targetCalories} />
           <WeeklyActivityCard profile={profile} />

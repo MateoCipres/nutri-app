@@ -1,3 +1,4 @@
+import { WeeklySummaryButton } from '../progress/WeeklySummary';
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ClipboardList, PencilLine, RefreshCw, Sparkles, Stethoscope, Dumbbell } from 'lucide-react';
@@ -250,6 +251,7 @@ export function ClinicalProgressView({ plan }: { plan: NutritionistPlan | null; 
           </ul>
         )}
       </section>
+      <WeeklySummaryButton clinical plan={plan} />
       <DoctorSummaryButton plan={plan} />
       <ClinicalDisclaimer />
     </div>

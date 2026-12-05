@@ -102,7 +102,7 @@ export function MealStageSection({ stage, entries, yesterdayEntries, unitByFoodI
                   }}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
                 >
-                  <CopyPlus size={16} /> Copiar de ayer ({yesterdayKcal} kcal)
+                  ↻ Repetir ayer ({yesterdayKcal} kcal)
                 </button>
               )}
             </div>

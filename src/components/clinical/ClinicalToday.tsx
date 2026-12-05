@@ -3,7 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { createTapGuard } from '../../utils/tapGuard';
 import { ArrowLeftRight, Check, ClipboardList, Droplet, Inbox, Plus, RefreshCw, Undo2, UtensilsCrossed } from 'lucide-react';
 import { db } from '../../db/database';
-import { ensurePlanDay, setDishEaten, setDishSkipped, setPlanSnack, substituteDayItem } from '../../hooks/useClinical';
+import { addClinicalExtra, ensurePlanDay, setDayDish, setDishEaten, setDishSkipped, setPlanSnack, substituteDayItem } from '../../hooks/useClinical';
+import { checkPhraseForDay, dayItems } from '../../services/dayBalance';
 import { effectiveMeals, isSnackMeal, snackMeal } from '../../services/planGenerator';
 import { DishChooserSheet, MealBuilderSheet } from './MealBuilder';
 import { eatenDishLiquidsMl, fluidLevel, substitutesFor } from '../../services/clinicalTools';
@@ -18,7 +19,7 @@ import type { ClinicalExtra } from '../../types/nutrition';
 import { toMin } from '../../services/medications';
 import { CookingGuide, DishIngredients } from './CookingGuide';
 import type { FluidKind, NutritionistPlan, PlanDish, WellbeingFeeling } from '../../types/nutrition';
-import { currentTimeHHmm, toDateKey } from '../../utils/helpers';
+import { currentTimeHHmm, shiftDateKey, toDateKey } from '../../utils/helpers';
 
 interface ClinicalTodayProps {
   plan: NutritionistPlan | null;
@@ -164,8 +165,12 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
   const [chooser, setChooser] = useState<string | null>(null);
   const [builder, setBuilder] = useState<{ mealId?: string } | null>(null);
   const [adding, setAdding] = useState<{ mealId?: string } | null>(null);
-  const { extras } = useTodayItems(plan, date);
+  const { extras, dishes: todayDishes } = useTodayItems(plan, date);
   const offer = useUndo();
+  // "↻ Repetir ayer": lo que se comió ayer en cada comida (plato marcado como comido y lo agregado a mano).
+  const yesterday = shiftDateKey(date, -1);
+  const yDay = useLiveQuery(() => db.planDays.where('date').equals(yesterday).first(), [yesterday]);
+  const yExtras = useLiveQuery(() => db.clinicalExtras.where('date').equals(yesterday).toArray(), [yesterday]);
   const meals = effectiveMeals(plan);
   const mealIds = meals.map((m) => m.id).join('|');
   useEffect(() => {
@@ -217,6 +222,49 @@ function PlanTodayCard({ plan, date }: { plan: NutritionistPlan; date: string })
             busy={busy === d.mealId}
             extras={extras.filter((e) => e.mealId === d.mealId)}
             onAddFree={() => setAdding({ mealId: d.mealId })}
+            onRepeat={(() => {
+              // Sólo con la comida de hoy vacía y algo comido ayer en esa misma comida (del mismo plan).
+              if (d.eatenAt || d.skipped || extras.some((e) => e.mealId === d.mealId)) return undefined;
+              const yDish = yDay && yDay.planId === plan.id ? yDay.dishes.find((x) => x.mealId === d.mealId && x.eatenAt && !x.skipped) : undefined;
+              const yEx = (yExtras ?? []).filter((e) => e.mealId === d.mealId && !e.planned);
+              if (!yDish && !yEx.length) return undefined;
+              const count = (yDish ? 1 : 0) + yEx.length;
+              return {
+                label: `↻ Repetir ayer (${count} ${count === 1 ? 'cosa' : 'cosas'})`,
+                run: () =>
+                  run(d.mealId, async () => {
+                    const prevDish = d;
+                    const now = currentTimeHHmm();
+                    if (yDish) {
+                      await setDayDish(date, d.mealId, yDish);
+                      await setDishEaten(date, d.mealId, now);
+                    }
+                    // Cada alimento se vuelve a revisar con la guía de HOY: lo que hoy no está permitido no se copia.
+                    const ids: number[] = [];
+                    const blocked: string[] = [];
+                    const added: ClinicalExtra[] = [];
+                    for (const e of yEx) {
+                      const r = checkPhraseForDay(e.text, plan, dayItems(plan, todayDishes, [...extras, ...added]));
+                      const status = r?.status ?? 'no-figura';
+                      if (status === 'prohibido') {
+                        blocked.push(e.text);
+                        continue;
+                      }
+                      const row = { date, mealId: d.mealId, mealLabel: d.mealLabel, text: e.text, status, ...(e.foodId != null ? { foodId: e.foodId } : {}) };
+                      ids.push((await addClinicalExtra(row)) as number);
+                      added.push({ ...row, createdAt: Date.now() });
+                    }
+                    const note = blocked.length ? ` No se copió ${blocked.join(', ')}: hoy figura como no permitido.` : '';
+                    offer(`Copiado desde ayer.${note}`, async () => {
+                      await db.clinicalExtras.bulkDelete(ids);
+                      if (yDish) {
+                        await setDishEaten(date, d.mealId, null);
+                        await setDayDish(date, d.mealId, prevDish);
+                      }
+                    });
+                  }),
+              };
+            })()}
             onEat={() =>
               run(d.mealId, async () => {
                 const prev = d.eatenAt ?? null;
@@ -268,9 +316,11 @@ interface DishCardProps {
   /** Lo agregado a mano en esta comida y cómo sumar más. */
   extras?: ClinicalExtra[];
   onAddFree?: () => void;
+  /** "↻ Repetir ayer": sólo con esta comida vacía y algo comido ayer en la misma comida. */
+  onRepeat?: { label: string; run: () => void };
 }
 
-export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSkip, onRemoveSnack, extras = [], onAddFree }: DishCardProps) {
+export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSkip, onRemoveSnack, extras = [], onAddFree, onRepeat }: DishCardProps) {
   const done = !!dish.eatenAt;
   const skipped = !!dish.skipped;
   const shortLabel = dish.mealLabel.replace(/\s*\(.*\)/, '');
@@ -301,6 +351,16 @@ export function DishCard({ plan, date, dish, busy, onEat, onSwap, onBuild, onSki
             </>
           ) : (
             <p className="mt-1 text-sm text-creamMuted">Esta comida no tiene alimentos permitidos cargados (o todos están en tu lista de prohibidos): completala en Perfil → Ver / editar con lo que indica tu profesional.</p>
+          )}
+          {onRepeat && !done && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onRepeat.run}
+              className="mt-2 inline-flex min-h-[44px] items-center rounded-xl border border-golden/50 px-3 text-sm font-bold text-golden active:scale-[0.98] disabled:opacity-50"
+            >
+              {onRepeat.label}
+            </button>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             {done ? (
