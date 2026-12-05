@@ -179,7 +179,7 @@ function WatchScanSheet({ open, date, onClose, onSaved }: { open: boolean; date:
     const r = await withUpdateHold('lectura del reloj', () => scanWatchImage(file));
     if (!r.ok) {
       setEngine('local');
-      setNote(scanFailMessage(r.reason));
+      setNote(scanFailMessage(r.reason, r.detail));
       setStep('confirm');
       return;
     }

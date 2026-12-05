@@ -1,4 +1,5 @@
 import type { WatchParse } from '../../api/parse-watch';
+import { fallbackLabel } from '../components/layout/EnginePill';
 
 /**
  * Pantalla del reloj → /api/parse-watch (Gemini Vision con la clave del servidor). En el celular no hay ninguna clave.
@@ -9,7 +10,7 @@ import type { WatchParse } from '../../api/parse-watch';
 export const MAX_WIDTH = 1024;
 export const JPEG_QUALITY = 0.8;
 
-export type WatchScanResult = { ok: true; reading: WatchParse } | { ok: false; reason: 'offline' | 'network' | 'http' | 'fallback' | 'invalid' | 'image' };
+export type WatchScanResult = { ok: true; reading: WatchParse } | { ok: false; reason: 'offline' | 'network' | 'http' | 'fallback' | 'invalid' | 'image'; detail?: string };
 
 /** Medidas finales: nunca más de 1024 px de ancho ni más de 2048 de alto (capturas muy largas), sin agrandar. */
 export function fitSize(w: number, h: number, maxW = MAX_WIDTH, maxH = MAX_WIDTH * 2): { w: number; h: number } {
@@ -77,9 +78,10 @@ export async function scanWatchImage(file: Blob, f: typeof fetch = fetch, timeou
   const t = setTimeout(() => c.abort(), timeoutMs);
   try {
     const res = await f('/api/parse-watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: c.signal });
-    if (!res.ok) return { ok: false, reason: 'http' };
+    if (!res.ok) return { ok: false, reason: 'http', detail: `http_${res.status}` };
     const j = (await res.json().catch(() => null)) as unknown;
-    if ((j as { fallback?: boolean } | null)?.fallback) return { ok: false, reason: 'fallback' };
+    const fb = j as { fallback?: boolean; fallbackReason?: unknown } | null;
+    if (fb?.fallback) return { ok: false, reason: 'fallback', detail: typeof fb.fallbackReason === 'string' ? fb.fallbackReason.slice(0, 40) : undefined };
     return isReading(j) ? { ok: true, reading: j } : { ok: false, reason: 'invalid' };
   } catch {
     return { ok: false, reason: 'network' };
@@ -89,13 +91,14 @@ export async function scanWatchImage(file: Blob, f: typeof fetch = fetch, timeou
 }
 
 /** Mensaje en castellano para cuando no se pudo leer (siempre con la salida: cargar a mano). */
-export function scanFailMessage(reason: Exclude<WatchScanResult, { ok: true }>['reason']): string {
+export function scanFailMessage(reason: Exclude<WatchScanResult, { ok: true }>['reason'], detail?: string): string {
+  const why = fallbackLabel(detail);
   switch (reason) {
     case 'offline':
       return 'Sin conexión: cargá los datos a mano.';
     case 'image':
       return 'No se pudo abrir la imagen. Probá con otra captura o cargá los datos a mano.';
     default:
-      return 'No se pudo leer la pantalla ahora. Cargá los datos a mano.';
+      return `No se pudo leer la pantalla ahora${why ? ` (${why})` : ''}. Cargá los datos a mano.`;
   }
 }
