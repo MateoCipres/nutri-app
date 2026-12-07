@@ -6,7 +6,7 @@ import { foodNameOf, swapCandidates, swapInParse } from '../../utils/reviewSwap'
 import { QuickFoodForm } from '../layout/QuickFoodForm';
 import { estimateToInput, itemToInput, keepScanMinerals, replaceItem, resolveUnknown, scanToInput, type QuickFoodInput } from '../../utils/quickFood';
 import { ScanForUnknown } from '../foods/ScanForUnknown';
-import { aiEstimateAllowed, requestFoodEstimate } from '../../services/parseLogClient';
+import { aiEstimateAllowed, estimatePhrase, requestFoodEstimate } from '../../services/parseLogClient';
 import { useOnline } from '../../hooks/useOnline';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
@@ -310,7 +310,7 @@ function UnknownRow({
   onResolve: (it: ResolvedItem) => void;
   onRemove: () => void;
 }) {
-  const [q, setQ] = useState(() => parseChunk(raw).foodText);
+  const [q, setQ] = useState(() => parseChunk(estimatePhrase(raw)).foodText);
   const [creating, setCreating] = useState(false);
   const [estimating, setEstimating] = useState(false);
   const [estError, setEstError] = useState<string | null>(null);
@@ -318,7 +318,8 @@ function UnknownRow({
   // Lo que dio la foto cuando no alcanzó para resolverlo solo (sin valores): se completa en el formulario.
   const [fromScan, setFromScan] = useState<{ input: QuickFoodInput; notice?: string } | null>(null);
   const name = (() => {
-    const n = foodNameOf(raw) || raw.trim();
+    const clean = estimatePhrase(raw);
+    const n = foodNameOf(clean) || clean;
     return n.charAt(0).toUpperCase() + n.slice(1);
   })();
   const scanned = (draft: FoodDraft, notice?: string) => {
@@ -335,7 +336,7 @@ function UnknownRow({
     setEstimating(true);
     setEstError(null);
     const r = await requestFoodEstimate(raw, 'standard').finally(() => setEstimating(false));
-    if (r.ok) onResolve(resolveUnknown(raw, estimateToInput(r.estimate), 'ia', true));
+    if (r.ok) onResolve(resolveUnknown(raw, estimateToInput(r.estimate), 'ia', true, r.engine === 'local' ? 'Estimado (porción típica) · revisalo' : undefined));
     else {
       setEstError('No pude estimarlo con IA. Cargá los valores a mano (están en la etiqueta o en la web del local).');
       setCreating(true);

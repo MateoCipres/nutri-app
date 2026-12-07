@@ -1,4 +1,5 @@
 import type { FluidKind, Medication, MedicationLog, NutritionistPlan, PlanDish, PlanMeal } from '../types/nutrition';
+import { recoverDroppedFoods } from '../utils/clauseCoverage';
 import { cleanText, inRange, LIMITS } from './domainLimits';
 import { normalizeText } from '../utils/foodSearch';
 import { amountQty, canEatPhrase, splitPhrase, type PhraseResult, type SafetyStatus } from './clinicalTools';
@@ -482,8 +483,12 @@ const SLOT_KIND: Record<string, MealKind | null> = { desayuno: 'desayuno', almue
  * de la IA (no se re-interpreta), pero cada alimento y cada componente pasa por el semáforo de la guía del médico, el
  * balance del día y los topes de líquidos. Nada se recomienda ni se agrega.
  */
-export function voiceLogFromSemantic(sp: SemanticParse, ctx: VoiceContext): VoiceLog {
-  return sanitizeVoiceLog(voiceLogFromSemanticRaw(sp, ctx));
+export function voiceLogFromSemantic(sp: SemanticParse, ctx: VoiceContext, text = ''): VoiceLog {
+  const ai = voiceLogFromSemanticRaw(sp, ctx);
+  if (!text.trim()) return sanitizeVoiceLog(ai);
+  // Ninguna comida dicha se pierde: lo que la IA salteó se recupera del parser offline (y pasa por el semáforo igual).
+  const offline = parseDailyVoiceOrTextLog(text, ctx);
+  return sanitizeVoiceLog({ ...ai, foods: recoverDroppedFoods(ai.foods, offline.foods, ai.liquids.map((l) => l.text)) });
 }
 
 function voiceLogFromSemanticRaw(sp: SemanticParse, ctx: VoiceContext): VoiceLog {

@@ -2,7 +2,8 @@ import type { EnergyLevel, FoodCategory, MoodLevel, SemanticComponent, SemanticM
 import type { FoodItem, MealStage, RecipeIngredient, WellbeingFeeling } from '../types/nutrition';
 import { WORLD_CATALOG } from '../data/worldCatalog';
 import { catalogFoods } from './catalogFoods';
-import { extractWorkouts, isPlainOnly, sanitizeDayLog, matchLoadedMed, normalizeDayText, plainLiquidLabel, type DayLogContext, type DayLogParse, type ParsedMeal, type ParsedMood, type ParsedWorkout } from './fullDayParser';
+import { contentWords, recoverDroppedClauses, wordsIn } from './clauseCoverage';
+import { extractWorkouts, isPlainOnly, parseFullDayConversationalLog, sanitizeDayLog, matchLoadedMed, normalizeDayText, plainLiquidLabel, type DayLogContext, type DayLogParse, type ParsedMeal, type ParsedMood, type ParsedWorkout } from './fullDayParser';
 import { applySavedMealVariants, findSavedMeal, fuzzyMatchFood, ingredientFrom, itemFor, nutrientsFor, semanticSimilarity, totalsOf, unknownItem, type FoodPool, type ResolvedItem } from './mealResolver';
 import { parseChunk, resolveGrams } from './naturalLanguageParser';
 import { normalizeText } from './foodSearch';
@@ -61,7 +62,8 @@ export interface Grounded {
 /** Alimento de la base para lo que entendió la IA, sin cruzar de familia. null = "No reconocido". */
 export function groundFood(query: string, category: FoodCategory | null, pool: Pick<FoodPool, 'foods' | 'catalog'>): Grounded | null {
   const strict = fuzzyMatchFood(query, pool);
-  if (strict && sameFamily(strict.food, category)) return { food: strict.food, from: strict.from, similarity: strict.score / 100, approx: false };
+  // Un nombre exacto (o su genérico: "triple", "verdura") manda aunque la IA haya elegido otra categoría.
+  if (strict && (strict.score >= 100 || sameFamily(strict.food, category))) return { food: strict.food, from: strict.from, similarity: strict.score / 100, approx: false };
   let best: Grounded | null = null;
   const consider = (f: FoodItem, from: Grounded['from']) => {
     if (!sameFamily(f, category)) return;
@@ -161,6 +163,24 @@ function withMinerals(it: ResolvedItem, parts: { food: FoodItem; grams: number }
 
 const scaleIngredients = (ings: RecipeIngredient[], f: number) => ings.map((x) => ({ ...x, totalGramsOrMl: Math.round(x.totalGramsOrMl * f), calories: Math.round(x.calories * f), protein: r1(x.protein * f), carbs: r1(x.carbs * f), fat: r1(x.fat * f) }));
 
+/**
+ * ¿El plato completo es un alimento de la base? Se busca por el nombre que dijo la persona y por "base de componentes";
+ * vale sólo si el alimento nombra a todos los componentes y no agrega nada que no se dijo (así "medialunas con queso"
+ * no se vuelve "Medialuna de jamón y queso" ni "milanesa con puré" se vuelve "Milanesa").
+ */
+function wholeDishFood(m: SemanticMeal, pool: FoodPool): { food: FoodItem; from: 'base' | 'catalogo' } | null {
+  const comps = m.components.map((c) => c.query).join(' ');
+  if (!contentWords(comps).length) return null;
+  const said = `${m.displayName} ${m.baseFoodQuery} ${comps}`;
+  for (const q of [m.displayName, `${m.baseFoodQuery} de ${m.components.map((c) => c.query).join(' y ')}`]) {
+    if (!q?.trim()) continue;
+    const hit = fuzzyMatchFood(q, pool);
+    if (!hit || hit.score < 90) continue;
+    if (wordsIn(comps, hit.food.name) && wordsIn(hit.food.name, said)) return { food: hit.food, from: hit.from };
+  }
+  return null;
+}
+
 /** Un plato tal como lo entendió la IA: base × cantidad + todos sus componentes, en UN solo ítem. */
 function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
   const display = cap(m.displayName || m.baseFoodQuery);
@@ -175,8 +195,18 @@ function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
     return [{ ...it, grams: Math.round(it.grams * f), calories: Math.round(it.calories * f), protein: r1(it.protein * f), carbs: r1(it.carbs * f), fat: r1(it.fat * f), portionLabel: `${fmt(f)} × ${it.portionLabel}`, ...(it.ingredients ? { ingredients: scaleIngredients(it.ingredients, f) } : {}) }];
   }
 
+  // 2) El plato entero ya existe como un alimento ("4 triples de verdura" = Sándwich de miga triple de verdura × 4):
+  //    sus "componentes" sólo lo describen, no se desarma (ni se le suma nada).
+  const whole = m.components.length ? wholeDishFood(m, pool) : null;
+  if (whole) {
+    const g = baseGrams(m, whole.food);
+    return [itemFor(display, whole.food, g.grams, g.label, whole.from)];
+  }
   const base = groundFood(m.baseFoodQuery, m.baseCategory, pool);
-  // 2) Alimento solo.
+  // Plato cuya base no se reconoce: UN solo "⚠️ No reconocido" con la frase entera (y su cantidad). Nunca un plato
+  // armado con los componentes y, aparte, el mismo plato como ⚠️.
+  if (!base && m.components.length) return [unknownItem(m.quantity !== 1 ? `${fmt(m.quantity)} ${display.toLowerCase()}` : display)];
+  // 3) Alimento solo.
   if (!m.components.length) {
     if (!base) return [unknownItem(display)];
     const g = baseGrams(m, base.food);
@@ -256,7 +286,9 @@ function groundActivity(type: string, minutes: number | null, notes: string | nu
 
 /** Lo que entendió la IA → la misma tarjeta de revisión que el resto de la app, con números de la base local. */
 export function groundSemanticParse(sp: SemanticParse, ctx: DayLogContext, text = ''): DayLogParse {
-  return sanitizeDayLog(groundSemanticRaw(sp, ctx, text));
+  const ai = sanitizeDayLog(groundSemanticRaw(sp, ctx, text));
+  // Ninguna cláusula se pierde: lo que la IA salteó ("… y una porción de tarta de pollo") se recupera del parser offline.
+  return text.trim() ? sanitizeDayLog(recoverDroppedClauses(ai, parseFullDayConversationalLog(text, ctx))) : ai;
 }
 
 function groundSemanticRaw(sp: SemanticParse, ctx: DayLogContext, _text = ''): DayLogParse {

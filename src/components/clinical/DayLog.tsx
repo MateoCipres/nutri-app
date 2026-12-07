@@ -427,7 +427,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
       setLog(null);
       return;
     }
-    setLog(toEditable(voiceLogFromSemantic(r.parse, vctx)));
+    setLog(toEditable(voiceLogFromSemantic(r.parse, vctx, full)));
     setConfirmRed(false);
   };
   const recorder = useAudioRecorder(onAudio);
@@ -479,7 +479,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
     setThinking(true);
     const r = await requestSemanticParse({ text: src, mode: 'prescribed', savedMeals: [], medications: (meds ?? []).filter((m) => m.active).map((m) => m.name), localTime: vctx.now });
     setThinking(false);
-    const parsed: VoiceLog = r.ok ? voiceLogFromSemantic(r.parse, vctx) : { ...parseDailyVoiceOrTextLog(src, vctx), engine: 'local', fallbackReason: r.detail ?? r.reason };
+    const parsed: VoiceLog = r.ok ? voiceLogFromSemantic(r.parse, vctx, src) : { ...parseDailyVoiceOrTextLog(src, vctx), engine: 'local', fallbackReason: r.detail ?? r.reason };
     setLog(toEditable(parsed));
     setConfirmRed(false);
   };
