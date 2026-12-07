@@ -204,3 +204,20 @@ describe('combinada guardada ("Batido") + lo que se dijo de ella', () => {
     ]);
   });
 });
+
+describe('respuesta REAL de Gemini a la frase del batido (07/12, capturada de producción)', () => {
+  it('un solo Batido: leche entera (no dos leches), SU proteína 35 g, SU creatina 7,5 g, Nestum 47 g y el agua aparte', async () => {
+    const real = (await import('./__fixtures__/gemini-batido-real.json')).default as unknown as SemanticParse;
+    const p = groundSemanticParse(real, { foods: FOODS, recipes: [BATIDO], supplements: SUPPS, now: new Date(2026, 11, 7, 20, 27) }, FRASE2);
+    const items = p.meals.flatMap((m) => m.items);
+    expect(items.map((i) => i.name)).toEqual(['Batido']);
+    const ings = items[0].ingredients ?? [];
+    const g = (re: RegExp) => ings.filter((x) => re.test(x.foodName)).map((x) => x.totalGramsOrMl);
+    expect(ings.filter((x) => /leche/i.test(x.foodName)).map((x) => x.foodName)).toEqual(['Leche entera']);
+    expect(g(/Vegetal/)).toEqual([35]);
+    expect(g(/Creatina/)).toEqual([7.5]);
+    expect(g(/NESTUM/)).toEqual([47]);
+    expect(ings.some((x) => x.foodName === 'Proteína Whey')).toBe(false);
+    expect(p.liquids.map((l) => l.ml)).toEqual([400]);
+  });
+});

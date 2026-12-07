@@ -43,8 +43,15 @@ export interface SemanticRequest {
 
 const hhmm = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
+/**
+ * Cuánto se espera a la IA: MÁS que el tope del servidor (22 s de Gemini + margen, maxDuration 25 s en vercel.json), así
+ * el celular nunca se rinde antes de que el servidor conteste (con una frase larga y lo propio cargado, Gemini tarda
+ * 5–15 s y a veces más). Si se pasa igual, el motivo es "timeout" ("Gemini tardó demasiado"), no "sin red".
+ */
+export const SEMANTIC_TIMEOUT_MS = 28000;
+
 /** Pide la comprensión semántica. Nunca tira error: dice por qué hay que usar el motor offline. */
-export async function requestSemanticParse(body: SemanticRequest, f: Fetch = fetch, timeoutMs = 15000): Promise<SemanticResult> {
+export async function requestSemanticParse(body: SemanticRequest, f: Fetch = fetch, timeoutMs = SEMANTIC_TIMEOUT_MS): Promise<SemanticResult> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, reason: 'offline' };
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), timeoutMs);
@@ -65,7 +72,9 @@ export async function requestSemanticParse(body: SemanticRequest, f: Fetch = fet
     const fb = j as { fallback?: boolean; fallbackReason?: unknown } | null;
     if (fb?.fallback) return { ok: false, reason: 'fallback', detail: typeof fb.fallbackReason === 'string' ? fb.fallbackReason.slice(0, 60) : undefined };
     return isSemantic(j) ? { ok: true, parse: j } : { ok: false, reason: 'invalid', detail: 'schema_error' };
-  } catch {
+  } catch (err) {
+    // Se cortó por tiempo (la IA tardó), no por falta de red.
+    if ((err as Error)?.name === 'AbortError') return { ok: false, reason: 'network', detail: 'timeout' };
     return { ok: false, reason: 'network' };
   } finally {
     clearTimeout(t);
@@ -159,7 +168,7 @@ export async function understandDayLogAudio(
   mode: ParseMode,
   f: Fetch = fetch,
 ): Promise<AudioDayLogResult> {
-  const r = await requestSemanticParse({ text: typedBefore.trim(), mode, ...semanticContext(ctx), ...audio }, f, 25000);
+  const r = await requestSemanticParse({ text: typedBefore.trim(), mode, ...semanticContext(ctx), ...audio }, f, SEMANTIC_TIMEOUT_MS);
   if (!r.ok) return r;
   const transcript = (r.parse.transcript ?? '').trim();
   const full = [typedBefore.trim(), transcript].filter(Boolean).join(' ');

@@ -152,6 +152,11 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
           ✨ Entendiendo lo que dijiste…
         </p>
       )}
+      {busy && (
+        <p className="voice-dock-note text-sm font-semibold text-accent" role="status" data-testid="ai-thinking">
+          ✨ La IA está leyendo lo que escribiste… puede tardar unos segundos.
+        </p>
+      )}
       {speech.listening && <p className="voice-dock-note text-sm font-semibold text-accent" role="status">🎙️ Te escucho… contame todo de corrido.</p>}
       {alarm && (
         <p role="alert" data-testid="alarm-reply" className="max-h-[40vh] overflow-y-auto rounded-2xl bg-avoid px-3 py-2 text-base font-bold text-cream shadow-[0_8px_24px_rgb(var(--c-backdrop)/0.12)]">

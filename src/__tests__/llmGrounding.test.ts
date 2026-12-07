@@ -224,3 +224,16 @@ describe('Cliente: el motor offline SÓLO sin IA disponible', () => {
     }
   });
 });
+
+describe('la IA tarda: el celular espera más que el servidor y, si igual se corta, dice "tardó" (no "sin red")', () => {
+  it('espera hasta 28 s (más que los 22 s del servidor) y el corte por tiempo se informa como timeout', async () => {
+    const { SEMANTIC_TIMEOUT_MS } = await import('../services/parseLogClient');
+    expect(SEMANTIC_TIMEOUT_MS).toBeGreaterThan(25000);
+    const slow = ((_u: string, init: { signal: AbortSignal }) =>
+      new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))))) as unknown as typeof fetch;
+    const r = await requestSemanticParse({ text: 'comí una banana', mode: 'standard', savedMeals: [], medications: [] }, slow, 20);
+    expect(r).toEqual({ ok: false, reason: 'network', detail: 'timeout' });
+    const { fallbackLabel } = await import('../components/layout/EnginePill');
+    expect(fallbackLabel('timeout')).toBe('Gemini tardó demasiado');
+  });
+});
