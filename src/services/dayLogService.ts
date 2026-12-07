@@ -1,13 +1,15 @@
 import { db } from '../db/database';
 import { activityById, metCalories } from './workoutMath';
 import { ensureFoodId } from './catalogSearch';
+import { markSupplementTaken, unmarkSupplementTaken } from './supplementStock';
+import { supplementAmountFor } from './supplementFoods';
 import type { DailySleep, DailySteps, MealEntry, MedicationLog, WeightLog, WellbeingLog } from '../types/nutrition';
 import { daySchedule, setMedicationStatus, toMin } from './medications';
 import type { DayLogParse } from '../utils/fullDayParser';
 import { ingredientFrom, totalsOf, type ResolvedItem } from '../utils/mealResolver';
 import { catalogFoods } from '../utils/catalogFoods';
 import { normalizeText } from '../utils/foodSearch';
-import type { RecipeIngredient, SavedRecipe } from '../types/nutrition';
+import type { FoodItem, RecipeIngredient, SavedRecipe } from '../types/nutrition';
 import { currentTimeHHmm, defaultTimeForStage, shiftDateKey } from '../utils/helpers';
 
 /**
@@ -28,7 +30,27 @@ export interface DayLogUndo {
   meds?: { medicationId: number; time: string; prev: MedicationLog | null }[];
   /** Combinadas nuevas creadas con "💾 Guardar también en Mis Combinadas". */
   recipeIds?: number[];
+  /** Suplementos marcados como tomados por una comida ("el batido con la proteína y la creatina"). */
+  supplementLogIds?: number[];
 }
+
+/** Suplementos propios que hay en lo que se va a guardar, con los gramos de cada uno (sumados si se repite). */
+export function supplementsInLog(p: DayLogParse): Map<number, number> {
+  const out = new Map<number, number>();
+  const add = (food: { supplementId?: number } | null | undefined, grams: number) => {
+    if (food?.supplementId == null || !(grams > 0)) return;
+    out.set(food.supplementId, (out.get(food.supplementId) ?? 0) + grams);
+  };
+  for (const meal of p.meals)
+    for (const it of meal.items) {
+      if (it.parts) for (const x of it.parts) add(x.food, x.grams);
+      else add(it.food, it.grams);
+    }
+  return out;
+}
+
+/** El suplemento vive en Suplementos, no en la base de alimentos: en la comida queda sin id de alimento. */
+const foodIdFor = (food: FoodItem) => (food.supplementId != null ? Promise.resolve(0) : ensureFoodId(food));
 
 export interface SaveDayLogOptions {
   date: string;
@@ -48,7 +70,7 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
   // Los alimentos del catálogo se copian a la base antes de la transacción (ensureFoodId abre la suya).
   const foodIds = new Map<object, number>();
   // Un alimento creado en la revisión con "Guardar en mis alimentos" destildado sólo queda en el día (foodId 0).
-  for (const meal of p.meals) for (const it of meal.items) if (it.food && !it.ingredients && it.keepInFoods !== false) foodIds.set(it, await ensureFoodId(it.food));
+  for (const meal of p.meals) for (const it of meal.items) if (it.food && !it.ingredients && it.keepInFoods !== false) foodIds.set(it, await foodIdFor(it.food));
 
   await db.transaction('rw', [db.entries, db.waterLogs, db.workoutLogs, db.weightLogs, db.dailySleep, db.dailySteps, db.wellbeingLogs], async () => {
     // Comidas
@@ -211,6 +233,16 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
     await setMedicationStatus(med.id!, date, pick.time, 'tomado', now);
     (undo.meds ??= []).push({ medicationId: med.id!, time: pick.time, prev });
   }
+
+  // Suplementos: "un scoop de la proteína que cargué" en el batido también marca la toma del día (una vez por día;
+  // sus macros ya están en la comida, así que la toma no suma otra vez al diario).
+  for (const [supplementId, grams] of supplementsInLog(p)) {
+    const s = await db.supplements.get(supplementId);
+    if (!s || s.active === false) continue;
+    if ((await db.supplementLogs.where('date').equals(date).toArray()).some((l) => l.supplementId === supplementId)) continue;
+    const log = await markSupplementTaken(s, date, now, supplementAmountFor(s, grams), true);
+    if (log.id != null) (undo.supplementLogIds ??= []).push(log.id);
+  }
   return undo;
 }
 
@@ -218,7 +250,7 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
 async function comboIngredients(it: ResolvedItem, foodIds: Map<object, number>): Promise<RecipeIngredient[]> {
   if (it.parts && it.ingredients && it.parts.length === it.ingredients.length) {
     const out: RecipeIngredient[] = [];
-    for (let i = 0; i < it.parts.length; i++) out.push({ ...it.ingredients[i], foodId: await ensureFoodId(it.parts[i].food) });
+    for (let i = 0; i < it.parts.length; i++) out.push({ ...it.ingredients[i], foodId: await foodIdFor(it.parts[i].food) });
     return out;
   }
   if (it.ingredients) {
@@ -232,12 +264,17 @@ async function comboIngredients(it: ResolvedItem, foodIds: Map<object, number>):
     }
     return out;
   }
-  if (it.food && it.grams > 0) return [{ ...ingredientFrom(it.food, it.grams, it.portionLabel), foodId: foodIds.get(it) ?? (await ensureFoodId(it.food)) }];
+  if (it.food && it.grams > 0) return [{ ...ingredientFrom(it.food, it.grams, it.portionLabel), foodId: foodIds.get(it) ?? (await foodIdFor(it.food)) }];
   return [];
 }
 
 /** Revierte exactamente lo que hizo saveDayLog. */
 export async function undoDayLog(u: DayLogUndo): Promise<void> {
+  for (const id of u.supplementLogIds ?? []) {
+    const log = await db.supplementLogs.get(id);
+    const s = log ? await db.supplements.get(log.supplementId) : undefined;
+    if (log && s) await unmarkSupplementTaken(s, log, u.date);
+  }
   for (const m of u.meds ?? []) await setMedicationStatus(m.medicationId, u.date, m.time, m.prev?.status ?? null, m.prev?.takenAt);
   if (u.recipeIds?.length) await db.recipes.bulkDelete(u.recipeIds);
   await db.transaction('rw', [db.entries, db.waterLogs, db.workoutLogs, db.weightLogs, db.dailySleep, db.dailySteps, db.wellbeingLogs], async () => {

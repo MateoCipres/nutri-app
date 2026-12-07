@@ -3,6 +3,7 @@ import type { FoodItem, SavedRecipe } from '../types/nutrition';
 import { normalizeText } from '../utils/foodSearch';
 import { parseFullDayConversationalLog, type DayLogContext, type DayLogParse } from '../utils/fullDayParser';
 import { groundSemanticParse } from '../utils/llmGrounding';
+import { supplementFoods } from './supplementFoods';
 
 /**
  * Registro por voz/texto en 2 niveles:
@@ -118,9 +119,27 @@ export function savedCombosContext(recipes: SavedRecipe[]): SavedComboCtx[] {
   });
 }
 
+/**
+ * Suplementos cargados para la IA, con sus macros y su toma: "un scoop de la proteína que cargué" es ESA proteína.
+ * Van primero (con el origen "propio", el mismo contrato que los alimentos de la persona).
+ */
+export function supplementsContext(supplements: DayLogContext['supplements']): UserFoodCtx[] {
+  return supplementFoods(supplements).slice(0, 20).map((f) => ({
+    name: f.name,
+    brand: 'Mis suplementos',
+    per: `${r1(f.baseAmount)} ${f.unitType}`,
+    kcal: r1(f.calories),
+    protein: r1(f.protein),
+    carbs: r1(f.carbs),
+    fat: r1(f.fat),
+    serving: `${f.portions[0].label} ${r1(f.portions[0].gramsOrMl)} ${f.unitType}`,
+    origin: 'propio' as const,
+  }));
+}
+
 /** Contexto que la IA necesita (lo propio de la persona, combos guardados, remedios cargados y hora del celular). */
 const semanticContext = (ctx: DayLogContext) => ({
-  userFoods: userFoodsContext(ctx.foods, ctx.recentFoodNames),
+  userFoods: [...supplementsContext(ctx.supplements), ...userFoodsContext(ctx.foods, ctx.recentFoodNames)].slice(0, 90),
   savedCombos: savedCombosContext(ctx.recipes),
   savedMeals: ctx.recipes.map((x) => x.name).slice(0, 50),
   medications: (ctx.medications ?? []).filter((m) => m.active !== false).map((m) => m.name).slice(0, 30),

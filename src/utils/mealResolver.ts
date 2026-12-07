@@ -1,3 +1,4 @@
+import { matchSupplementFood } from '../services/supplementFoods';
 import type { FoodItem, RecipeIngredient, SavedRecipe } from '../types/nutrition';
 import { catalogFoods } from './catalogFoods';
 import { AR_SYNONYM_GROUPS, editDistance, normalizeText, scoreFoodMatch, wordVariants } from './foodSearch';
@@ -49,6 +50,8 @@ export interface FoodPool {
   recipes: SavedRecipe[];
   /** Por defecto, todo el catálogo mundial. */
   catalog?: FoodItem[];
+  /** Suplementos cargados (como alimentos en memoria): "proteína" / "creatina" son los propios, no el catálogo. */
+  supplements?: FoodItem[];
 }
 
 // ---------------------------------------------------------------------------
@@ -321,10 +324,13 @@ export function matchOwnByTokens<T extends { name: string; brand?: string }>(que
 /** Alimentos que cargó la persona (a mano, por etiqueta o código de barras): no las copias del catálogo. */
 export const ownFoods = (foods: FoodItem[]) => foods.filter((f) => f.source !== 'catalogo');
 
-export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'catalog'>, _minScore?: number): { food: FoodItem; score: number; from: 'base' | 'catalogo' } | null {
+export function fuzzyMatchFood(query: string, pool: Pick<FoodPool, 'foods' | 'catalog' | 'supplements'>, _minScore?: number): { food: FoodItem; score: number; from: 'base' | 'catalogo' } | null {
   void _minScore;
   const nq = normalizeText(query);
   if (!nq) return null;
+  // "Un scoop de proteína (la que cargué)": el suplemento propio manda sobre la base y el catálogo.
+  const sup = matchSupplementFood(query, pool.supplements);
+  if (sup) return { food: sup, score: 100, from: 'base' };
   const mine = bestStrict(pool.foods, query);
   if (mine && mine.conf >= 0.95) return { food: mine.item, score: Math.round(mine.conf * 100), from: 'base' };
   // Lo propio por palabras ("yogur frutilla proteina" → su yogur escaneado), antes que cualquier genérico.
@@ -363,8 +369,11 @@ export function unknownItem(raw: string): ResolvedItem {
 }
 
 /** Ítem ya resuelto para un alimento y gramos dados. */
+/** Gramos enteros, salvo los suplementos propios: la creatina de 7,5 g no se redondea a 8. */
+const gramsOf = (food: FoodItem, g: number) => (food.supplementId != null ? Math.round(g * 10) / 10 : Math.round(g));
+
 export function itemFor(raw: string, food: FoodItem, grams: number, portionLabel: string, from: ResolvedItem['source']): ResolvedItem {
-  return { raw, name: food.name, food, grams: Math.round(grams), portionLabel, ...nutrientsFor(food, grams), source: from };
+  return { raw, name: food.name, food, grams: gramsOf(food, grams), portionLabel, ...nutrientsFor(food, grams), source: from };
 }
 
 /** Un alimento simple ("2 medialunas", "150 g de pollo", "dos pedacitos de chocolate") → ítem con gramos y macros. */
@@ -490,7 +499,7 @@ const listParts = (s: string) =>
 
 export function ingredientFrom(food: FoodItem, grams: number, label: string): RecipeIngredient {
   const m = nutrientsFor(food, grams);
-  return { foodId: food.id ?? 0, foodName: food.name, portionLabel: label, totalGramsOrMl: Math.round(grams), calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat, ...(m.fiber != null ? { fiber: m.fiber } : {}) };
+  return { foodId: food.id ?? 0, foodName: food.name, portionLabel: label, totalGramsOrMl: gramsOf(food, grams), calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat, ...(m.fiber != null ? { fiber: m.fiber } : {}) };
 }
 
 export function totalsOf(ings: RecipeIngredient[]) {

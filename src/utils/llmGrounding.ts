@@ -1,3 +1,4 @@
+import { supplementFoods } from '../services/supplementFoods';
 import type { EnergyLevel, FoodCategory, MoodLevel, SemanticComponent, SemanticMeal, SemanticMood, SemanticParse, Slot } from '../../api/parse-log';
 import type { FoodItem, MealStage, RecipeIngredient, WellbeingFeeling } from '../types/nutrition';
 import { WORLD_CATALOG } from '../data/worldCatalog';
@@ -102,6 +103,12 @@ export function servingOf(food: FoodItem): { grams: number; label: string } | nu
 
 function baseGramsRaw(m: SemanticMeal, food: FoodItem): { grams: number; label: string } {
   const unit = normalizeText(m.unit);
+  // Suplemento propio: "un scoop" / "una medida" es la toma de ESE suplemento (la creatina no pesa 30 g).
+  const sup = food.supplementId != null && unit !== 'g' && unit !== 'ml' && unit !== 'cc' ? food.portions[0] : null;
+  if (sup) {
+    const word = sup.label.replace(/^1 /, '');
+    return { grams: Math.round(sup.gramsOrMl * m.quantity * 10) / 10, label: `${fmt(m.quantity)} ${m.quantity === 1 ? word : `${word}s`}` };
+  }
   if (unit === 'g' || unit === 'ml' || unit === 'cc') {
     // "250 ml" a veces llega como quantity 1 + explicitGrams 250: mandan los gramos/ml dichos (ml = g, 1 a 1).
     const v = m.explicitGrams && m.explicitGrams > m.quantity ? m.explicitGrams : m.quantity;
@@ -181,6 +188,19 @@ function wholeDishFood(m: SemanticMeal, pool: FoodPool): { food: FoodItem; from:
   return null;
 }
 
+/**
+ * Gramos de un suplemento propio dentro de un plato: en tomas de ESE suplemento (de media en media). Si lo que estimó
+ * la IA no tiene sentido para esa toma (30 g de una creatina de 5 g), se usa 1 toma.
+ */
+function supplementGrams(food: FoodItem, grams: number): { grams: number; label?: string } {
+  const serving = food.supplementId != null ? food.portions[0] : null;
+  if (!serving || !(serving.gramsOrMl > 0)) return { grams };
+  const raw = grams / serving.gramsOrMl;
+  const n = raw >= 0.4 && raw <= 3.5 ? Math.max(0.5, Math.round(raw * 2) / 2) : 1;
+  const word = serving.label.replace(/^1 /, '');
+  return { grams: Math.round(serving.gramsOrMl * n * 10) / 10, label: `${fmt(n)} ${n === 1 ? word : `${word}s`}` };
+}
+
 /** Un plato tal como lo entendió la IA: base × cantidad + todos sus componentes, en UN solo ítem. */
 function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
   const display = cap(m.displayName || m.baseFoodQuery);
@@ -231,8 +251,9 @@ function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
       unknown.push(unknownItem(`${cap(c.query)} (de ${display})`));
       continue;
     }
-    ings.push(ingredientFrom(hit.food, c.grams, `${c.grams} ${hit.food.unitType}`));
-    parts.push({ food: hit.food, grams: c.grams });
+    const cg = supplementGrams(hit.food, c.grams);
+    ings.push(ingredientFrom(hit.food, cg.grams, cg.label ?? `${cg.grams} ${hit.food.unitType}`));
+    parts.push({ food: hit.food, grams: cg.grams });
     if (hit.approx) approx.push(c.query);
   }
   if (!ings.length) return unknown;
@@ -293,7 +314,7 @@ export function groundSemanticParse(sp: SemanticParse, ctx: DayLogContext, text 
 
 function groundSemanticRaw(sp: SemanticParse, ctx: DayLogContext, _text = ''): DayLogParse {
   void _text;
-  const pool: FoodPool = { foods: ctx.foods, recipes: ctx.recipes, catalog: ctx.catalog };
+  const pool: FoodPool = { foods: ctx.foods, recipes: ctx.recipes, catalog: ctx.catalog, supplements: supplementFoods(ctx.supplements) };
   const out: DayLogParse = { meals: [], liquids: [], sleepHours: null, steps: null, workouts: [], weightKg: null, mood: null, repeatYesterday: [], unknown: [], medications: [], engine: 'ia' };
   const byStage = new Map<string, ParsedMeal>();
   const push = (slot: Slot, it: ResolvedItem) => {
