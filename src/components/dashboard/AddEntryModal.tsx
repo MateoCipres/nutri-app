@@ -14,6 +14,7 @@ import { defaultTimeForStage, fmt } from '../../utils/helpers';
 import { scoreFoodMatch, searchFoods } from '../../utils/foodSearch';
 import { ExpressAddPanel } from './ExpressAddPanel';
 import { VisualPortionsPanel } from './VisualPortionsPanel';
+import { isEstimatedPortion, withHouseholdPortions } from '../../utils/householdPortions';
 
 interface AddEntryModalProps {
   open: boolean;
@@ -75,14 +76,22 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   const food = kind === 'food' ? (foods.find((f) => f.id === foodId) ?? (pendingFood && pendingFood.id === foodId ? pendingFood : null)) : null;
   const recipe = kind === 'recipe' ? (recipes.find((r) => r.id === recipeId) ?? null) : null;
 
+  // Porciones del alimento + medidas caseras estimadas ("1 plato", "Medio plato", "1 vaso") que le falten.
+  const portions = useMemo(() => (food ? withHouseholdPortions(food) : []), [food]);
+
   useEffect(() => {
     if (!food) return;
-    const first = food.portions[0];
+    const first = portions[0];
     setMode(first ? 'porcion' : 'exacta');
     setPortionId(first?.id ?? null);
     setMultiplierText('1');
     setExactText(String(food.baseAmount));
   }, [food?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Si la porción elegida ya no está (el alimento se recargó con otros ids), se vuelve a la primera.
+  useEffect(() => {
+    if (food && mode === 'porcion' && !portions.some((p) => p.id === portionId)) setPortionId(portions[0]?.id ?? null);
+  }, [portions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!recipe) return;
@@ -117,7 +126,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   const selectNewFood = async (f: FoodItem | null, draft?: OnlineFoodResult['draft']) => {
     try {
       const id = f ? await ensureFoodId(f) : await saveDraftAsFood(draft!);
-      const base = f ?? ({ ...draft!, createdAt: Date.now() } as FoodItem);
+      // Se usa lo guardado: al guardarse, las porciones reciben ids nuevos (con los del catálogo no quedaría ninguna elegida).
+      const base = (await db.foods.get(id)) ?? f ?? ({ ...draft!, createdAt: Date.now() } as FoodItem);
       setPendingFood({ ...base, id, portions: base.portions ?? [] });
       setFoodId(id);
     } catch (err) {
@@ -136,7 +146,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
 
   const multiplier = parseLocaleNumber(multiplierText);
   const exact = parseLocaleNumber(exactText);
-  const portion = food?.portions.find((p) => p.id === portionId) ?? null;
+  const portion = portions.find((p) => p.id === portionId) ?? null;
 
   let macros: Macros | null = null;
   let totalGramsOrMl = 0;
@@ -447,7 +457,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                     type="button"
                     role="tab"
                     aria-selected={mode === m}
-                    disabled={m === 'porcion' && food.portions.length === 0}
+                    disabled={m === 'porcion' && portions.length === 0}
                     onClick={() => setMode(m)}
                     className={`min-h-[44px] rounded-lg text-sm font-bold transition disabled:opacity-40 ${mode === m ? 'bg-golden text-ink' : 'text-creamMuted'}`}
                   >
@@ -460,13 +470,18 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
                   <fieldset>
                     <legend className="field-label">Porción</legend>
                     <div className="flex flex-wrap gap-2">
-                      {food.portions.map((p) => (
+                      {portions.map((p) => (
                         <button key={p.id} type="button" onClick={() => setPortionId(p.id)} className={`chip ${p.id === portionId ? 'chip-on' : 'chip-off'}`}>
-                          {p.label} ({fmt(p.gramsOrMl)}
+                          {p.label} ({isEstimatedPortion(p) ? '≈' : ''}{fmt(p.gramsOrMl)}
                           {food.unitType})
                         </button>
                       ))}
                     </div>
+                    {portions.some(isEstimatedPortion) && (
+                      <p className="mt-1.5 text-xs text-creamMuted" data-testid="estimated-portion-note">
+                        ≈ Medida casera estimada{portion && isEstimatedPortion(portion) ? `: ${portion.label.toLowerCase()} son unos ${fmt(portion.gramsOrMl)} ${food.unitType}` : ''}. Si lo pesaste, usá «Cantidad exacta».
+                      </p>
+                    )}
                   </fieldset>
                   {multiplierPicker}
                 </>
