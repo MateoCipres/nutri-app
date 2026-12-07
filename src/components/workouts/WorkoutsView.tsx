@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, Dumbbell, Plus } from 'lucide-react';
 import { db } from '../../db/database';
@@ -9,6 +9,7 @@ import { RecoveryCard } from './RecoveryCard';
 import { PrePostGuideCard, SchedulePlannerCard } from './WorkoutGuides';
 import { WorkoutFormModal } from './WorkoutFormModal';
 import { RoutineSection } from './RoutineSection';
+import { mergeDuplicateRoutineSessions } from '../../services/routineService';
 import { ActivitySleepCard } from '../activity/ActivitySleepCard';
 
 const SOURCES = [
@@ -33,7 +34,13 @@ interface WorkoutsViewProps {
 
 /** Apartado Entrenos: registro, recuperación, guía pre/post y planificador. No toca el diario de comidas. */
 export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, apiKey, onToast }: WorkoutsViewProps) {
-  const [form, setForm] = useState<{ initial: WorkoutLog | null } | null>(null);
+  const [form, setForm] = useState<{ initial: WorkoutLog | null; prefill?: Partial<WorkoutLog> } | null>(null);
+  // Lo que antes quedaba guardado dos veces (sesión de la rutina + entreno del reloj) se une en uno solo.
+  useEffect(() => {
+    void mergeDuplicateRoutineSessions().then((n) => {
+      if (n > 0) onToast(n === 1 ? 'Uní un entreno que estaba repetido (rutina + reloj)' : `Uní ${n} entrenos que estaban repetidos (rutina + reloj)`);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -81,7 +88,11 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
         </div>
       </div>
 
-      <RoutineSection apiKey={apiKey} weightKg={weightKg} onToast={onToast} />
+      <RoutineSection
+        apiKey={apiKey}
+        onToast={onToast}
+        onWorkout={(existing, prefill) => setForm(existing ? { initial: existing } : { initial: null, prefill })}
+      />
       <ActivitySleepCard date={toDateKey()} profile={profile} weightKg={weightKg} onToast={onToast} />
 
       {selected ? (
@@ -203,6 +214,7 @@ export function WorkoutsView({ profile, weightKg, foods, recipes, supplements, a
       <WorkoutFormModal
         open={form !== null}
         initial={form?.initial ?? null}
+        prefill={form?.prefill ?? null}
         profile={profile}
         weightKg={weightKg}
         onClose={() => setForm(null)}

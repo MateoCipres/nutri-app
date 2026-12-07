@@ -10,6 +10,8 @@ import { currentTimeHHmm, toDateKey } from '../../utils/helpers';
 interface WorkoutFormModalProps {
   open: boolean;
   initial: WorkoutLog | null;
+  /** Entreno nuevo abierto desde "Mi rutina y cargas": actividad, duración estimada, notas y día de la rutina. */
+  prefill?: Partial<Pick<WorkoutLog, 'activity' | 'durationMin' | 'notes' | 'routineDayId'>> | null;
   profile: UserProfile;
   weightKg: number;
   onClose: () => void;
@@ -18,7 +20,7 @@ interface WorkoutFormModalProps {
 
 const str = (n?: number) => (n == null ? '' : String(n));
 
-export function WorkoutFormModal({ open, initial, profile, weightKg, onClose, onSaved }: WorkoutFormModalProps) {
+export function WorkoutFormModal({ open, initial, prefill, profile, weightKg, onClose, onSaved }: WorkoutFormModalProps) {
   const [date, setDate] = useState(toDateKey());
   const [startTime, setStartTime] = useState('');
   const [activity, setActivity] = useState<WorkoutActivityId>('pesas_moderado');
@@ -48,16 +50,16 @@ export function WorkoutFormModal({ open, initial, profile, weightKg, onClose, on
     } else {
       setDate(toDateKey());
       setStartTime(currentTimeHHmm());
-      setActivity('pesas_moderado');
-      setHours('1');
-      setMinutes('0');
+      setActivity(prefill?.activity ?? 'pesas_moderado');
+      setHours(prefill?.durationMin ? String(Math.floor(prefill.durationMin / 60)) : '1');
+      setMinutes(prefill?.durationMin ? String(prefill.durationMin % 60) : '0');
       setKcal('');
       setAvgHr('');
       setMaxHr('');
       setRpe(6);
-      setNotes('');
+      setNotes(prefill?.notes ?? '');
     }
-  }, [open, initial]);
+  }, [open, initial, prefill]);
 
   const durationMin = Math.round((parseLocaleNumber(hours) || 0) * 60 + (parseLocaleNumber(minutes) || 0));
   const act = activityById(activity);
@@ -88,12 +90,17 @@ export function WorkoutFormModal({ open, initial, profile, weightKg, onClose, on
       maxHr: maxNum,
       rpe,
       notes: notes.trim() || undefined,
+      ...(initial?.routineDayId ?? prefill?.routineDayId ? { routineDayId: initial?.routineDayId ?? prefill?.routineDayId } : {}),
     };
+    // Un solo entreno por día de rutina: si ese día ya tiene uno de la rutina, se actualiza en vez de sumar otro.
+    const twin =
+      initial?.id == null && data.routineDayId ? (await db.workoutLogs.where('date').equals(date).toArray()).find((w) => w.routineDayId === data.routineDayId) : undefined;
+    const base = initial?.id != null ? initial : twin;
     let id: number;
-    if (initial?.id != null) {
+    if (base?.id != null) {
       // Conserva waterLogId y createdAt del registro original.
-      await db.workoutLogs.put({ ...initial, ...data, id: initial.id });
-      id = initial.id;
+      await db.workoutLogs.put({ ...base, ...data, id: base.id });
+      id = base.id;
     } else {
       id = await db.workoutLogs.add({ ...data, createdAt: Date.now() });
     }

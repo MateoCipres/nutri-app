@@ -7,7 +7,13 @@ import {
   exerciseProgress,
   lastSessionLabel,
   moveExercise,
-  registerRoutineSession,
+  dayOfLog,
+  keepLastWeights,
+  lastSessionOfDay,
+  mergeDuplicateRoutineSessions,
+  nextRoutineDay,
+  routineSessions,
+  workoutForRoutineDate,
   routineFromAi,
   saveExerciseMark,
   saveRoutine,
@@ -131,17 +137,116 @@ describe('Rutina y marcas en Dexie', () => {
     await expect(saveExerciseMark({ date: '2026-12-03', name: 'X', weightKg: 10, reps: 0 })).rejects.toThrow();
   });
 
-  it('registrar la sesión en Entrenos no la duplica', async () => {
-    const day = routineFromAi(AI, 'manual').days[0];
-    expect(await registerRoutineSession({ date: '2026-12-03', day, weightKg: 80, loggedCount: 2 })).toBe('nueva');
-    expect(await registerRoutineSession({ date: '2026-12-03', day, weightKg: 80, loggedCount: 3 })).toBe('actualizada');
-    const w = await db.workoutLogs.where('date').equals('2026-12-03').toArray();
-    expect(w).toHaveLength(1);
-    expect(w[0]).toMatchObject({ activity: 'pesas_moderado', caloriesSource: 'met', routineDayId: day.id });
-    expect(w[0].notes).toContain('3/3');
-    expect(w[0].caloriesBurned).toBe(Math.round(3.5 * 80 * (w[0].durationMin / 60)));
+  it('la marca guarda una nota opcional; vacía la borra y sin pasarla se conserva', async () => {
+    await saveExerciseMark({ date: '2026-12-03', name: 'Remo con barra', weightKg: 30, reps: 10, notes: '  agarre cerrado ' });
+    expect((await db.exerciseLogs.toArray())[0].notes).toBe('agarre cerrado');
+    await saveExerciseMark({ date: '2026-12-03', name: 'Remo con barra', weightKg: 32, reps: 10 });
+    expect((await db.exerciseLogs.toArray())[0]).toMatchObject({ weightKg: 32, notes: 'agarre cerrado' });
+    await saveExerciseMark({ date: '2026-12-03', name: 'Remo con barra', weightKg: 32, reps: 10, notes: '' });
+    expect((await db.exerciseLogs.toArray())[0].notes).toBeUndefined();
+  });
+});
+
+describe('Rutina: cargas con historial semana a semana, sin duplicar el entreno', () => {
+  beforeEach(async () => {
+    await Promise.all([db.exerciseLogs.clear(), db.workoutLogs.clear(), db.workoutRoutines.clear()]);
+  });
+  const routine = () => {
+    const r = routineFromAi(
+      {
+        name: 'Rutina 3 días',
+        days: [
+          { dayName: 'Día 1 - Pecho', exercises: [{ name: 'Press de banca', sets: 4, reps: '10' }, { name: 'Aperturas', sets: 3, reps: '12' }] },
+          { dayName: 'Día 2 - Espalda', exercises: [{ name: 'Remo con barra', sets: 4, reps: '10' }] },
+          { dayName: 'Día 3 - Piernas', exercises: [{ name: 'Sentadilla', sets: 4, reps: '8' }] },
+        ],
+      },
+      'manual',
+    );
+    return r;
+  };
+  const mark = (date: string, name: string, weightKg: number, routineDayId?: string) => saveExerciseMark({ date, name, weightKg, reps: 10, routineDayId });
+
+  it('toca el día que sigue al último que hiciste; si faltaste, sigue tocando el mismo; hoy manda lo que ya marcaste', async () => {
+    const r = routine();
+    const [d1, d2, d3] = r.days;
+    expect(nextRoutineDay(r, [], '2026-12-07')!.id).toBe(d1.id);
+    await mark('2026-12-01', 'Press de banca', 40, d1.id);
+    await mark('2026-12-03', 'Remo con barra', 30, d2.id);
+    let logs = await db.exerciseLogs.toArray();
+    expect(nextRoutineDay(r, logs, '2026-12-05')!.id).toBe(d3.id);
+    // No fue el viernes ni el lunes: el martes le sigue tocando piernas.
+    expect(nextRoutineDay(r, logs, '2026-12-09')!.id).toBe(d3.id);
+    await mark('2026-12-09', 'Sentadilla', 60, d3.id);
+    logs = await db.exerciseLogs.toArray();
+    expect(nextRoutineDay(r, logs, '2026-12-09')!.id).toBe(d3.id);
+    // Después del último día vuelve al primero.
+    expect(nextRoutineDay(r, logs, '2026-12-11')!.id).toBe(d1.id);
   });
 
+  it('si la rutina se vuelve a cargar (otros ids), el historial sigue por el nombre del ejercicio', async () => {
+    await mark('2026-12-01', 'Press de banca', 40, 'id-viejo');
+    const r = routine();
+    const logs = await db.exerciseLogs.toArray();
+    expect(dayOfLog(r, logs[0])!.dayName).toBe('Día 1 - Pecho');
+    expect(nextRoutineDay(r, logs, '2026-12-03')!.dayName).toBe('Día 2 - Espalda');
+  });
+
+  it('"la semana pasada levantaste esto": se ve lo último de cada ejercicio y "Mantener los mismos" lo guarda hoy', async () => {
+    const r = routine();
+    const d1 = r.days[0];
+    await mark('2026-11-24', 'Press de banca', 37.5, d1.id);
+    await mark('2026-12-01', 'Press de banca', 40, d1.id);
+    await mark('2026-12-01', 'Aperturas', 12, d1.id);
+    const logs = await db.exerciseLogs.toArray();
+    const last = lastSessionOfDay(d1, logs, '2026-12-08')!;
+    expect(last).toMatchObject({ date: '2026-12-01', daysAgo: 7 });
+    expect(last.marks.map((m) => [m.exercise.name, m.log.weightKg])).toEqual([
+      ['Press de banca', 40],
+      ['Aperturas', 12],
+    ]);
+    expect(await keepLastWeights(d1, logs, '2026-12-08')).toBe(2);
+    const today = await db.exerciseLogs.where('date').equals('2026-12-08').toArray();
+    expect(today.map((l) => [l.exerciseName, l.weightKg, l.routineDayId])).toEqual(
+      expect.arrayContaining([
+        ['Press de banca', 40, d1.id],
+        ['Aperturas', 12, d1.id],
+      ]),
+    );
+    // Guardar las cargas NO crea un entreno.
+    expect(await db.workoutLogs.count()).toBe(0);
+    expect(lastSessionOfDay(r.days[2], logs, '2026-12-08')).toBeNull();
+  });
+
+  it('historial de sesiones: agrupado por fecha (más nueva primero), con el día de la rutina y en su orden', async () => {
+    const r = routine();
+    await mark('2026-12-01', 'Aperturas', 12, r.days[0].id);
+    await mark('2026-12-01', 'Press de banca', 40, r.days[0].id);
+    await mark('2026-12-03', 'Remo con barra', 30, r.days[1].id);
+    const s = routineSessions(r, await db.exerciseLogs.toArray());
+    expect(s.map((x) => [x.date, x.dayName, x.marks.map((m) => m.exerciseName)])).toEqual([
+      ['2026-12-03', 'Día 2 - Espalda', ['Remo con barra']],
+      ['2026-12-01', 'Día 1 - Pecho', ['Press de banca', 'Aperturas']],
+    ]);
+  });
+
+  it('lo que ya quedó repetido (sesión de la rutina + entreno del reloj) se une en uno, con los datos del reloj', async () => {
+    const r = routine();
+    await db.workoutLogs.bulkAdd([
+      { date: '2026-12-07', activity: 'pesas_moderado', durationMin: 55, caloriesBurned: 270, caloriesSource: 'met', rpe: 7, notes: 'Día 1 - Pecho · 2/2 ejercicios con marca', routineDayId: r.days[0].id, createdAt: 1 },
+      { date: '2026-12-07', activity: 'pesas_vigoroso', durationMin: 70, caloriesBurned: 420, caloriesSource: 'reloj', rpe: 8, createdAt: 2 },
+      // Otro día, sólo la sesión de la rutina: era el único entreno, queda.
+      { date: '2026-12-05', activity: 'pesas_moderado', durationMin: 45, caloriesBurned: 220, caloriesSource: 'met', rpe: 7, notes: 'Día 3 - Piernas · 1/1 ejercicios con marca', routineDayId: r.days[2].id, createdAt: 3 },
+    ]);
+    expect(await mergeDuplicateRoutineSessions()).toBe(1);
+    const dec7 = await db.workoutLogs.where('date').equals('2026-12-07').toArray();
+    expect(dec7).toHaveLength(1);
+    expect(dec7[0]).toMatchObject({ caloriesSource: 'reloj', caloriesBurned: 420, durationMin: 70, notes: 'Día 1 - Pecho', routineDayId: r.days[0].id });
+    expect(await db.workoutLogs.where('date').equals('2026-12-05').count()).toBe(1);
+    expect(await mergeDuplicateRoutineSessions()).toBe(0);
+    expect((await workoutForRoutineDate('2026-12-07'))!.caloriesSource).toBe('reloj');
+    expect(await workoutForRoutineDate('2026-12-06')).toBeNull();
+  });
   it('pasos: sumar en toques seguidos no se pisa; sueño único por fecha', async () => {
     await Promise.all([addSteps('2026-12-03', 1000), addSteps('2026-12-03', 2500)]);
     expect((await db.dailySteps.where('date').equals('2026-12-03').first())!.steps).toBe(3500);

@@ -1,7 +1,6 @@
 import { db } from '../db/database';
 import type { ExerciseLog, RoutineDay, RoutineExercise, WorkoutLog, WorkoutRoutine } from '../types/nutrition';
 import { uid } from '../utils/helpers';
-import { metCalories } from './workoutMath';
 
 /** Prompt para Gemini: extraer la rutina respetando el orden exacto de la hoja. */
 export const ROUTINE_PROMPT = `Sos un asistente que transcribe rutinas de gimnasio (PDF o fotos, por ejemplo capturas de WhatsApp de un instructor).
@@ -109,7 +108,7 @@ export async function saveRoutine(r: WorkoutRoutine): Promise<number> {
 }
 
 /** Guarda la marca del día (una por ejercicio y fecha: si ya había, la actualiza). */
-export async function saveExerciseMark(p: { date: string; name: string; weightKg: number; reps: number; routineDayId?: string }): Promise<ExerciseLog> {
+export async function saveExerciseMark(p: { date: string; name: string; weightKg: number; reps: number; routineDayId?: string; notes?: string }): Promise<ExerciseLog> {
   if (!(p.weightKg >= 0) || p.weightKg > 1000) throw new Error('Peso inválido.');
   if (!(p.reps >= 1) || p.reps > 200) throw new Error('Repeticiones inválidas.');
   const key = exerciseKey(p.name);
@@ -125,6 +124,12 @@ export async function saveExerciseMark(p: { date: string; name: string; weightKg
       ...(p.routineDayId ? { routineDayId: p.routineDayId } : {}),
       createdAt: cur?.createdAt ?? Date.now(),
     };
+    // La nota es opcional: vacía la borra; sin pasarla se conserva la que había.
+    if (p.notes !== undefined) {
+      const n = p.notes.trim().slice(0, 140);
+      if (n) row.notes = n;
+      else delete row.notes;
+    }
     row.id = await db.exerciseLogs.put(row);
     return row;
   });
@@ -180,31 +185,107 @@ export function estimateSessionMinutes(exercises: Pick<RoutineExercise, 'sets' |
   return Math.max(20, Math.round(sec / 60 / 5) * 5 + 10);
 }
 
+/** Día de la rutina al que pertenece una marca (por su día o, si la rutina se recargó, por el ejercicio). */
+export function dayOfLog(routine: Pick<WorkoutRoutine, 'days'>, log: Pick<ExerciseLog, 'routineDayId' | 'exerciseKey'>): RoutineDay | null {
+  return routine.days.find((d) => d.id === log.routineDayId) ?? routine.days.find((d) => d.exercises.some((e) => exerciseKey(e.name) === log.exerciseKey)) ?? null;
+}
+
 /**
- * Registra (o actualiza) la sesión del día de rutina en Entrenos: suma al calendario de puntitos,
- * a los hitos y al gasto del día. Pesas moderado (MET 3,5, Compendium) si no hay datos del reloj.
+ * Qué día de la rutina toca: si hoy ya hay marcas, ese día; si no, el que sigue al último que hiciste (en ronda).
+ * Si faltaste, no se saltea: sigue tocando el mismo hasta que lo hagas.
  */
-export async function registerRoutineSession(p: { date: string; day: RoutineDay; weightKg: number; loggedCount: number; rpe?: number }): Promise<'nueva' | 'actualizada'> {
-  const done = sortedExercises(p.day);
-  const durationMin = estimateSessionMinutes(done);
-  const base: Omit<WorkoutLog, 'id' | 'createdAt'> = {
-    date: p.date,
-    activity: 'pesas_moderado',
-    durationMin,
-    caloriesBurned: metCalories(3.5, p.weightKg, durationMin),
-    caloriesSource: 'met',
-    rpe: p.rpe ?? 7,
-    notes: `${p.day.dayName} · ${p.loggedCount}/${done.length} ejercicios con marca`,
-    routineDayId: p.day.id,
-  };
+export function nextRoutineDay(routine: Pick<WorkoutRoutine, 'days'>, logs: ExerciseLog[], today: string): RoutineDay | null {
+  if (!routine.days.length) return null;
+  const done = logs
+    .filter((l) => l.date <= today)
+    .map((l) => ({ l, day: dayOfLog(routine, l) }))
+    .filter((x): x is { l: ExerciseLog; day: RoutineDay } => x.day != null)
+    .sort((a, b) => a.l.date.localeCompare(b.l.date) || a.l.createdAt - b.l.createdAt);
+  const todays = done.filter((x) => x.l.date === today);
+  if (todays.length) return todays[todays.length - 1].day;
+  const last = done.at(-1);
+  if (!last) return routine.days[0];
+  const i = routine.days.findIndex((d) => d.id === last.day.id);
+  return routine.days[(i + 1) % routine.days.length];
+}
+
+export interface LastSession {
+  date: string;
+  /** Días desde esa sesión. */
+  daysAgo: number;
+  /** Lo último que levantaste en cada ejercicio de este día (en el orden de la rutina). */
+  marks: { exercise: RoutineExercise; log: ExerciseLog }[];
+}
+
+/** "La última vez que hiciste este día": la marca anterior a hoy de cada ejercicio. null si todavía no hay ninguna. */
+export function lastSessionOfDay(day: RoutineDay, logs: ExerciseLog[], today: string): LastSession | null {
+  const marks = sortedExercises(day)
+    .map((exercise) => {
+      const key = exerciseKey(exercise.name);
+      const log = logs.filter((l) => l.exerciseKey === key && l.date < today).sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+      return log ? { exercise, log } : null;
+    })
+    .filter((x): x is { exercise: RoutineExercise; log: ExerciseLog } => x != null);
+  if (!marks.length) return null;
+  const date = marks.map((m) => m.log.date).sort().at(-1)!;
+  return { date, daysAgo: Math.max(0, Math.round((Date.parse(today) - Date.parse(date)) / 86_400_000)), marks };
+}
+
+/** "Mantener los mismos pesos": guarda hoy, en cada ejercicio con marca previa, lo mismo que la última vez. */
+export async function keepLastWeights(day: RoutineDay, logs: ExerciseLog[], today: string): Promise<number> {
+  const last = lastSessionOfDay(day, logs, today);
+  if (!last) return 0;
+  for (const m of last.marks) await saveExerciseMark({ date: today, name: m.exercise.name, weightKg: m.log.weightKg, reps: m.log.reps, routineDayId: day.id });
+  return last.marks.length;
+}
+
+export interface RoutineSession {
+  date: string;
+  dayName: string;
+  marks: ExerciseLog[];
+}
+
+/** Historial de sesiones: las marcas agrupadas por fecha (más nueva primero), con el nombre del día de la rutina. */
+export function routineSessions(routine: Pick<WorkoutRoutine, 'days'> | null, logs: ExerciseLog[]): RoutineSession[] {
+  const byDate = new Map<string, ExerciseLog[]>();
+  for (const l of logs) byDate.set(l.date, [...(byDate.get(l.date) ?? []), l]);
+  return [...byDate.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([date, marks]) => {
+      const day = routine ? (marks.map((m) => dayOfLog(routine, m)).find(Boolean) ?? null) : null;
+      const order = (l: ExerciseLog) => day?.exercises.find((e) => exerciseKey(e.name) === l.exerciseKey)?.orderIndex ?? 99;
+      return { date, dayName: day?.dayName ?? 'Sesión', marks: [...marks].sort((a, b) => order(a) - order(b) || a.createdAt - b.createdAt) };
+    });
+}
+
+/** El entreno de un día que corresponde a la rutina (para editarlo en vez de crear otro). */
+export async function workoutForRoutineDate(date: string): Promise<WorkoutLog | null> {
+  const list = await db.workoutLogs.where('date').equals(date).toArray();
+  return list.find((w) => w.routineDayId) ?? list.find((w) => w.activity.startsWith('pesas')) ?? null;
+}
+
+/**
+ * Arreglo de lo que ya quedó guardado dos veces: antes "Registrar sesión en Entrenos" creaba un entreno estimado y,
+ * si después se cargaba el del reloj, el día contaba 2. El estimado de la rutina se une al otro entreno de ese día
+ * (que se queda con el día de la rutina) y se borra. Si era el único entreno del día, queda como está.
+ */
+export async function mergeDuplicateRoutineSessions(): Promise<number> {
   return db.transaction('rw', db.workoutLogs, async () => {
-    const existing = (await db.workoutLogs.where('date').equals(p.date).toArray()).find((w) => w.routineDayId === p.day.id);
-    if (existing?.id != null) {
-      // Se respetan los datos del reloj si el usuario los cargó a mano.
-      await db.workoutLogs.update(existing.id, existing.caloriesSource === 'reloj' ? { notes: base.notes } : { ...base });
-      return 'actualizada';
+    const auto = (await db.workoutLogs.toArray()).filter((w) => w.routineDayId && w.caloriesSource === 'met' && /ejercicios con marca$/.test(w.notes ?? ''));
+    let merged = 0;
+    for (const a of auto) {
+      const others = (await db.workoutLogs.where('date').equals(a.date).toArray()).filter((w) => w.id !== a.id && !(w.routineDayId && w.caloriesSource === 'met' && /ejercicios con marca$/.test(w.notes ?? '')));
+      const keep = others.find((w) => w.activity.startsWith('pesas')) ?? others[0];
+      if (!keep?.id || a.id == null) continue;
+      const dayName = (a.notes ?? '').replace(/ · \d+\/\d+ ejercicios con marca$/, '');
+      await db.workoutLogs.update(keep.id, {
+        ...(keep.routineDayId ? {} : { routineDayId: a.routineDayId }),
+        ...(keep.notes?.trim() ? {} : dayName ? { notes: dayName } : {}),
+        ...(keep.waterLogId == null && a.waterLogId != null ? { waterLogId: a.waterLogId } : {}),
+      });
+      await db.workoutLogs.delete(a.id);
+      merged++;
     }
-    await db.workoutLogs.add({ ...base, createdAt: Date.now() });
-    return 'nueva';
+    return merged;
   });
 }

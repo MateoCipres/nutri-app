@@ -307,7 +307,7 @@ export interface WorkoutLog {
   notes?: string;
   /** Registro de agua creado desde la tarjeta de recuperación (evita sumarla dos veces). */
   waterLogId?: number;
-  /** v11: sesión registrada desde un día de la rutina (evita duplicarla). */
+  /** Día de la rutina de este entreno (lo pone el formulario si se abrió desde "Mi rutina y cargas"). */
   routineDayId?: string;
   createdAt: number;
 }
@@ -666,6 +666,8 @@ export interface ExerciseLog {
   weightKg: number;
   reps: number;
   routineDayId?: string;
+  /** Nota opcional de esa marca ("la última serie costó", "con agarre cerrado"). Sin índice: no cambia el esquema. */
+  notes?: string;
   createdAt: number;
 }
 

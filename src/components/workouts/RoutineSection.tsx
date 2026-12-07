@@ -1,27 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rangeError } from '../../services/domainLimits';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CalendarCheck, Check, ChevronDown, Dumbbell, PencilLine } from 'lucide-react';
+import { CalendarCheck, Check, ChevronDown, Dumbbell, History, PencilLine } from 'lucide-react';
 import { db } from '../../db/database';
 import { RoutineWizard } from './RoutineWizard';
 import {
+  estimateSessionMinutes,
   exerciseKey,
   exerciseProgress,
+  keepLastWeights,
   lastSessionLabel,
-  registerRoutineSession,
+  lastSessionOfDay,
+  nextRoutineDay,
+  routineSessions,
   saveExerciseMark,
   sortedExercises,
+  workoutForRoutineDate,
   type ExerciseProgress,
 } from '../../services/routineService';
-import type { ExerciseLog, RoutineExercise } from '../../types/nutrition';
+import type { ExerciseLog, RoutineExercise, WorkoutLog } from '../../types/nutrition';
 import { toDateKey } from '../../utils/helpers';
 import { formatSleep } from '../../utils/activitySleep';
 import { sleepImpact, type SleepImpact } from '../../utils/sleepRecoveryImpact';
 
 interface RoutineSectionProps {
   apiKey?: string;
-  weightKg: number;
   onToast: (message: string) => void;
+  /** El entreno del día (tiempo y calorías) se carga en UN solo lugar: el formulario de Entrenos. */
+  onWorkout: (existing: WorkoutLog | null, prefill: Partial<WorkoutLog>) => void;
 }
 
 const kgTxt = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',');
@@ -29,41 +35,60 @@ const shortDate = (d: string) => {
   const [y, m, day] = d.split('-').map(Number);
   return new Date(y, m - 1, day).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
 };
+const ago = (n: number) => (n <= 0 ? 'hoy' : n === 1 ? 'ayer' : `hace ${n} días`);
 
-/** "Mi Rutina y Cargas 🏋️": la rutina del instructor en orden, con la marca de cada ejercicio y su progresión. */
-export function RoutineSection({ apiKey, weightKg, onToast }: RoutineSectionProps) {
+/**
+ * "Mi rutina y cargas 🏋️": la rutina del instructor en orden, con el peso, las reps y una nota opcional de cada
+ * ejercicio, su progresión y el historial de sesiones. Acá NO se crea el entreno del día (eso duplicaba el del reloj):
+ * el botón de abajo abre el formulario de Entrenos, o el entreno de hoy si ya existe.
+ */
+export function RoutineSection({ apiKey, onToast, onWorkout }: RoutineSectionProps) {
   const today = toDateKey();
   const routine = useLiveQuery(async () => (await db.workoutRoutines.orderBy('createdAt').last()) ?? null, []);
   const sleep = useLiveQuery(async () => (await db.dailySleep.where('date').equals(today).first()) ?? null, [today]);
+  const allLogs = useLiveQuery(() => db.exerciseLogs.toArray(), []);
+  const todayWorkout = useLiveQuery(() => workoutForRoutineDate(today), [today]);
   const [wizard, setWizard] = useState<'new' | 'edit' | null>(null);
   const [dayId, setDayId] = useState<string | null>(null);
-  const [registering, setRegistering] = useState(false);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [keeping, setKeeping] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
-  const day = routine?.days.find((d) => d.id === dayId) ?? routine?.days[0] ?? null;
+  const logs = allLogs ?? [];
+  // Sin elegir, toca el día que sigue al último que hiciste (si faltaste, sigue el mismo).
+  const suggested = routine ? nextRoutineDay(routine, logs, today) : null;
+  const day = routine?.days.find((d) => d.id === dayId) ?? suggested ?? routine?.days[0] ?? null;
   const exercises = useMemo(() => (day ? sortedExercises(day) : []), [day]);
   const keys = useMemo(() => [...new Set(exercises.map((e) => exerciseKey(e.name)))], [exercises]);
-  const logs = useLiveQuery(() => (keys.length ? db.exerciseLogs.where('exerciseKey').anyOf(keys).toArray() : Promise.resolve([] as ExerciseLog[])), [keys.join('|')]);
   const byKey = useMemo(() => {
     const m = new Map<string, ExerciseLog[]>();
-    for (const l of logs ?? []) m.set(l.exerciseKey, [...(m.get(l.exerciseKey) ?? []), l]);
+    for (const l of logs) m.set(l.exerciseKey, [...(m.get(l.exerciseKey) ?? []), l]);
     return m;
   }, [logs]);
   const impact = sleep ? sleepImpact(sleep.hours) : null;
   const loggedToday = keys.filter((k) => byKey.get(k)?.some((l) => l.date === today)).length;
+  const last = day ? lastSessionOfDay(day, logs, today) : null;
+  const sessions = useMemo(() => routineSessions(routine ?? null, logs), [routine, logs]);
+  const showPrompt = !!day && !!last && loggedToday === 0 && dismissed !== day.id;
 
   useEffect(() => {
     if (routine && dayId && !routine.days.some((d) => d.id === dayId)) setDayId(null);
   }, [routine, dayId]);
 
-  async function register() {
+  async function keepAll() {
     if (!day) return;
-    setRegistering(true);
+    setKeeping(true);
     try {
-      const r = await registerRoutineSession({ date: today, day, weightKg, loggedCount: loggedToday });
-      onToast(r === 'nueva' ? `Sesión registrada en Entrenos: ${day.dayName}` : 'Sesión de hoy actualizada en Entrenos');
+      const n = await keepLastWeights(day, logs, today);
+      onToast(`Listo: ${n} ${n === 1 ? 'ejercicio' : 'ejercicios'} con los mismos pesos de la última vez`);
     } finally {
-      setRegistering(false);
+      setKeeping(false);
     }
+  }
+
+  function workout() {
+    if (!day) return;
+    onWorkout(todayWorkout ?? null, { activity: 'pesas_moderado', durationMin: estimateSessionMinutes(exercises), notes: day.dayName, routineDayId: day.id });
   }
 
   if (routine === undefined) return null;
@@ -105,12 +130,40 @@ export function RoutineSection({ apiKey, weightKg, onToast }: RoutineSectionProp
                 onClick={() => setDayId(d.id)}
               >
                 Día {k + 1}
+                {suggested?.id === d.id && loggedToday === 0 ? ' · toca hoy' : ''}
               </button>
             ))}
           </div>
           {day && <p className="text-sm font-semibold text-cream">{day.dayName}</p>}
 
           {impact && <SleepBanner impact={impact} />}
+
+          {showPrompt && last && (
+            <div className="space-y-2 rounded-2xl border border-golden/60 bg-charcoal p-3" data-testid="last-session-prompt" role="status">
+              <p className="text-sm font-bold text-cream">
+                La última vez que hiciste este día ({ago(last.daysAgo)}, {shortDate(last.date)}) levantaste:
+              </p>
+              <ul className="space-y-0.5 text-sm text-cream tabular-nums">
+                {last.marks.map((m) => (
+                  <li key={m.exercise.id} className="flex justify-between gap-2">
+                    <span className="min-w-0 break-words">{m.exercise.name}</span>
+                    <span className="shrink-0 font-semibold">
+                      {kgTxt(m.log.weightKg)} kg × {m.log.reps}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm text-creamMuted">¿Los mantenés o los actualizás?</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className="btn-primary min-h-[48px] px-2 text-sm" disabled={keeping} onClick={keepAll}>
+                  Mantener los mismos
+                </button>
+                <button type="button" className="btn-secondary min-h-[48px] px-2 text-sm" onClick={() => setDismissed(day!.id)}>
+                  Actualizar algunos
+                </button>
+              </div>
+            </div>
+          )}
 
           <ol className="space-y-2">
             {exercises.map((e, k) => (
@@ -127,12 +180,58 @@ export function RoutineSection({ apiKey, weightKg, onToast }: RoutineSectionProp
             ))}
           </ol>
 
-          <button type="button" className="btn-primary w-full" disabled={registering} onClick={register}>
-            <CalendarCheck size={18} /> Registrar sesión en Entrenos
-          </button>
-          <p className="-mt-1 text-center text-xs text-creamMuted tabular-nums">
-            {loggedToday}/{keys.length} ejercicios con marca hoy · suma al calendario y a tus hitos
+          <p className="text-center text-xs text-creamMuted tabular-nums">
+            {loggedToday}/{keys.length} ejercicios con marca hoy · las cargas se guardan en tu historial, no suman un entreno
           </p>
+          {todayWorkout ? (
+            <div className="space-y-2 rounded-xl bg-surfaceHover p-3" data-testid="today-workout">
+              <p className="text-sm text-cream">
+                ✅ El entreno de hoy ya está en Entrenos{todayWorkout.notes ? `: ${todayWorkout.notes}` : ''} · {todayWorkout.caloriesBurned} kcal
+              </p>
+              <button type="button" className="btn-secondary w-full" onClick={workout}>
+                <PencilLine size={18} /> Editar el entreno de hoy
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn-secondary w-full" onClick={workout}>
+              <CalendarCheck size={18} /> Registrar el entreno de hoy (tiempo y calorías)
+            </button>
+          )}
+
+          {sessions.length > 0 && (
+            <div>
+              <button type="button" aria-expanded={historyOpen} className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-creamMuted" onClick={() => setHistoryOpen((o) => !o)}>
+                <span className="flex items-center gap-1.5">
+                  <History size={16} /> Historial de sesiones ({sessions.length})
+                </span>
+                <ChevronDown size={18} className={`transition-transform ${historyOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {historyOpen && (
+                <ol className="space-y-2" aria-label="Historial de sesiones">
+                  {sessions.slice(0, 12).map((ss) => (
+                    <li key={ss.date} className="rounded-xl bg-charcoal p-3">
+                      <p className="text-sm font-bold text-cream">
+                        {shortDate(ss.date)} · {ss.dayName}
+                      </p>
+                      <ul className="mt-1 space-y-0.5 text-sm tabular-nums">
+                        {ss.marks.map((m) => (
+                          <li key={m.id ?? m.exerciseKey}>
+                            <span className="flex justify-between gap-2">
+                              <span className="min-w-0 break-words text-creamMuted">{m.exerciseName}</span>
+                              <span className="shrink-0 text-cream">
+                                {kgTxt(m.weightKg)} kg × {m.reps}
+                              </span>
+                            </span>
+                            {m.notes && <span className="block text-xs text-creamMuted">📝 {m.notes}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
         </>
       )}
 
@@ -184,6 +283,8 @@ function ExerciseCard({
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const savedToday = last?.date === today;
+  const [note, setNote] = useState(savedToday ? (last?.notes ?? '') : '');
+  const [noteOpen, setNoteOpen] = useState(!!note);
   // La referencia es la última marca anterior a hoy (si hoy ya guardaste, la de la sesión previa).
   const reference = savedToday ? progress.previous : last;
 
@@ -204,7 +305,7 @@ function ExerciseCard({
     if (bad) return onSaved(bad);
     setSaving(true);
     try {
-      await saveExerciseMark({ date: today, name: exercise.name, weightKg: kgNum, reps: r, routineDayId: dayId });
+      await saveExerciseMark({ date: today, name: exercise.name, weightKg: kgNum, reps: r, routineDayId: dayId, notes: note });
       const diff = reference ? Math.round((kgNum - reference.weightKg) * 100) / 100 : 0;
       onSaved(`${exercise.name}: ${kgTxt(kgNum)} kg × ${r}${diff > 0 ? ` (+${kgTxt(diff)} kg) 💪` : ''}`);
     } catch (err) {
@@ -257,6 +358,16 @@ function ExerciseCard({
       {impact && !impact.allowProgression && reference && Number.isFinite(kgNum) && kgNum > reference.weightKg && (
         <p className="text-xs font-semibold text-caution-ink">Hoy dormiste poco: conviene mantener {kgTxt(reference.weightKg)} kg.</p>
       )}
+      {noteOpen ? (
+        <label className="block">
+          <span className="field-label">Nota (opcional)</span>
+          <input className="field w-full" maxLength={140} placeholder="Ej. la última serie costó, agarre cerrado" value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+      ) : (
+        <button type="button" className="min-h-[44px] text-sm font-semibold text-accent" onClick={() => setNoteOpen(true)}>
+          📝 Agregar nota (opcional)
+        </button>
+      )}
       <button type="button" className="btn-primary w-full" disabled={saving || !kg || !reps} onClick={save}>
         {savedToday ? 'Actualizar marca ✅' : 'Guardar marca ✅'}
       </button>
@@ -296,8 +407,9 @@ function ExerciseCard({
                 {[...progress.history].reverse().slice(0, 10).map((h) => (
                   <li key={h.id ?? h.date} className="flex justify-between gap-2 py-1.5">
                     <span className="text-creamMuted">{shortDate(h.date)}</span>
-                    <span className="text-cream">
+                    <span className="min-w-0 text-right text-cream">
                       {kgTxt(h.weightKg)} kg × {h.reps}
+                      {h.notes && <span className="block text-xs text-creamMuted">📝 {h.notes}</span>}
                     </span>
                   </li>
                 ))}
