@@ -129,6 +129,67 @@ describe('gestor de actualización de la PWA', () => {
     (env.deps.sw.register as ReturnType<typeof vi.fn>).mockImplementation(() => Promise.reject(new Error('no SW')));
     const m = createUpdateManager(env.deps);
     await expect(m.start()).resolves.toBeUndefined();
-    expect(env.setInterval).not.toHaveBeenCalled();
+    // Igual se sigue comparando con la versión publicada cada minuto.
+    expect(env.setInterval).toHaveBeenCalledWith(expect.any(Function), CHECK_EVERY_MS);
+    expect(env.reload).not.toHaveBeenCalled();
+  });
+
+  describe('versión publicada (/version.json) distinta de la que corre', () => {
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+    const withRemote = (remote: string | null, editing = false) => {
+      const env = fakeEnv({ editing });
+      const timers: (() => void)[] = [];
+      const hardReload = vi.fn();
+      Object.assign(env.deps, { buildId: 'aaa', remoteBuild: vi.fn(() => Promise.resolve(remote)), hardReload, setTimeout: (fn: () => void) => timers.push(fn) });
+      return { env, timers, hardReload };
+    };
+
+    it('igual: no hace nada', async () => {
+      const { env, timers } = withRemote('aaa');
+      await createUpdateManager(env.deps).start();
+      await flush();
+      expect(timers).toHaveLength(0);
+      expect(env.reload).not.toHaveBeenCalled();
+    });
+
+    it('distinta: pide al service worker que la baje y, si a los 15 s no la tomó, recarga desde el servidor', async () => {
+      const { env, timers, hardReload } = withRemote('bbb');
+      await createUpdateManager(env.deps).start();
+      await flush();
+      expect(env.update).toHaveBeenCalled();
+      expect(timers).toHaveLength(1);
+      timers[0]();
+      expect(hardReload).toHaveBeenCalledTimes(1);
+    });
+
+    it('distinta y el service worker la toma a tiempo: recarga normal una sola vez', async () => {
+      const { env, timers, hardReload } = withRemote('bbb');
+      await createUpdateManager(env.deps).start();
+      await flush();
+      env.controllerChange();
+      timers[0]();
+      expect(env.reload).toHaveBeenCalledTimes(1);
+      expect(hardReload).not.toHaveBeenCalled();
+    });
+
+    it('escribiendo: espera a que salgas del campo', async () => {
+      const { env, timers, hardReload } = withRemote('bbb', true);
+      const m = createUpdateManager(env.deps);
+      await m.start();
+      await flush();
+      timers[0]();
+      expect(hardReload).not.toHaveBeenCalled();
+      expect(m.isPending()).toBe(true);
+      env.state.editing = false;
+      env.focusOut();
+      expect(hardReload).toHaveBeenCalledTimes(1);
+    });
+
+    it('sin conexión (null): no hace nada', async () => {
+      const { env, timers } = withRemote(null);
+      await createUpdateManager(env.deps).start();
+      await flush();
+      expect(timers).toHaveLength(0);
+    });
   });
 });

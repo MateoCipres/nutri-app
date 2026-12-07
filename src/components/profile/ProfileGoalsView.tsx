@@ -8,7 +8,7 @@ import { BackupSection } from './BackupSection';
 import { AboutKcalaCard } from './AboutKcalaCard';
 import { ClinicalShareActions } from '../clinical/ClinicalShare';
 import { DoctorSummaryButton, ShoppingListButton } from '../clinical/ClinicalTools';
-import { APP_VERSION_LABEL } from '../../services/appVersion';
+import { APP_VERSION_LABEL, BUILD_LABEL } from '../../services/appVersion';
 import { fluidGoal } from '../../services/foodGuide';
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Save } from 'lucide-react';
@@ -312,6 +312,9 @@ export function ProfileGoalsView({ profile, goals, plan = null, openNewMed = fal
 
       <p className="pb-2 text-center text-xs font-semibold tracking-wide text-creamMuted tabular-nums" data-testid="app-version">
         {APP_VERSION_LABEL}
+      </p>
+      <p className="-mt-1 pb-2 text-center text-xs text-creamMuted tabular-nums" data-testid="app-build">
+        {BUILD_LABEL} · se actualiza sola
       </p>
     </div>
   );

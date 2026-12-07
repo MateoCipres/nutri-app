@@ -9,14 +9,29 @@ const APP_VERSION = (JSON.parse(readFileSync(new URL('./package.json', import.me
 const iconSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#1C1C1C'/><circle cx='256' cy='256' r='150' fill='none' stroke='#333333' stroke-width='40'/><path d='M256 106 A150 150 0 1 1 113 302' fill='none' stroke='#F5B700' stroke-width='40' stroke-linecap='round'/><circle cx='256' cy='256' r='56' fill='#FFF8E6'/></svg>`;
 const maskableSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' fill='#1C1C1C'/><circle cx='256' cy='256' r='120' fill='none' stroke='#333333' stroke-width='32'/><path d='M256 136 A120 120 0 1 1 142 293' fill='none' stroke='#F5B700' stroke-width='32' stroke-linecap='round'/><circle cx='256' cy='256' r='44' fill='#FFF8E6'/></svg>`;
 
+/**
+ * Identificador de ESTE build (commit de Vercel + hora): va dentro de la app y en /version.json. Si el del servidor es
+ * otro, la app sabe que hay versión nueva aunque el service worker todavía no se haya enterado (iPhone).
+ */
+const BUILD_ID = `${(process.env.VERCEL_GIT_COMMIT_SHA ?? 'local').slice(0, 7)}-${Date.now().toString(36)}`;
+const BUILD_DATE = new Date().toISOString();
+
 const toDataUri = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
+    __BUILD_ID__: JSON.stringify(BUILD_ID),
+    __BUILD_DATE__: JSON.stringify(BUILD_DATE),
   },
   plugins: [
     react(),
+    {
+      name: 'kcala-version-json',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID, date: BUILD_DATE }) });
+      },
+    },
     VitePWA({
       // v11.1 'autoUpdate': el SW nuevo se instala y toma el control solo (skipWaiting + clientsClaim).
       // La recarga la controla src/services/swUpdate.ts: busca versión cada 60 s y recarga sola apenas el SW nuevo toma el
@@ -60,10 +75,24 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+        // index.html NO va en el precache: si fuera, al abrir o recargar se mostraría la versión guardada (vieja) hasta que
+        // el service worker nuevo tome el control. La página se pide SIEMPRE al servidor (NetworkFirst) y la guardada sólo
+        // se usa sin conexión. Los .js/.css llevan hash en el nombre: la página nueva siempre trae los suyos.
+        globPatterns: ['**/*.{js,css,svg,png,woff2,webmanifest}'],
         importScripts: ['/share-target.js'],
-        navigateFallback: '/index.html',
+        navigateFallback: null,
         runtimeCaching: [
+          {
+            urlPattern: ({ request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'kcala-pages',
+              networkTimeoutSeconds: 4,
+              matchOptions: { ignoreSearch: true },
+              expiration: { maxEntries: 5 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
           {
             // Worker, core WASM y datos de idioma de Tesseract: se cachean tras el primer uso
             // para que el escáner funcione sin conexión.

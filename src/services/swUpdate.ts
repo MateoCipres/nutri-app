@@ -25,7 +25,16 @@ export interface UpdateDeps {
   defer?: (fn: () => void) => void;
   /** Freno contra bucles: false = ya se recargó solo hace muy poco en esta sesión (no se recarga otra vez sola). */
   canAutoReload?: () => boolean;
+  /** Build de ESTA copia de la app y cómo leer el publicado (/version.json, sin caché). Distintos = hay versión nueva. */
+  buildId?: string;
+  remoteBuild?: () => Promise<string | null>;
+  /** Si el service worker viejo no suelta el control a tiempo: se lo saca y se recarga desde el servidor. */
+  hardReload?: () => void;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
 }
+
+/** Si a los 15 s de ver una versión nueva publicada el service worker no la tomó, se recarga igual desde el servidor. */
+export const FORCE_AFTER_MS = 15_000;
 
 export interface UpdateManager {
   start(swUrl?: string): Promise<void>;
@@ -52,10 +61,13 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
   const defer = deps.defer ?? ((fn: () => void) => setTimeout(fn, 0));
   const canAutoReload = deps.canAutoReload ?? (() => true);
 
+  let stale = false;
+  let forceArmed = false;
   const doReload = () => {
     if (reloading) return;
     reloading = true;
-    deps.reload();
+    if (stale && deps.hardReload) deps.hardReload();
+    else deps.reload();
   };
 
   /** Recarga si hay versión nueva y nada que la frene; si algo la frena, avisa y espera. */
@@ -69,8 +81,27 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
     doReload();
   };
 
+  /** ¿Lo publicado es otra versión? Se le pide al service worker que la baje y, si no la toma a tiempo, se recarga igual. */
+  const checkRemote = async () => {
+    if (!deps.remoteBuild || !deps.buildId || reloading) return;
+    const remote = await deps.remoteBuild().catch(() => null);
+    if (!remote || remote === deps.buildId) return;
+    if (reg) await reg.update().catch(() => undefined);
+    if (forceArmed) return;
+    forceArmed = true;
+    const force = () => {
+      if (reloading) return;
+      stale = true;
+      pending = true;
+      tryReload();
+    };
+    if (deps.setTimeout) deps.setTimeout(force, FORCE_AFTER_MS);
+    else force();
+  };
+
   const check = () => {
     if (reg) void reg.update().catch(() => undefined);
+    void checkRemote();
   };
 
   return {
@@ -94,11 +125,11 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
       deps.win.addEventListener('focus', () => (pending ? tryReload() : check()));
       try {
         reg = await deps.sw.register(swUrl, { scope: '/' });
-        check();
-        deps.win.setInterval(check, CHECK_EVERY_MS);
       } catch {
-        /* sin service worker (navegador viejo o modo privado): la app sigue igual */
+        /* sin service worker (navegador viejo o modo privado): igual se compara con lo publicado */
       }
+      check();
+      deps.win.setInterval(check, CHECK_EVERY_MS);
     },
     hold(reason) {
       const id = nextHold++;
@@ -168,6 +199,19 @@ function sessionStore(): SessionStore | null {
 
 let manager: UpdateManager | null = null;
 
+/** Build publicado en el servidor (null sin conexión o si no se pudo leer). */
+export async function fetchPublishedBuild(): Promise<string | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  try {
+    const r = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { build?: unknown };
+    return typeof j.build === 'string' ? j.build : null;
+  } catch {
+    return null;
+  }
+}
+
 function appManager(): UpdateManager | null {
   if (manager) return manager;
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
@@ -178,6 +222,17 @@ function appManager(): UpdateManager | null {
     reload: () => window.location.reload(),
     isEditing: () => isTextEditing(),
     canAutoReload: () => allowAutoReload(sessionStore()),
+    buildId: typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : undefined,
+    remoteBuild: fetchPublishedBuild,
+    hardReload: () => {
+      // Sólo el service worker (la app se vuelve a bajar del servidor). Los datos están en IndexedDB: no se tocan.
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => undefined)
+        .finally(() => window.location.reload());
+    },
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
   });
   return manager;
 }
