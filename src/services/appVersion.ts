@@ -11,4 +11,15 @@ export function shortVersion(v: string): string {
 }
 
 /** Pie de Perfil: "KCALA • v11.1 • DB v11", para ver en 2 segundos si el celular ya bajó la última versión. */
+/** Build de esta copia (commit + hora del deploy) y su fecha: cambia en cada publicación. */
+export const BUILD_ID: string = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
+export const BUILD_DATE: string = typeof __BUILD_DATE__ === 'string' ? __BUILD_DATE__ : '';
+const buildWhen = () => {
+  const d = BUILD_DATE ? new Date(BUILD_DATE) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return ` del ${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 export const APP_VERSION_LABEL = `KCALA • ${shortVersion(APP_VERSION)} • DB v${DB_VERSION}`;
+/** "Publicada el 07/12 23:07 · a1b2c3d": para ver que el celular tiene la última publicación. */
+export const BUILD_LABEL = `Publicada${buildWhen().replace(' del', ' el')} · ${BUILD_ID.split('-')[0]}`;
