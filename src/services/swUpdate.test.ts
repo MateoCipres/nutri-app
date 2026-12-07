@@ -44,6 +44,7 @@ function fakeEnv(opts: { controller?: unknown; editing?: boolean } = {}) {
       fire(docListeners, 'visibilitychange');
     },
     windowFocus: () => fire(winListeners, 'focus'),
+    windowShow: () => fire(winListeners, 'pageshow'),
   };
 }
 
@@ -162,11 +163,22 @@ describe('gestor de actualización de la PWA', () => {
       expect(hardReload).toHaveBeenCalledTimes(1);
     });
 
+    it('el service worker nuevo llega cuando ya corre lo publicado: no recarga ni avisa', async () => {
+      const { env } = withRemote('aaa');
+      const m = createUpdateManager(env.deps);
+      await m.start();
+      env.controllerChange();
+      await flush();
+      expect(env.reload).not.toHaveBeenCalled();
+      expect(m.isPending()).toBe(false);
+    });
+
     it('distinta y el service worker la toma a tiempo: recarga normal una sola vez', async () => {
       const { env, timers, hardReload } = withRemote('bbb');
       await createUpdateManager(env.deps).start();
       await flush();
       env.controllerChange();
+      await flush();
       timers[0]();
       expect(env.reload).toHaveBeenCalledTimes(1);
       expect(hardReload).not.toHaveBeenCalled();
@@ -183,6 +195,29 @@ describe('gestor de actualización de la PWA', () => {
       env.state.editing = false;
       env.focusOut();
       expect(hardReload).toHaveBeenCalledTimes(1);
+    });
+
+    it('Safari muestra la pestaña desde memoria (pageshow): también compara y actualiza', async () => {
+      const { env, timers, hardReload } = withRemote('aaa');
+      await createUpdateManager(env.deps).start();
+      await flush();
+      (env.deps as { remoteBuild: () => Promise<string> }).remoteBuild = () => Promise.resolve('ccc');
+      env.windowShow();
+      await flush();
+      await flush();
+      expect(timers).toHaveLength(1);
+      timers[0]();
+      expect(hardReload).toHaveBeenCalledTimes(1);
+    });
+
+    it('botón "Buscar actualización": dice si está al día, si hay nueva o si no hay conexión, y fuerza la nueva', async () => {
+      for (const [remote, want] of [['aaa', 'al-dia'], ['bbb', 'nueva'], [null, 'sin-conexion']] as const) {
+        const { env, hardReload } = withRemote(remote);
+        const m = createUpdateManager(env.deps);
+        expect(await m.status()).toBe(want);
+        m.forceUpdate();
+        expect(hardReload).toHaveBeenCalledTimes(1);
+      }
     });
 
     it('sin conexión (null): no hace nada', async () => {

@@ -47,6 +47,10 @@ export interface UpdateManager {
   reloadNow(): void;
   /** Busca una versión nueva en el servidor. */
   check(): void;
+  /** Botón "Buscar actualización": compara con lo publicado ahora mismo. */
+  status(): Promise<'al-dia' | 'nueva' | 'sin-conexion'>;
+  /** Trae la versión publicada ya (saca el service worker y recarga desde el servidor; los datos no se tocan). */
+  forceUpdate(): void;
 }
 
 export function createUpdateManager(deps: UpdateDeps): UpdateManager {
@@ -112,6 +116,19 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
       const hadController = !!deps.sw.controller;
       deps.sw.addEventListener('controllerchange', () => {
         if (!hadController) return;
+        // Si lo que corre YA es lo publicado (se abrió o recargó la página nueva y el service worker llegó después),
+        // no hay nada que recargar ni avisar.
+        if (deps.remoteBuild && deps.buildId) {
+          void deps
+            .remoteBuild()
+            .catch(() => null)
+            .then((remote) => {
+              if (remote && remote === deps.buildId) return;
+              pending = true;
+              tryReload();
+            });
+          return;
+        }
         pending = true;
         tryReload();
       });
@@ -123,6 +140,8 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
         else check();
       });
       deps.win.addEventListener('focus', () => (pending ? tryReload() : check()));
+      // Safari (iPhone) a veces vuelve a mostrar la pestaña desde memoria sin avisar con visibilitychange: pageshow sí.
+      deps.win.addEventListener('pageshow', () => (pending ? tryReload() : check()));
       try {
         reg = await deps.sw.register(swUrl, { scope: '/' });
       } catch {
@@ -149,6 +168,16 @@ export function createUpdateManager(deps: UpdateDeps): UpdateManager {
     },
     reloadNow: doReload,
     check,
+    async status() {
+      if (!deps.remoteBuild || !deps.buildId) return 'al-dia';
+      const remote = await deps.remoteBuild().catch(() => null);
+      if (!remote) return 'sin-conexion';
+      return remote === deps.buildId ? 'al-dia' : 'nueva';
+    },
+    forceUpdate() {
+      stale = true;
+      doReload();
+    },
   };
 }
 
@@ -258,6 +287,19 @@ export async function withUpdateHold<T>(reason: string, task: () => Promise<T>):
 }
 
 export const isUpdateReady = () => appManager()?.isPending() ?? false;
+/** "Buscar actualización" de Perfil. Sin service worker (modo dev), compara igual con lo publicado. */
+export async function updateStatus(): Promise<'al-dia' | 'nueva' | 'sin-conexion'> {
+  const m = appManager();
+  if (m) return m.status();
+  const remote = await fetchPublishedBuild();
+  if (!remote) return 'sin-conexion';
+  return typeof __BUILD_ID__ === 'string' && remote !== __BUILD_ID__ ? 'nueva' : 'al-dia';
+}
+export function forceUpdateNow() {
+  const m = appManager();
+  if (m) m.forceUpdate();
+  else window.location.reload();
+}
 export const onUpdateReady = (fn: (ready: boolean) => void) => appManager()?.onPending(fn) ?? (() => undefined);
 export function reloadToUpdate() {
   const m = appManager();

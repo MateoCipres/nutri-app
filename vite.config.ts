@@ -75,10 +75,13 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
-        // index.html NO va en el precache: si fuera, al abrir o recargar se mostraría la versión guardada (vieja) hasta que
-        // el service worker nuevo tome el control. La página se pide SIEMPRE al servidor (NetworkFirst) y la guardada sólo
-        // se usa sin conexión. Los .js/.css llevan hash en el nombre: la página nueva siempre trae los suyos.
-        globPatterns: ['**/*.{js,css,svg,png,woff2,webmanifest}'],
+        // La página NUNCA sale del precache con conexión: si saliera, al abrir o recargar se vería la versión guardada
+        // (vieja) hasta que el service worker nuevo tome el control. Se pide SIEMPRE al servidor (NetworkFirst) y la
+        // guardada sólo se usa sin conexión. Los .js/.css llevan hash en el nombre: la página nueva trae los suyos.
+        // index.html SÍ va en el precache, pero sólo como respaldo sin conexión: directoryIndex inexistente para que el
+        // precache NO atienda "/" (lo atiende la ruta NetworkFirst de abajo, que siempre pide la página al servidor).
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+        directoryIndex: '__kcala-sin-indice__',
         importScripts: ['/share-target.js'],
         navigateFallback: null,
         runtimeCaching: [
@@ -91,6 +94,8 @@ export default defineConfig({
               matchOptions: { ignoreSearch: true },
               expiration: { maxEntries: 5 },
               cacheableResponse: { statuses: [200] },
+              // Sin conexión y sin copia en kcala-pages (recién actualizada): la página del precache, de este mismo build.
+              precacheFallback: { fallbackURL: 'index.html' },
             },
           },
           {
