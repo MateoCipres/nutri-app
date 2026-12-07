@@ -1,6 +1,8 @@
 import type { EnergyLevel, MoodLevel } from '../../api/parse-log';
 import { cleanText, inRange, LIMITS } from '../services/domainLimits';
-import type { FoodItem, MealStage, SavedRecipe, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
+import type { FoodItem, MealStage, SavedRecipe, Supplement, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
+import { supplementFoods } from '../services/supplementFoods';
+import { foldMealsIntoCombos } from './comboFold';
 import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
 import { macrosFor, splitPhrase } from './naturalLanguageParser';
 import { breakClauses, parseLiquidMeasure } from './dictation';
@@ -93,6 +95,8 @@ export interface DayLogContext {
   medications?: { id?: number; name: string; active?: boolean }[];
   /** Nombres de lo registrado en los últimos 14 días (para mandarle a la IA lo que la persona come de verdad). */
   recentFoodNames?: string[];
+  /** Suplementos cargados ("un scoop de la proteína que cargué"): se reconocen antes que el catálogo. */
+  supplements?: Supplement[];
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +126,10 @@ export function normalizeDayText(text: string): string {
     .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/(\d)\s*(ml|cc|kg|hs|h|km|min)\b/g, '$1 $2')
     // "un litro y medio" / "2 litros y medio" → "1.5 litros" (así no se corta en la "y").
+    // "un scoop y medio de avena" / "un scoop y un cuarto de Nestum" → "1.5 scoop" / "1.25 scoop" (no se corta en la "y").
+    .replace(/\b(un|uno|una|dos|tres|\d+(?:\.\d+)?) (scoops?|medidas?|cucharadas?|cucharaditas?|tazas?|vasos?|rodajas?|fetas?|porciones?|unidades?) y (medio|media|un cuarto|cuarto)\b/g, (_m, n: string, u: string, fr: string) => `${(n === 'dos' ? 2 : n === 'tres' ? 3 : /^\d/.test(n) ? Number(n) : 1) + (fr.includes('cuarto') ? 0.25 : 0.5)} ${u}`)
+    // "leche entera, aproximadamente 250 ml," → "250 ml de leche entera" (la cantidad suelta es de lo anterior, no agua).
+    .replace(/(^|[,;:]|\bcon\b)\s*([a-z][a-z ]{2,40}?)\s*,\s*(?:aproximadamente|aprox|unos|unas|como|mas o menos|masomenos)?\s*(\d+(?:\.\d+)?) ?(ml|cc|g|gr|gramos)\b(?!\s*de\b)/g, (_m, pre: string, what: string, n: string, u: string) => `${pre} ${n} ${u} de ${what.trim()}`)
     .replace(/\b(un|uno|una|dos|tres|\d+(?:\.\d+)?) (litros?) y medio\b/g, (_m, n: string) => `${(n === 'dos' ? 2 : n === 'tres' ? 3 : /^\d/.test(n) ? Number(n) : 1) + 0.5} litros`)
     .replace(/[¡!¿?"“”()]/g, ' ')
     .replace(/[ \t]+/g, ' ')
@@ -314,10 +322,10 @@ export function plainLiquidLabel(text: string): string | null {
 const STAGE_CUES: [RegExp, MealStage, string][] = [
   [/\b(?:a media manana|media manana|colacion|de colacion)\b/, 'snack', 'Colación'],
   [/\b(?:post ?entreno|despues de entrenar|despues del gimnasio|pre ?entreno|antes de entrenar|snack|picoteo|picotee|entre comidas)\b/, 'snack', 'Snack'],
-  [/\b(?:a la manana|por la manana|en el desayuno|de desayuno|desayune|desayunamos|desayuno|desayunaste|al despertar|en ayunas)\b/, 'desayuno', 'Desayuno'],
-  [/\b(?:al mediodia|al medio dia|en el almuerzo|de almuerzo|almorce|almorzamos|almorzo|almuerzo)\b/, 'almuerzo', 'Almuerzo'],
-  [/\b(?:a la tarde|por la tarde|en la merienda|de merienda|merende|merendamos|merendo|merienda)\b/, 'merienda', 'Merienda'],
-  [/\b(?:a la noche|por la noche|en la cena|de cena|cene|cenamos|ceno|cena|antes de dormir)\b/, 'cena', 'Cena'],
+  [/\b(?:a la manana|por la manana|en el desayuno|de desayuno|desayune|desayunamos|desayuno|desayunaste|desayunando|al despertar|en ayunas)\b/, 'desayuno', 'Desayuno'],
+  [/\b(?:al mediodia|al medio dia|en el almuerzo|de almuerzo|almorce|almorzamos|almorzo|almorzando|almuerzo)\b/, 'almuerzo', 'Almuerzo'],
+  [/\b(?:a la tarde|por la tarde|en la merienda|de merienda|merende|merendamos|merendo|merendando|merienda)\b/, 'merienda', 'Merienda'],
+  [/\b(?:a la noche|por la noche|en la cena|de cena|cene|cenamos|ceno|cenando|cena|antes de dormir)\b/, 'cena', 'Cena'],
 ];
 
 const STAGE_LABEL: Record<MealStage, string> = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', merienda: 'Merienda', cena: 'Cena', snack: 'Snack' };
@@ -330,7 +338,7 @@ export function defaultStage(now: Date): MealStage {
   return 'cena';
 }
 
-const FILLER_RE = /^(?:a eso|a esto|aproximadamente|y|e|mira|bueno|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo|como|ahi|alli|adentro|y ahi|recien|un poco de|algo de|mi mama|mi papa|mi abuela|mi abuelo|mi hijo|mi hija|mi esposa|mi esposo|mi marido|mi senora|mi viejo|mi vieja|el abuelo|la abuela)\b\s*/;
+const FILLER_RE = /^(?:a eso|a esto|aproximadamente|y|e|mira|bueno|bien|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo|como|ahi|alli|adentro|y ahi|recien|un poco de|algo de|mi mama|mi papa|mi abuela|mi abuelo|mi hijo|mi hija|mi esposa|mi esposo|mi marido|mi senora|mi viejo|mi vieja|el abuelo|la abuela)\b\s*/;
 const VERB_RE = /^(?:comi|come|comio|comimos|comieron|tome|tomo|tomamos|tomaron|bebi|bebio|me comi|me tome|me clave|me hice|me prepare|prepare|(?:se )?hizo(?=\s+(?:un|una|unos|unas|dos|tres|\d))|hice(?=\s+(?:un|una|unos|unas|dos|tres|\d))|agregue|agrego|sume|sumo|puse|meti|le agregue|le sume|le puse|le meti|almorce|almorzo|almorzamos|cene|ceno|cenamos|desayune|desayuno|desayunamos|merende|merendo|merendamos|probe|probo|pique|pico|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
 
 function stripLead(s: string): string {
@@ -360,7 +368,7 @@ function segmentByStage(t: string, fallback: MealStage): { stage: MealStage; lab
   if (!cuts.length) return [{ stage: fallback, label: STAGE_LABEL[fallback], text: t }];
   const head = t.slice(0, cuts[0].at);
   // "De snack comí…": la preposición suelta antes del momento no es una comida.
-  if (head.replace(/\b(?:de|del|a|al|la|el|en|para|por|y|e|hoy|mira|bueno|che)\b/g, '').replace(/[\s,.;]/g, '')) segs.push({ stage: fallback, label: STAGE_LABEL[fallback], text: head });
+  if (head.replace(/\b(?:de|del|a|al|la|el|en|para|por|y|e|hoy|mira|bueno|bien|che|ahora|estoy|estaba|estamos|recien)\b/g, '').replace(/[\s,.;]/g, '')) segs.push({ stage: fallback, label: STAGE_LABEL[fallback], text: head });
   cuts.forEach((c, i) => segs.push({ stage: c.stage, label: c.label, text: t.slice(c.end, cuts[i + 1]?.at ?? t.length) }));
   return segs;
 }
@@ -414,7 +422,7 @@ export function sanitizeDayLog(p: DayLogParse): DayLogParse {
     note(`${l.label}: ${Number.isFinite(l.ml) ? n(l.ml) : '?'} ml de una vez no es posible, revisá la cantidad`);
     return false;
   });
-  const meals = p.meals
+  const meals = foldMealsIntoCombos(p.meals)
     .map((m) => {
       const ok = m.items.filter((i) => {
         const bad = !Number.isFinite(i.grams) || i.grams < 0 || i.grams > LIMITS.entryGrams.max || !Number.isFinite(i.calories) || i.calories < 0 || i.calories > LIMITS.entryKcal.max;
@@ -514,7 +522,7 @@ function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
     mood.spans.forEach((sp) => cut(sp));
   }
 
-  const pool = { foods: context.foods, recipes: context.recipes, catalog: context.catalog };
+  const pool = { foods: context.foods, recipes: context.recipes, catalog: context.catalog, supplements: supplementFoods(context.supplements) };
   const fallback = defaultStage(context.now ?? new Date());
   const byStage = new Map<string, ParsedMeal>();
   const pushItems = (stage: MealStage, label: string, all: ResolvedItem[]) => {

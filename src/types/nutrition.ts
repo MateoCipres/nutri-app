@@ -32,6 +32,8 @@ export interface FoodItem {
   catalogKey?: string;
   /** v12: código de barras (EAN/UPC) si vino de un escaneo. */
   barcode?: string;
+  /** Suplemento cargado del que sale este alimento (sólo en memoria, para "Contame tu día"; no se guarda en la base). */
+  supplementId?: number;
 }
 
 export interface MealEntry {
@@ -72,6 +74,8 @@ export interface RecipeIngredient {
   carbs: number;
   fat: number;
   fiber?: number;
+  /** Suplemento cargado (la proteína del batido): al guardar se marca su toma del día. */
+  supplementId?: number;
 }
 
 export interface SavedRecipe {
@@ -149,6 +153,8 @@ export interface SupplementLog {
   supplementId: number;
   time: string;
   amountTaken: number;
+  /** Marcado por una comida de "Contame tu día" (el batido con la proteína): sus macros ya están en esa comida. */
+  viaMeal?: boolean;
 }
 
 export interface WeightLog {

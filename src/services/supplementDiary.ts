@@ -19,7 +19,7 @@ export async function syncSupplementDiaryEntry(s: Supplement, log: SupplementLog
   const id = log?.id ?? logId;
   if (id == null) return;
   const existing = (await db.entries.where('date').equals(date).toArray()).filter((e) => e.supplementLogId === id);
-  const macros = log && s.addMacrosToDiary ? supplementMacrosForAmount(s, log.amountTaken) : null;
+  const macros = log && s.addMacrosToDiary && !log.viaMeal ? supplementMacrosForAmount(s, log.amountTaken) : null;
   if (!macros) {
     if (existing.length) await db.entries.bulkDelete(existing.map((e) => e.id!));
     return;

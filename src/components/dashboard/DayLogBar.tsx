@@ -74,6 +74,8 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
   }, [undo]);
 
   const meds = useLiveQuery(() => db.medications.toArray(), []);
+  // Suplementos cargados: "un scoop de la proteína que cargué" es ESA proteína, y al guardar se marca la toma del día.
+  const supplements = useLiveQuery(() => db.supplements.toArray(), []);
   // Lo registrado en los últimos 14 días: se le manda a la IA para que reconozca lo que la persona come de verdad.
   const recentFoodNames = useLiveQuery(
     async () => [...new Set((await db.entries.where('date').between(shiftDateKey(date, -13), date, true, true).toArray()).map((e) => e.foodName))].slice(0, 120),
@@ -85,7 +87,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
   const onAudio = async (a: RecordedAudio) => {
     setAudioBusy(true);
     setNotice(null);
-    const r = await understandDayLogAudio(a, text, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setAudioBusy(false));
+    const r = await understandDayLogAudio(a, text, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [], supplements: supplements ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setAudioBusy(false));
     if (r.ok) {
       setText(r.transcript);
       if (isEmptyParse(r.parse)) {
@@ -121,7 +123,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
     if (!t || busy) return;
     setBusy(true);
     // Nivel 1 (IA del servidor, si hay clave e internet) → Nivel 2 (parser offline) sin mostrar errores.
-    const p = await understandDayLog(t, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setBusy(false));
+    const p = await understandDayLog(t, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [], supplements: supplements ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setBusy(false));
     if (isEmptyParse(p)) {
       setNotice(p.unknown.length ? `No reconocí: ${p.unknown.map(shortUnknown).join(', ')}. Probá con otras palabras o cargalo desde la comida.` : 'No encontré comidas, líquidos ni actividad en el texto.');
       return;
@@ -472,6 +474,15 @@ export function DayLogPreviewSheet({
     setEditing(null);
   }, [parse]);
   if (!p) return null;
+  // Suplementos propios que aparecen en las comidas (el batido con la proteína y la creatina que cargó).
+  const suppNames = [
+    ...new Set(
+      p.meals
+        .flatMap((m) => m.items.flatMap((it) => [it.food, ...(it.parts ?? []).map((x) => x.food), ...(it.parts ? [] : (it.ingredients ?? []).map((x) => ({ name: x.foodName, supplementId: x.supplementId })))]))
+        .filter((f) => f?.supplementId != null)
+        .map((f) => f!.name),
+    ),
+  ];
 
   const update = (fn: (d: DayLogParse) => DayLogParse) => setP((cur) => (cur ? fn(cur) : cur));
   // Al quitar algo, cambian las posiciones: el buscador abierto se cierra.
@@ -676,6 +687,18 @@ export function DayLogPreviewSheet({
                 )}
               </div>
             ))}
+          </Section>
+        )}
+        {suppNames.length > 0 && (
+          <Section title="💪 Suplementos">
+            <ul className="space-y-1" data-testid="supplements-marked">
+              {suppNames.map((n) => (
+                <li key={n} className="text-sm text-cream">
+                  <span className="font-semibold">{n}</span>
+                  <span className="block text-xs text-creamMuted">Se marca como tomado hoy (sus calorías ya van en la comida)</span>
+                </li>
+              ))}
+            </ul>
           </Section>
         )}
         {(p.medications ?? []).length > 0 && (

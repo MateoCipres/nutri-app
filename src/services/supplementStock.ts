@@ -20,9 +20,9 @@ export function applyStockDelta(current: number | undefined, delta: number): num
 export const needsRestock = (s: Pick<Supplement, 'stockServings'>): boolean => s.stockServings != null && s.stockServings <= STOCK_ALERT_SERVINGS;
 
 /** Marca la toma del día y descuenta 1 del stock, todo en una transacción (sin pisar cambios simultáneos). */
-export async function markSupplementTaken(s: Supplement, date: string, time: string, amountTaken: number): Promise<SupplementLog> {
+export async function markSupplementTaken(s: Supplement, date: string, time: string, amountTaken: number, viaMeal = false): Promise<SupplementLog> {
   const log = await db.transaction('rw', db.supplementLogs, db.supplements, async () => {
-    const newLog: SupplementLog = { date, supplementId: s.id!, time, amountTaken };
+    const newLog: SupplementLog = { date, supplementId: s.id!, time, amountTaken, ...(viaMeal ? { viaMeal: true } : {}) };
     newLog.id = (await db.supplementLogs.add(newLog)) as number;
     const cur = await db.supplements.get(s.id!);
     const next = applyStockDelta(cur?.stockServings, -1);
