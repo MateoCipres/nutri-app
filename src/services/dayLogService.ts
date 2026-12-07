@@ -47,7 +47,8 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
 
   // Los alimentos del catálogo se copian a la base antes de la transacción (ensureFoodId abre la suya).
   const foodIds = new Map<object, number>();
-  for (const meal of p.meals) for (const it of meal.items) if (it.food && !it.ingredients) foodIds.set(it, await ensureFoodId(it.food));
+  // Un alimento creado en la revisión con "Guardar en mis alimentos" destildado sólo queda en el día (foodId 0).
+  for (const meal of p.meals) for (const it of meal.items) if (it.food && !it.ingredients && it.keepInFoods !== false) foodIds.set(it, await ensureFoodId(it.food));
 
   await db.transaction('rw', [db.entries, db.waterLogs, db.workoutLogs, db.weightLogs, db.dailySleep, db.dailySteps, db.wellbeingLogs], async () => {
     // Comidas

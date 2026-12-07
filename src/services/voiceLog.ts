@@ -198,6 +198,8 @@ export interface VoiceFood {
   mealId: string;
   mealLabel: string;
   text: string;
+  /** Valores cargados a mano de la etiqueta ("📋 460 kcal · 120 g"): se muestran en la revisión. */
+  label?: string;
 }
 export interface VoiceLiquid {
   text: string;

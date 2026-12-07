@@ -379,3 +379,107 @@ describe('Alimento escaneado en g dicho en ml: nunca 1 g', () => {
     expect(ia(1, 'unidad', 1).grams).toBe(200); // explicitGrams 1 con una porción conocida de 200: no colapsa
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// "⚠️ No reconocido" con salida: ➕ Crear alimento rápido y ✨ Estimar con IA (modo Normal)
+// ---------------------------------------------------------------------------------------------------------------
+import { quickFoodError, replaceItem, resolveUnknown, estimateToInput, quickFoodItem } from '../utils/quickFood';
+import { aiEstimateAllowed, requestFoodEstimate } from '../services/parseLogClient';
+import { handleParseLog, sanitizeEstimate, ESTIMATE_SYSTEM } from '../../api/parse-log';
+import { vi } from 'vitest';
+import { macrosFor } from '../utils/naturalLanguageParser';
+
+const TORTA = 'De merienda comí una porción de torta bombón y un café con leche';
+const unresolvedOf = (p: ReturnType<typeof parse>) => p.meals.reduce((a, m) => a + m.items.filter((i) => !i.food && !i.ingredients).length, 0);
+const where = (p: ReturnType<typeof parse>) => {
+  const mi = p.meals.findIndex((m) => m.items.some((i) => !i.food && !i.ingredients));
+  return { mi, ii: p.meals[mi].items.findIndex((i) => !i.food && !i.ingredients) };
+};
+
+describe('➕ Crear alimento rápido resuelve el "⚠️ No reconocido"', () => {
+  beforeEach(async () => {
+    await Promise.all([db.entries.clear(), db.foods.clear()]);
+  });
+  const p = parse(TORTA);
+  it('la torta bombón no está en ninguna base: queda ⚠️, y el café con leche sí se reconoce', () => {
+    expect(unknownItems(p).map((i) => i.raw)).toEqual([expect.stringMatching(/torta bombon/i)]);
+    expect(find(p, /Café con leche/)).toBeTruthy();
+  });
+  it('el formulario exige nombre, gramos > 0 y kcal; los macros son opcionales pero realistas', () => {
+    const ok = { name: 'Torta bombón', amount: 120, unitType: 'g' as const, kcal: 460 };
+    expect(quickFoodError(ok)).toBeNull();
+    expect(quickFoodError({ ...ok, name: '  ' })).toMatch(/nombre/);
+    expect(quickFoodError({ ...ok, amount: 0 })).toMatch(/más que 0/);
+    expect(quickFoodError({ ...ok, kcal: NaN })).toMatch(/obligatorias/);
+    expect(quickFoodError({ ...ok, kcal: 99999 })).toMatch(/calorías/i);
+    expect(quickFoodError({ ...ok, protein: 6, carbs: 60, fat: 80 })).toMatch(/pesan más que la porción/);
+    expect(quickFoodError({ ...ok, protein: 6, carbs: 52, fat: 25 })).toBeNull();
+  });
+  it('crearlo lo convierte en un ítem válido (120 g, 460 kcal) sin perder el resto, se guarda y queda en mis alimentos', async () => {
+    const { mi, ii } = where(p);
+    const it = resolveUnknown(p.meals[mi].items[ii].raw, { name: 'Torta bombón', amount: 120, unitType: 'g', kcal: 460, protein: 6, carbs: 52, fat: 25 }, 'manual', true);
+    const fixed = replaceItem(p, mi, ii, it);
+    expect(unresolvedOf(fixed)).toBe(0);
+    expect(known(fixed).map((i) => i.name)).toEqual(expect.arrayContaining(['Torta bombón', expect.stringMatching(/Café con leche/)]));
+    expect(it).toMatchObject({ grams: 120, calories: 460, protein: 6, carbs: 52, fat: 25, created: 'manual', keepInFoods: true });
+    await saveDayLog(fixed, { date: DATE, clinical: false, weightKg: 70 });
+    const entries = await db.entries.where('date').equals(DATE).toArray();
+    expect(entries.map((e) => e.foodName)).toEqual(expect.arrayContaining(['Torta bombón', expect.stringMatching(/Café con leche/)]));
+    expect(entries.find((e) => e.foodName === 'Torta bombón')).toMatchObject({ calories: 460, totalGramsOrMl: 120 });
+    const torta = (await db.foods.toArray()).find((f) => f.name === 'Torta bombón')!;
+    expect(torta).toMatchObject({ baseAmount: 120, calories: 460, source: 'manual' });
+    // La próxima vez se reconoce sola, con su porción.
+    const again = known(parse('ayer a la tarde comí torta bombón', { foods: await db.foods.toArray() }));
+    expect(again.map((i) => [i.name, i.grams, i.calories])).toEqual([['Torta bombón', 120, 460]]);
+  });
+  it('con "Guardar en mis alimentos" destildado se anota en el día pero no se agrega a la base', async () => {
+    const { mi, ii } = where(p);
+    const fixed = replaceItem(p, mi, ii, resolveUnknown('torta bombon', { name: 'Torta bombón', amount: 120, unitType: 'g', kcal: 460 }, 'manual', false));
+    await saveDayLog(fixed, { date: DATE, clinical: false, weightKg: 70 });
+    expect((await db.entries.where('date').equals(DATE).toArray()).find((e) => e.foodName === 'Torta bombón')).toMatchObject({ calories: 460, foodId: 0 });
+    expect((await db.foods.toArray()).some((f) => f.name === 'Torta bombón')).toBe(false);
+  });
+  it('cambiar los gramos de lo creado recalcula las kcal en proporción', () => {
+    const food = quickFoodItem({ name: 'Torta bombón', amount: 120, unitType: 'g', kcal: 460 }, 'manual');
+    expect(food.portions[0]).toMatchObject({ gramsOrMl: 120 });
+    expect(macrosFor(food, 60).calories).toBe(230);
+    expect(macrosFor(food, 240).calories).toBe(920);
+  });
+});
+
+describe('✨ Estimar con IA (sólo modo Normal)', () => {
+  const EST = { name: 'Torta bombón', grams: 120, unitType: 'g', portionLabel: '1 porción', kcal: 460, protein: 6, carbs: 52, fat: 25 };
+  const gemini = (out: unknown) => vi.fn(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] }), { status: 200 })) as unknown as typeof fetch;
+  it('el servidor estima con su propio prompt y esquema, y valida que los números cierren', async () => {
+    const f = gemini(EST);
+    const r = await handleParseLog({ estimate: 'una porción de torta bombón', mode: 'standard' }, '9.9.9.1', { GEMINI_API_KEY: 'k' }, f);
+    expect(r.body).toEqual({ estimate: { ...EST }, engine: 'gemini' });
+    const sent = JSON.parse((f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0][1].body as string);
+    expect(sent.systemInstruction.parts[0].text).toBe(ESTIMATE_SYSTEM);
+    expect(sent.generationConfig.responseSchema.required).toContain('kcal');
+    // Números que no cierran (kcal que no salen de los macros, macros más pesados que la porción): se rechazan.
+    expect(sanitizeEstimate({ ...EST, kcal: 1500 })).toBeNull();
+    expect(sanitizeEstimate({ ...EST, carbs: 500 })).toBeNull();
+    expect(sanitizeEstimate({ ...EST, grams: 0 })).toBeNull();
+    const bad = await handleParseLog({ estimate: 'torta', mode: 'standard' }, '9.9.9.2', { GEMINI_API_KEY: 'k' }, gemini({ ...EST, kcal: 5000 }));
+    expect(bad.body).toEqual({ fallback: true, fallbackReason: 'schema_error' });
+  });
+  it('el cliente lo trae y queda como ítem "Estimado IA" con gramos y macros editables, listo para guardar', async () => {
+    expect(aiEstimateAllowed('standard', true)).toBe(true);
+    expect(aiEstimateAllowed('standard', false)).toBe(false);
+    const f = vi.fn(async () => new Response(JSON.stringify({ estimate: EST, engine: 'gemini' }), { status: 200 })) as unknown as typeof fetch;
+    const r = await requestFoodEstimate('torta bombón', 'standard', f);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const it = resolveUnknown('torta bombon', estimateToInput(r.estimate), 'ia', true);
+    expect(it).toMatchObject({ name: 'Torta bombón', grams: 120, calories: 460, note: 'Estimado IA', created: 'ia', keepInFoods: true });
+    expect(it.food?.brand).toBe('Estimado IA');
+    const p = parse(TORTA);
+    const { mi, ii } = where(p);
+    expect(unresolvedOf(replaceItem(p, mi, ii, it))).toBe(0);
+  });
+  it('si la IA no responde, avisa (y la vista abre el formulario a mano)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ fallback: true, fallbackReason: 'gemini_http_429' }), { status: 200 })) as unknown as typeof fetch;
+    expect(await requestFoodEstimate('torta bombón', 'standard', f)).toEqual({ ok: false, reason: 'fallback', detail: 'gemini_http_429' });
+  });
+});
