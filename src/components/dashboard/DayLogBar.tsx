@@ -475,7 +475,14 @@ export function DayLogPreviewSheet({
   }, [parse]);
   if (!p) return null;
   // Suplementos propios que aparecen en las comidas (el batido con la proteína y la creatina que cargó).
-  const suppNames = [...new Set(p.meals.flatMap((m) => m.items.flatMap((it) => [it.food, ...(it.parts ?? []).map((x) => x.food)])).filter((f) => f?.supplementId != null).map((f) => f!.name))];
+  const suppNames = [
+    ...new Set(
+      p.meals
+        .flatMap((m) => m.items.flatMap((it) => [it.food, ...(it.parts ?? []).map((x) => x.food), ...(it.parts ? [] : (it.ingredients ?? []).map((x) => ({ name: x.foodName, supplementId: x.supplementId })))]))
+        .filter((f) => f?.supplementId != null)
+        .map((f) => f!.name),
+    ),
+  ];
 
   const update = (fn: (d: DayLogParse) => DayLogParse) => setP((cur) => (cur ? fn(cur) : cur));
   // Al quitar algo, cambian las posiciones: el buscador abierto se cierra.

@@ -1,4 +1,5 @@
-import { supplementFoods } from '../services/supplementFoods';
+import { supplementFoods, supplementGrams } from '../services/supplementFoods';
+import { foldIntoCombo } from './comboFold';
 import type { EnergyLevel, FoodCategory, MoodLevel, SemanticComponent, SemanticMeal, SemanticMood, SemanticParse, Slot } from '../../api/parse-log';
 import type { FoodItem, MealStage, RecipeIngredient, WellbeingFeeling } from '../types/nutrition';
 import { WORLD_CATALOG } from '../data/worldCatalog';
@@ -188,27 +189,28 @@ function wholeDishFood(m: SemanticMeal, pool: FoodPool): { food: FoodItem; from:
   return null;
 }
 
-/**
- * Gramos de un suplemento propio dentro de un plato: en tomas de ESE suplemento (de media en media). Si lo que estimó
- * la IA no tiene sentido para esa toma (30 g de una creatina de 5 g), se usa 1 toma.
- */
-function supplementGrams(food: FoodItem, grams: number): { grams: number; label?: string } {
-  const serving = food.supplementId != null ? food.portions[0] : null;
-  if (!serving || !(serving.gramsOrMl > 0)) return { grams };
-  const raw = grams / serving.gramsOrMl;
-  const n = raw >= 0.4 && raw <= 3.5 ? Math.max(0.5, Math.round(raw * 2) / 2) : 1;
-  const word = serving.label.replace(/^1 /, '');
-  return { grams: Math.round(serving.gramsOrMl * n * 10) / 10, label: `${fmt(n)} ${n === 1 ? word : `${word}s`}` };
-}
-
 /** Un plato tal como lo entendió la IA: base × cantidad + todos sus componentes, en UN solo ítem. */
 function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
   const display = cap(m.displayName || m.baseFoodQuery);
   // 1) Combo guardado: sus componentes son cambios ("con leche descremada").
   const combo = findSavedMeal(m.baseFoodQuery, pool.recipes);
   if (combo) {
-    const rest = [combo.rest, ...m.components.map((c) => `con ${c.query}`)].filter(Boolean).join(' ');
-    const it = applySavedMealVariants(combo.recipe, rest, pool, display);
+    // Lo que dijo de la combinada ("con leche entera 250 ml, un scoop y un cuarto de Nestum") reemplaza a lo que tenía,
+    // con los gramos dichos; lo que no se reconoce se aplica como antes ("sin banana", "doble scoop").
+    const said: ResolvedItem[] = [];
+    const leftover: string[] = [];
+    for (const c of m.components) {
+      const hit = c.grams > 0 ? groundFood(c.query, c.category, pool) : null;
+      if (!hit) {
+        leftover.push(`con ${c.query}`);
+        continue;
+      }
+      const cg = supplementGrams(hit.food, c.grams);
+      said.push(itemFor(cap(c.query), hit.food, cg.grams, cg.label ?? `${cg.grams} ${hit.food.unitType}`, hit.from));
+    }
+    const varied = applySavedMealVariants(combo.recipe, [combo.rest, ...leftover].filter(Boolean).join(' '), pool, display);
+    const folded = foldIntoCombo(varied, said, true);
+    const it = folded.combo;
     const unit = normalizeText(m.unit);
     const f = unit === 'unidad' || unit === 'porcion' ? m.quantity : 1;
     if (f === 1) return [it];

@@ -2,6 +2,7 @@ import type { EnergyLevel, MoodLevel } from '../../api/parse-log';
 import { cleanText, inRange, LIMITS } from '../services/domainLimits';
 import type { FoodItem, MealStage, SavedRecipe, Supplement, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
 import { supplementFoods } from '../services/supplementFoods';
+import { foldMealsIntoCombos } from './comboFold';
 import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
 import { macrosFor, splitPhrase } from './naturalLanguageParser';
 import { breakClauses, parseLiquidMeasure } from './dictation';
@@ -125,6 +126,10 @@ export function normalizeDayText(text: string): string {
     .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/(\d)\s*(ml|cc|kg|hs|h|km|min)\b/g, '$1 $2')
     // "un litro y medio" / "2 litros y medio" → "1.5 litros" (así no se corta en la "y").
+    // "un scoop y medio de avena" / "un scoop y un cuarto de Nestum" → "1.5 scoop" / "1.25 scoop" (no se corta en la "y").
+    .replace(/\b(un|uno|una|dos|tres|\d+(?:\.\d+)?) (scoops?|medidas?|cucharadas?|cucharaditas?|tazas?|vasos?|rodajas?|fetas?|porciones?|unidades?) y (medio|media|un cuarto|cuarto)\b/g, (_m, n: string, u: string, fr: string) => `${(n === 'dos' ? 2 : n === 'tres' ? 3 : /^\d/.test(n) ? Number(n) : 1) + (fr.includes('cuarto') ? 0.25 : 0.5)} ${u}`)
+    // "leche entera, aproximadamente 250 ml," → "250 ml de leche entera" (la cantidad suelta es de lo anterior, no agua).
+    .replace(/(^|[,;:]|\bcon\b)\s*([a-z][a-z ]{2,40}?)\s*,\s*(?:aproximadamente|aprox|unos|unas|como|mas o menos|masomenos)?\s*(\d+(?:\.\d+)?) ?(ml|cc|g|gr|gramos)\b(?!\s*de\b)/g, (_m, pre: string, what: string, n: string, u: string) => `${pre} ${n} ${u} de ${what.trim()}`)
     .replace(/\b(un|uno|una|dos|tres|\d+(?:\.\d+)?) (litros?) y medio\b/g, (_m, n: string) => `${(n === 'dos' ? 2 : n === 'tres' ? 3 : /^\d/.test(n) ? Number(n) : 1) + 0.5} litros`)
     .replace(/[¡!¿?"“”()]/g, ' ')
     .replace(/[ \t]+/g, ' ')
@@ -417,7 +422,7 @@ export function sanitizeDayLog(p: DayLogParse): DayLogParse {
     note(`${l.label}: ${Number.isFinite(l.ml) ? n(l.ml) : '?'} ml de una vez no es posible, revisá la cantidad`);
     return false;
   });
-  const meals = p.meals
+  const meals = foldMealsIntoCombos(p.meals)
     .map((m) => {
       const ok = m.items.filter((i) => {
         const bad = !Number.isFinite(i.grams) || i.grams < 0 || i.grams > LIMITS.entryGrams.max || !Number.isFinite(i.calories) || i.calories < 0 || i.calories > LIMITS.entryKcal.max;

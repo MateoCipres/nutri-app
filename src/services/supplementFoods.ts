@@ -68,7 +68,7 @@ export const supplementFoods = (list: Supplement[] = []): FoodItem[] =>
   list.filter((s) => s.active !== false).map(supplementAsFood).filter((f): f is FoodItem => !!f);
 
 /** Palabras que nombran a cada tipo de suplemento (lo que se dice: "proteína", "whey", "creatina"). */
-const KIND_WORDS: Record<'proteina' | 'creatina', RegExp> = {
+export const KIND_WORDS: Record<'proteina' | 'creatina', RegExp> = {
   proteina: /\b(proteinas?|prote|whey|protein|isolate|aislada|caseina)\b/,
   creatina: /\b(creatinas?|creatine|creapure|monohidrato)\b/,
 };
@@ -76,8 +76,8 @@ const KIND_WORDS: Record<'proteina' | 'creatina', RegExp> = {
 const NOT_THE_POWDER = /\b(yogur|yogurt|barrita|barra|alfajor|galletita|leche|helado|pan|budin|tostada|panqueque|bebible)\b/;
 const STOP = new Set(['de', 'la', 'el', 'en', 'con', 'mi', 'polvo', 'sabor', 'suplemento', 'scoop', 'medida', 'que', 'cargue', 'nutrition', 'g', 'gr']);
 
-const kindOf = (f: FoodItem): 'proteina' | 'creatina' | null => {
-  const c = CATEGORY.get(f);
+export const kindOf = (f: Pick<FoodItem, 'name'>): 'proteina' | 'creatina' | null => {
+  const c = CATEGORY.get(f as FoodItem);
   if (c === 'proteina' || c === 'creatina') return c;
   const n = normalizeText(f.name);
   return KIND_WORDS.creatina.test(n) ? 'creatina' : KIND_WORDS.proteina.test(n) ? 'proteina' : null;
@@ -117,4 +117,17 @@ export function matchSupplementFood(query: string, foods: FoodItem[] | undefined
     if (hits && hits * 2 >= own.length && (!best || hits > best.hits)) best = { f, hits };
   }
   return best && fewOthers(best.f, 1) ? best.f : null;
+}
+
+/**
+ * Gramos de un suplemento propio en tomas de ESE suplemento (de media en media). Si lo estimado no tiene sentido para
+ * esa toma (30 g de una creatina de 7,5 g), se usa 1 toma.
+ */
+export function supplementGrams(food: FoodItem, grams: number): { grams: number; label?: string } {
+  const serving = food.supplementId != null ? food.portions[0] : null;
+  if (!serving || !(serving.gramsOrMl > 0)) return { grams };
+  const raw = grams / serving.gramsOrMl;
+  const n = raw >= 0.4 && raw <= 3.5 ? Math.max(0.5, Math.round(raw * 2) / 2) : 1;
+  const word = serving.label.replace(/^1 /, '');
+  return { grams: Math.round(serving.gramsOrMl * n * 10) / 10, label: `${String(n).replace('.', ',')} ${n === 1 ? word : `${word}s`}` };
 }

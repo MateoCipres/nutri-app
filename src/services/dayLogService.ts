@@ -44,6 +44,7 @@ export function supplementsInLog(p: DayLogParse): Map<number, number> {
   for (const meal of p.meals)
     for (const it of meal.items) {
       if (it.parts) for (const x of it.parts) add(x.food, x.grams);
+      else if (it.ingredients) for (const x of it.ingredients) add(x, x.totalGramsOrMl);
       else add(it.food, it.grams);
     }
   return out;

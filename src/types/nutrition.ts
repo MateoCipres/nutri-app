@@ -74,6 +74,8 @@ export interface RecipeIngredient {
   carbs: number;
   fat: number;
   fiber?: number;
+  /** Suplemento cargado (la proteína del batido): al guardar se marca su toma del día. */
+  supplementId?: number;
 }
 
 export interface SavedRecipe {

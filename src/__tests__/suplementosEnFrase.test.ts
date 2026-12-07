@@ -8,6 +8,7 @@ import { matchSupplementFood, supplementFoods } from '../services/supplementFood
 import { parseFullDayConversationalLog } from '../utils/fullDayParser';
 import { groundSemanticParse } from '../utils/llmGrounding';
 import type { Supplement } from '../types/nutrition';
+import { BATIDO, FOODS, FRASE2 } from './comboFixture';
 
 /**
  * "Un scoop de proteína (la que cargué en suplementos)" es ESA proteína, no un genérico del catálogo, aunque se llame
@@ -121,5 +122,85 @@ describe('suplementos propios en "Contame tu día"', () => {
       await saveDayLog(parseFullDayConversationalLog(FRASE, ctx), { date: DATE, clinical: false, weightKg: 70 });
       expect((await db.supplementLogs.where('date').equals(DATE).toArray()).filter((l) => l.supplementId === 2)).toHaveLength(1);
     });
+  });
+});
+
+describe('combinada guardada ("Batido") + lo que se dijo de ella', () => {
+  const ctx2 = { foods: FOODS, recipes: [BATIDO], supplements: SUPPS, now: new Date(2026, 11, 7, 19, 26) };
+  const ingsOf = (p: ReturnType<typeof parseFullDayConversationalLog>) => p.meals.flatMap((m) => m.items).find((i) => i.name === 'Batido')?.ingredients ?? [];
+  const expectOneBatido = (p: ReturnType<typeof parseFullDayConversationalLog>) => {
+    const items = p.meals.flatMap((m) => m.items);
+    expect(items.map((i) => i.name)).toEqual(['Batido']);
+    const names = ingsOf(p).map((x) => x.foodName);
+    expect(names.filter((n) => /leche/i.test(n))).toEqual(['Leche entera']);
+    expect(names.filter((n) => /prote/i.test(n))).toEqual([SUPPS[0].name]);
+    expect(names).toContain(SUPPS[1].name);
+    const g = (re: RegExp) => ingsOf(p).find((x) => re.test(x.foodName))?.totalGramsOrMl;
+    expect(g(/Leche/)).toBe(250);
+    expect(g(/Vegetal/)).toBe(35);
+    expect(g(/Creatina/)).toBe(7.5);
+    expect(p.liquids.map((l) => l.ml)).toEqual([400]);
+  };
+
+  it('offline: una sola leche (la entera), SU proteína en lugar de "Proteína Whey", la creatina adentro y las cantidades dichas', () => {
+    const p = parseFullDayConversationalLog(FRASE2, ctx2);
+    expectOneBatido(p);
+    const g = (re: RegExp) => ingsOf(p).find((x) => re.test(x.foodName))?.totalGramsOrMl;
+    expect(g(/Avena/)).toBe(45);
+    expect(g(/NESTUM/)).toBe(38); // un scoop y un cuarto
+  });
+
+  it('con IA: la leche entera que llega como bebida reemplaza a la descremada del batido y los componentes traen sus gramos', () => {
+    const sp = {
+      engine: 'gemini',
+      medications: [],
+      moodAndSymptoms: null,
+      activities: [],
+      vitals: { weightKg: null, sleepHours: null, steps: null },
+      meals: [
+        {
+          slot: 'merienda',
+          displayName: 'Batido',
+          baseFoodQuery: 'batido',
+          baseCategory: null,
+          quantity: 1,
+          unit: 'unidad',
+          explicitGrams: null,
+          components: [
+            { query: 'banana', grams: 120, category: 'frutas' },
+            { query: 'avena instantánea', grams: 45, category: 'cereales' },
+            { query: 'nestum', grams: 37, category: 'cereales' },
+            { query: 'pasta de maní', grams: 15, category: null },
+            { query: 'miel', grams: 20, category: null },
+            { query: 'proteína del suplemento', grams: 30, category: null },
+            { query: 'creatina del suplemento', grams: 30, category: null },
+          ],
+        },
+      ],
+      liquids: [
+        { name: 'leche entera', ml: 250, slot: 'merienda' },
+        { name: 'agua', ml: 400, slot: 'merienda' },
+      ],
+    } as unknown as SemanticParse;
+    const p = groundSemanticParse(sp, ctx2);
+    expectOneBatido(p);
+    expect(ingsOf(p).find((x) => /NESTUM/.test(x.foodName))?.totalGramsOrMl).toBe(37);
+  });
+
+  it('lo suelto que no es del batido queda aparte (el café con leche no reemplaza la leche del batido)', () => {
+    const p = parseFullDayConversationalLog('merendé un batido y un café con leche', ctx2);
+    const items = p.meals.flatMap((m) => m.items);
+    expect(items.length).toBe(2);
+    expect(ingsOf(p).some((x) => x.foodName === 'Leche descremada')).toBe(true);
+  });
+
+  it('al guardar el batido con la proteína adentro, se marcan las dos tomas', async () => {
+    await Promise.all([db.entries.clear(), db.supplements.clear(), db.supplementLogs.clear(), db.recipes.clear()]);
+    await db.supplements.bulkAdd(SUPPS);
+    await saveDayLog(parseFullDayConversationalLog(FRASE2, ctx2), { date: '2026-12-08', clinical: false, weightKg: 70 });
+    expect((await db.supplementLogs.where('date').equals('2026-12-08').toArray()).map((l) => [l.supplementId, l.amountTaken]).sort()).toEqual([
+      [1, 35],
+      [2, 7.5],
+    ]);
   });
 });

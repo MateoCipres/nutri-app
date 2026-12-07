@@ -499,7 +499,7 @@ const listParts = (s: string) =>
 
 export function ingredientFrom(food: FoodItem, grams: number, label: string): RecipeIngredient {
   const m = nutrientsFor(food, grams);
-  return { foodId: food.id ?? 0, foodName: food.name, portionLabel: label, totalGramsOrMl: gramsOf(food, grams), calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat, ...(m.fiber != null ? { fiber: m.fiber } : {}) };
+  return { foodId: food.id ?? 0, foodName: food.name, portionLabel: label, totalGramsOrMl: gramsOf(food, grams), calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat, ...(m.fiber != null ? { fiber: m.fiber } : {}), ...(food.supplementId != null ? { supplementId: food.supplementId } : {}) };
 }
 
 export function totalsOf(ings: RecipeIngredient[]) {

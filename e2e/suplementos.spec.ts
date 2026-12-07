@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { BATIDO, FOODS, FRASE2, SUPPS } from '../src/__tests__/comboFixture';
 
 /**
  * "Un scoop de proteína, la que cargué en suplementos": es ESE suplemento (Vegetal Protein Isolate Gold Nutrition),
@@ -99,6 +100,27 @@ for (const vp of VIEWPORTS) {
       expect((await rows(page, 'foods')).some((f) => /Vegetal Protein|Creatina/.test(String(f.name)))).toBe(false);
       await expect(page.getByRole('checkbox', { name: 'Vegetal Protein Isolate Gold Nutrition tomado' })).toBeVisible();
       await expect(page.getByRole('checkbox', { name: 'Creatina + Magnesio tomado' })).toBeVisible();
+    });
+    test('con la combinada "Batido" guardada: una sola leche (la entera), SU proteína y la creatina adentro', async ({ page }) => {
+      await freshStart(page);
+      await page.evaluate(() => new Promise((res) => { const r = indexedDB.open('nutri-app'); r.onsuccess = () => { const tx = r.result.transaction('supplements', 'readwrite'); tx.objectStore('supplements').clear(); tx.oncomplete = () => { r.result.close(); res(1); }; }; }));
+      // Sin ids fijos: la app nueva ya trae alimentos y suplementos de ejemplo con esos ids.
+      await seed(page, { foods: FOODS.map(({ id: _i, ...r }) => r), recipes: [BATIDO].map(({ id: _i, ...r }) => r), supplements: SUPPS.map(({ id: _i, ...r }) => r) });
+      await page.reload();
+      await page.locator('textarea').first().fill(FRASE2);
+      await page.getByRole('button', { name: 'Analizar' }).click();
+      const sheet = page.getByRole('dialog').last();
+      await expect(sheet.getByText('Leche entera', { exact: false }).first()).toBeVisible();
+      await expect(sheet.getByText(/Leche descremada/)).toHaveCount(0);
+      await expect(sheet.getByText(/Proteína Whey/)).toHaveCount(0);
+      await expect(sheet.getByTestId('supplements-marked')).toContainText('Creatina + Magnesio');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/batido-${vp.name}.png`, fullPage: false });
+      await sheet.getByRole('button', { name: /Guardar todo en mi día/ }).click();
+      await expect.poll(async () => (await rows(page, 'supplementLogs')).length).toBe(2);
+      const entries = await rows(page, 'entries');
+      expect(entries.length).toBe(1);
+      const names = (entries[0].ingredients as { foodName: string }[]).map((x) => x.foodName);
+      expect(names.filter((n) => /leche/i.test(n))).toEqual(['Leche entera']);
     });
   });
 }
