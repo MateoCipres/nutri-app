@@ -461,8 +461,9 @@ describe('✨ Estimar con IA (sólo modo Normal)', () => {
     expect(sanitizeEstimate({ ...EST, kcal: 1500 })).toBeNull();
     expect(sanitizeEstimate({ ...EST, carbs: 500 })).toBeNull();
     expect(sanitizeEstimate({ ...EST, grams: 0 })).toBeNull();
+    // …pero el servidor no se rinde: kcal que no cierran se recalculan con 4/4/9 desde los macros.
     const bad = await handleParseLog({ estimate: 'torta', mode: 'standard' }, '9.9.9.2', { GEMINI_API_KEY: 'k' }, gemini({ ...EST, kcal: 5000 }));
-    expect(bad.body).toEqual({ fallback: true, fallbackReason: 'schema_error' });
+    expect(bad.body).toEqual({ estimate: { ...EST, kcal: 457 }, engine: 'gemini' });
   });
   it('el cliente lo trae y queda como ítem "Estimado IA" con gramos y macros editables, listo para guardar', async () => {
     expect(aiEstimateAllowed('standard', true)).toBe(true);
@@ -566,5 +567,112 @@ describe('📷 Foto al plato / etiqueta resuelve el "⚠️ No reconocido" en el
       expect(fixed.meals.map((m) => m.stage)).toEqual(p.meals.map((m) => m.stage));
       expect(fixed.meals[mi].items[ii].calories).toBe(460);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Caso real: "Merendé una porcion de tarta bombon y cené 4 triples de verdura y una porcion de tarta de pollo"
+// (triples de miga, ninguna cláusula perdida, sin plato + ⚠️ duplicados) y ✨ Estimar con IA que siempre responde
+// ---------------------------------------------------------------------------------------------------------------
+import { groundSemanticParse as groundSP } from '../utils/llmGrounding';
+import { understandDayLog as understandDL, estimatePhrase } from '../services/parseLogClient';
+import { localEstimate, repairEstimate } from '../../api/parse-log';
+import { fuzzyMatchFood as fuzzy } from '../utils/mealResolver';
+import fc from 'fast-check';
+
+const TRIPLES = 'Merendé una porcion de tarta bombon y cené 4 triples de verdura y una porcion de tarta de pollo';
+const SP_NONE = { meals: [], liquids: [], medications: [], moodAndSymptoms: null, activities: [], vitals: { weightKg: null, sleepHours: null, steps: null }, engine: 'gemini' as const };
+const torta = { slot: 'merienda' as const, displayName: 'Tarta bombón', baseFoodQuery: 'tarta bombón', baseCategory: 'dulces' as const, quantity: 1, unit: 'porcion', explicitGrams: null, components: [] };
+const triplesComo = (components: SemanticParse['meals'][number]['components'], base = 'sánguche de miga triple') => ({ slot: 'cena' as const, displayName: 'Triples de verdura', baseFoodQuery: base, baseCategory: 'panaderia' as const, quantity: 4, unit: 'unidad', explicitGrams: null, components });
+const tartaPollo = { slot: 'cena' as const, displayName: 'Tarta de pollo', baseFoodQuery: 'tarta de pollo', baseCategory: 'casera' as const, quantity: 1, unit: 'porcion', explicitGrams: null, components: [] };
+const cena = (p: ReturnType<typeof parse>) => p.meals.find((m) => m.stage === 'cena')!.items;
+const merienda = (p: ReturnType<typeof parse>) => p.meals.find((m) => m.stage === 'merienda')!.items;
+
+describe('Triples de miga y comidas con "y": la frase real', () => {
+  const pool = { foods: [], recipes: [] };
+  it('offline: merienda con la torta (⚠️), y en la cena los 4 triples (~70 g y ~185 kcal c/u) Y la tarta de pollo', () => {
+    const p = parse(TRIPLES);
+    expect(merienda(p).map((i) => i.raw)).toEqual([expect.stringMatching(/tarta bombon/)]);
+    expect(cena(p).map((i) => [i.name, i.grams])).toEqual([
+      ['Sándwich de miga triple de verdura', 280],
+      ['Tarta de pollo', 150],
+    ]);
+    const per = cena(p)[0].calories / 4;
+    expect(per).toBeGreaterThanOrEqual(180);
+    expect(per).toBeLessThanOrEqual(200);
+    expect(noneOf(p, /papa/i)).toEqual([]);
+  });
+  it('los nombres argentinos del triple llegan al alimento correcto (nunca "Papa frita")', () => {
+    const name = (q: string) => fuzzy(q, { foods: [] })?.food.name;
+    for (const q of ['triple', 'triples', 'triple de miga', 'sánguche de miga triple', 'sanguches de miga triple', 'sánguche de miga jamón y queso', 'sandwich de miga jamon y queso']) expect(name(q), q).toBe('Sándwich de miga triple de jamón y queso');
+    for (const q of ['triples de verdura', 'triple de verdura', 'sánguche de miga triple de verdura']) expect(name(q), q).toBe('Sándwich de miga triple de verdura');
+    for (const q of ['verdura', 'verduras', 'verduras hervidas']) expect(name(q), q).toBe('Verduras mixtas hervidas');
+  });
+  it('IA que lo arma como plato ("sánguche de miga triple" + "verdura"): UN solo ítem, sin ⚠️ duplicado ni papas', () => {
+    const sp: SemanticParse = { ...SP_NONE, meals: [torta, triplesComo([{ query: 'verdura', grams: 30, category: 'verduras' }]), tartaPollo] };
+    const p = groundSP(sp, pool, TRIPLES);
+    expect(cena(p).map((i) => [i.name, i.grams, !!i.ingredients])).toEqual([
+      ['Sándwich de miga triple de verdura', 280, false],
+      ['Tarta de pollo', 150, false],
+    ]);
+    expect(items(p).filter((i) => /\(de /.test(i.raw))).toEqual([]);
+    expect(JSON.stringify(p)).not.toMatch(/Papa frita/);
+  });
+  it('IA que omite "una porción de tarta de pollo": se recupera en la misma comida (Cena), una sola vez', () => {
+    const sp: SemanticParse = { ...SP_NONE, meals: [torta, triplesComo([], 'triple de verdura')] };
+    const p = groundSP(sp, pool, TRIPLES);
+    expect(cena(p).map((i) => i.name)).toEqual(['Sándwich de miga triple de verdura', 'Tarta de pollo']);
+    expect(merienda(p)).toHaveLength(1);
+  });
+  it('plato cuya base no se reconoce: UN solo ⚠️ con la frase entera (nunca plato armado + ⚠️ del mismo plato)', () => {
+    const sp: SemanticParse = { ...SP_NONE, meals: [triplesComo([{ query: 'jamón', grams: 20, category: 'carnes' }], 'bocadillo xqzv')] };
+    const p = groundSP(sp, pool);
+    expect(cena(p).map((i) => [i.raw, !!i.food, !!i.ingredients])).toEqual([['4 triples de verdura', false, false]]);
+  });
+  it('lo que la IA entendió bien no se duplica con el parser offline', async () => {
+    const sp: SemanticParse = { ...SP_NONE, meals: [torta, triplesComo([], 'triple de verdura'), tartaPollo] };
+    const f = vi.fn(async () => new Response(JSON.stringify(sp), { status: 200 })) as unknown as typeof fetch;
+    const p = await understandDL(TRIPLES, { foods: [], recipes: [] }, 'standard', f);
+    expect(p.engine).toBe('ia');
+    expect(items(p).map((i) => i.name)).toEqual(['Tarta bombón', 'Sándwich de miga triple de verdura', 'Tarta de pollo']);
+  });
+});
+
+describe('✨ Estimar con IA siempre responde en modo Normal', () => {
+  it('la nota "(de Triples de verdura)" no viaja a la IA', async () => {
+    expect(estimatePhrase('Sánguche de miga triple (de Triples de verdura)')).toBe('Sánguche de miga triple');
+    const f = vi.fn(async () => new Response(JSON.stringify({ estimate: localEstimate('triple'), engine: 'gemini' }), { status: 200 })) as unknown as typeof fetch;
+    await requestFoodEstimate('Sánguche de miga triple (de Triples de verdura)', 'standard', f);
+    const body = JSON.parse((f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0][1].body as string);
+    expect(body).toEqual({ estimate: 'Sánguche de miga triple', mode: 'standard' });
+  });
+  it('el servidor también limpia la nota, y arregla números que no cierran en vez de rendirse', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ name: 'Triple de miga', grams: '70', unitType: 'g', portionLabel: '1 triple', kcal: 900, protein: 7, carbs: 20, fat: 9 }) }] } }] }), { status: 200 })) as unknown as typeof fetch;
+    const r = await handleParseLog({ estimate: 'Sánguche de miga triple (de Triples de verdura)', mode: 'standard' }, '9.9.8.1', { GEMINI_API_KEY: 'k' }, f);
+    expect(r.body).toEqual({ estimate: { name: 'Triple de miga', grams: 70, unitType: 'g', portionLabel: '1 triple', kcal: 189, protein: 7, carbs: 20, fat: 9 }, engine: 'gemini' });
+    const sent = JSON.parse((f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0][1].body as string);
+    expect(JSON.stringify(sent.contents)).toContain('Sánguche de miga triple');
+    expect(JSON.stringify(sent.contents)).not.toContain('(de ');
+    expect(repairEstimate('no es json')).toBeNull();
+  });
+  it('si la IA no responde (cupo, red o sin claves), devuelve una porción típica válida y editable', async () => {
+    const down = vi.fn(async () => new Response('', { status: 429 })) as unknown as typeof fetch;
+    const r = await handleParseLog({ estimate: 'Sánguche de miga triple', mode: 'standard' }, '9.9.8.2', { GEMINI_API_KEY: 'k' }, down);
+    expect(r.body).toMatchObject({ engine: 'local', estimate: { grams: 70, kcal: 190 } });
+    const sinClaves = await handleParseLog({ estimate: '4 triples de verdura', mode: 'standard' }, '9.9.8.3', {}, down);
+    expect(sinClaves.body).toMatchObject({ engine: 'local', estimate: { name: 'Triples de verdura', grams: 280, kcal: 760 } });
+    expect(localEstimate('una porción de tarta de pollo')).toMatchObject({ grams: 150, kcal: 330 });
+    expect(localEstimate('una porción de torta bombón')).toMatchObject({ grams: 100, kcal: 380 });
+    // El cliente lo marca distinto ("porción típica") y queda listo para guardar.
+    const f = vi.fn(async () => new Response(JSON.stringify(sinClaves.body), { status: 200 })) as unknown as typeof fetch;
+    const c = await requestFoodEstimate('4 triples de verdura', 'standard', f);
+    expect(c).toMatchObject({ ok: true, engine: 'local' });
+    if (!c.ok) return;
+    const it = resolveUnknown('4 triples de verdura', estimateToInput(c.estimate), 'ia', true, 'Estimado (porción típica) · revisalo');
+    expect(it).toMatchObject({ grams: 280, calories: 760, note: 'Estimado (porción típica) · revisalo' });
+    expect(quickFoodError(estimateToInput(c.estimate))).toBeNull();
+  });
+  it('la porción típica siempre pasa la validación del servidor (cualquier texto)', () => {
+    fc.assert(fc.property(fc.string({ minLength: 2, maxLength: 120 }), (s) => sanitizeEstimate(localEstimate(`${s} x`)) !== null), { numRuns: 300 });
   });
 });

@@ -160,7 +160,16 @@ export async function understandDayLog(text: string, ctx: DayLogContext, mode: P
  */
 export const aiEstimateAllowed = (mode: ParseMode, online = typeof navigator === 'undefined' || navigator.onLine !== false) => mode === 'standard' && online;
 
-export type EstimateResult = { ok: true; estimate: FoodEstimate } | { ok: false; reason: FallbackReason | 'prescribed_blocked'; detail?: string };
+export type EstimateResult = { ok: true; estimate: FoodEstimate; engine?: 'gemini' | 'groq' | 'local' } | { ok: false; reason: FallbackReason | 'prescribed_blocked'; detail?: string };
+
+/** "Sánguche de miga triple (de Triples de verdura)" → "Sánguche de miga triple": las notas entre paréntesis no son el alimento. */
+export const estimatePhrase = (phrase: string) =>
+  phrase
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/[“”"«»⚠️]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
 
 export async function requestFoodEstimate(phrase: string, mode: ParseMode, f: Fetch = fetch, timeoutMs = 18000): Promise<EstimateResult> {
   if (mode === 'prescribed') return { ok: false, reason: 'prescribed_blocked' };
@@ -168,14 +177,15 @@ export async function requestFoodEstimate(phrase: string, mode: ParseMode, f: Fe
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), timeoutMs);
   try {
-    const res = await f('/api/parse-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estimate: phrase.trim().slice(0, 120), mode }), signal: c.signal });
+    const res = await f('/api/parse-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estimate: estimatePhrase(phrase), mode }), signal: c.signal });
     if (!res.ok) return { ok: false, reason: 'http', detail: `http_${res.status}` };
-    const j = (await res.json().catch(() => null)) as { estimate?: FoodEstimate; fallback?: boolean; fallbackReason?: string } | null;
+    const j = (await res.json().catch(() => null)) as { estimate?: FoodEstimate; engine?: string; fallback?: boolean; fallbackReason?: string } | null;
     if (j?.fallback) return { ok: false, reason: 'fallback', detail: j.fallbackReason?.slice(0, 60) };
     const e = j?.estimate;
     const okNum = (v: unknown, max: number) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
     if (!e || typeof e.name !== 'string' || !okNum(e.grams, 2000) || e.grams < 5 || !okNum(e.kcal, 3000) || !okNum(e.protein, 2000) || !okNum(e.carbs, 2000) || !okNum(e.fat, 2000)) return { ok: false, reason: 'invalid' };
-    return { ok: true, estimate: { ...e, unitType: e.unitType === 'ml' ? 'ml' : 'g' } };
+    const engine = j?.engine === 'local' || j?.engine === 'groq' ? j.engine : 'gemini';
+    return { ok: true, estimate: { ...e, unitType: e.unitType === 'ml' ? 'ml' : 'g' }, engine };
   } catch {
     return { ok: false, reason: 'network' };
   } finally {

@@ -284,6 +284,9 @@ add('panaderia', [
   ['Sándwich de miga de jamón crudo y queso', 290, 12.5, 24, 16, 900, 160, '1 simple:45|1 triple:90', 'miga'],
   ['Sándwich de miga de huevo y lechuga', 240, 8, 24, 12.5, 450, 130, '1 simple:45|1 triple:90', 'miga'],
   ['Sándwich de miga de atún', 250, 11, 24, 12, 500, 150, '1 simple:45|1 triple:90', 'miga'],
+  // Triples de miga de panadería (~70 g y ~185-190 kcal cada uno). Un triple es UN sándwich: nunca lleva papas fritas.
+  ['Sándwich de miga triple de jamón y queso', 270, 11, 25, 14, 750, 140, '1 triple:70|2 triples:140|4 triples:280', 'triple,triples,triple de miga,triples de miga,sanguche de miga triple,sandwich de miga triple,sanguche de miga jamon y queso,triple de jamon y queso,triples de jamon y queso'],
+  ['Sándwich de miga triple de verdura', 262, 7, 27, 14, 480, 190, '1 triple:70|2 triples:140|4 triples:280', 'triple de verdura,triples de verdura,triples de verduras,triple de verduras,miga de verdura,sanguche de miga de verdura,sandwich de miga de verdura,sanguche de miga triple de verdura'],
   ['Tostado de jamón y queso', 289, 14, 28, 13.5, 800, 150, '1 tostado:150', 'carlitos,tostado'],
   ['Pan con manteca y mermelada', 330, 6, 54, 10, 420, 110, '1 pancito untado:60'],
   ['Tostadas con queso crema y mermelada', 300, 7, 48, 9, 450, 120, '2 tostadas:70'],
@@ -715,6 +718,8 @@ for (const [name, b, portions] of VERDURAS) {
 }
 add('verduras', [
   ['Lechuga', 15, 1.4, 2.9, 0.2, 28, 194, '1 plato:80|1 hoja grande:15', 'ensalada'],
+  // "Verdura" a secas (relleno de un triple, de una tarta, una guarnición): mezcla hervida típica, nunca papas fritas.
+  ['Verduras mixtas hervidas', 40, 1.5, 7.5, 0.3, 30, 230, 'p150', 'verdura,verduras,verdura hervida,verduras hervidas,verduras cocidas'],
   ['Rúcula', 25, 2.6, 3.7, 0.7, 27, 369, '1 plato:50', 'rucula'],
   ['Radicheta', 23, 1.7, 4.7, 0.3, 45, 297, '1 plato:60'],
   ['Berro', 11, 2.3, 1.3, 0.1, 41, 330, '1 plato:50'],

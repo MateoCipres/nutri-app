@@ -248,6 +248,80 @@ for (const vp of VIEWPORTS) {
       await expect.poll(async () => (await rows(page, 'clinicalExtras', d)).map((e) => String(e.text)).sort()).toEqual(['120 g de torta bombón', expect.stringMatching(/arroz/i)].sort());
     });
 
+    test('Normal: "cené 4 triples de verdura y una porción de tarta de pollo" da las dos cosas, sin papas ni ⚠️ duplicado; ✨ estima la torta y se guarda', async ({ page }) => {
+      const estimates: string[] = [];
+      await page.route('**/api/parse-log', async (route) => {
+        const b = JSON.parse(route.request().postData() ?? '{}');
+        if (b.estimate) {
+          estimates.push(b.estimate);
+          await route.fulfill({ json: { estimate: { name: 'Tarta bombón', grams: 100, unitType: 'g', portionLabel: '1 porción', kcal: 380, protein: 5, carbs: 45, fat: 20 }, engine: 'local' } });
+          return;
+        }
+        // Lo que devolvió la IA en el caso real: los triples armados como plato con "verdura" y sin la tarta de pollo.
+        await route.fulfill({
+          json: {
+            ...SEMANTIC_NONE,
+            meals: [
+              { slot: 'merienda', displayName: 'Tarta bombón', baseFoodQuery: 'tarta bombón', baseCategory: 'dulces', quantity: 1, unit: 'porcion', explicitGrams: null, components: [] },
+              { slot: 'cena', displayName: 'Triples de verdura', baseFoodQuery: 'sánguche de miga triple', baseCategory: 'panaderia', quantity: 4, unit: 'unidad', explicitGrams: null, components: [{ query: 'verdura', grams: 30, category: 'verduras' }] },
+            ],
+          },
+        });
+      });
+      await freshStart(page);
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      await bar.getByRole('textbox').fill('Merendé una porcion de tarta bombon y cené 4 triples de verdura y una porcion de tarta de pollo');
+      await bar.getByRole('button', { name: 'Analizar' }).click();
+      const sheet = page.getByRole('dialog', { name: 'Revisá antes de guardar' });
+      await expect(sheet.getByRole('textbox', { name: 'Cantidad de Sándwich de miga triple de verdura' })).toHaveValue('280');
+      await expect(sheet.getByRole('textbox', { name: 'Cantidad de Tarta de pollo' })).toHaveValue('150');
+      await expect(sheet.getByText(/Papa frita/)).toHaveCount(0);
+      await expect(sheet.getByText(/No reconocido/)).toHaveCount(1);
+      await expect(sheet.getByText(/No reconocido: “Tarta bombón”/)).toBeVisible();
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/triples-${vp.name}.png` });
+      await sheet.getByRole('button', { name: /Estimar con IA/ }).click();
+      await expect(sheet.getByText(/No reconocido/)).toHaveCount(0);
+      await expect(sheet.getByText(/porción típica/).first()).toBeVisible();
+      expect(estimates).toEqual(['Tarta bombón']);
+      expect(await layoutProblems(page)).toEqual([]);
+      await sheet.getByRole('button', { name: /Guardar todo en mi día/ }).click();
+      const d = await today(page);
+      await expect.poll(async () => (await rows(page, 'entries', d)).map((e) => [String(e.foodName), e.stage]).sort()).toEqual(
+        [
+          ['Sándwich de miga triple de verdura', 'cena'],
+          ['Tarta de pollo', 'cena'],
+          ['Tarta bombón', 'merienda'],
+        ].sort(),
+      );
+    });
+
+    test('Normal: ✨ sobre un ⚠️ con nota "(de …)" manda sólo el alimento', async ({ page }) => {
+      const estimates: string[] = [];
+      await page.route('**/api/parse-log', async (route) => {
+        const b = JSON.parse(route.request().postData() ?? '{}');
+        if (b.estimate) {
+          estimates.push(b.estimate);
+          await route.fulfill({ json: { estimate: { name: 'Salsa rara', grams: 40, unitType: 'g', portionLabel: '1 porción', kcal: 80, protein: 1, carbs: 6, fat: 6 }, engine: 'gemini' } });
+          return;
+        }
+        await route.fulfill({
+          json: {
+            ...SEMANTIC_NONE,
+            meals: [{ slot: 'cena', displayName: 'Milanesa con salsa rara', baseFoodQuery: 'milanesa', baseCategory: 'carnes', quantity: 1, unit: 'unidad', explicitGrams: null, components: [{ query: 'salsa xqzv', grams: 40, category: null }] }],
+          },
+        });
+      });
+      await freshStart(page);
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      await bar.getByRole('textbox').fill('cené milanesa con salsa xqzv');
+      await bar.getByRole('button', { name: 'Analizar' }).click();
+      const sheet = page.getByRole('dialog', { name: 'Revisá antes de guardar' });
+      await expect(sheet.getByText(/No reconocido: “Salsa xqzv \(de Milanesa con salsa rara\)”/)).toBeVisible();
+      await sheet.getByRole('button', { name: /Estimar con IA/ }).click();
+      await expect(sheet.getByText(/No reconocido/)).toHaveCount(0);
+      expect(estimates).toEqual(['Salsa xqzv']);
+    });
+
     test('Normal: 📷 la foto de la etiqueta reemplaza al ⚠️ en la merienda, se ajusta la porción y se guarda como escaneado', async ({ page }) => {
       await page.route('**/api/parse-log', (route) => route.fulfill({ json: { fallback: true, fallbackReason: 'gemini_http_403' } }));
       await freshStart(page);

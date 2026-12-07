@@ -82,6 +82,19 @@ export function bestMatch<T extends { name: string; brand?: string }>(items: T[]
 /** Qué se entiende por la palabra sola ("medialuna" = de manteca, "factura" = surtidas…). */
 const GENERIC_DEFAULTS: Record<string, string> = {
   medialuna: 'Medialuna de manteca',
+  // "Verdura" a secas: todas las verduras del catálogo la tienen de alias (y la más corta era "Papa frita").
+  verdura: 'Verduras mixtas hervidas',
+  verduras: 'Verduras mixtas hervidas',
+  'verduras hervidas': 'Verduras mixtas hervidas',
+  // Triples de miga (~70 g cada uno): el clásico es de jamón y queso.
+  triple: 'Sándwich de miga triple de jamón y queso',
+  'triple de miga': 'Sándwich de miga triple de jamón y queso',
+  'sanguche de miga triple': 'Sándwich de miga triple de jamón y queso',
+  'sandwich de miga triple': 'Sándwich de miga triple de jamón y queso',
+  'sanguche de miga jamon y queso': 'Sándwich de miga triple de jamón y queso',
+  'sandwich de miga jamon y queso': 'Sándwich de miga triple de jamón y queso',
+  'triple de verdura': 'Sándwich de miga triple de verdura',
+  'sanguche de miga triple de verdura': 'Sándwich de miga triple de verdura',
   'cafe con leche': 'Café con leche con leche entera',
   'pollo con pure': 'Pollo al horno con puré',
   'empanada de carne': 'Empanada de carne (al horno)',

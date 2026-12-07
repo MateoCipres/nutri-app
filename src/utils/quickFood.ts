@@ -70,10 +70,11 @@ export function quickFoodItem(i: QuickFoodInput, created: CreatedBy): FoodItem {
 }
 
 /** Ítem listo para la revisión (reemplaza al "⚠️ No reconocido"). */
-export function resolveUnknown(raw: string, i: QuickFoodInput, created: CreatedBy, keepInFoods: boolean): ResolvedItem {
+/** `note` cambia la etiqueta ("Estimado (porción típica)" cuando ninguna IA respondió y se usó la tabla del servidor). */
+export function resolveUnknown(raw: string, i: QuickFoodInput, created: CreatedBy, keepInFoods: boolean, note?: string): ResolvedItem {
   const food = quickFoodItem(i, created);
   const it = itemFor(raw, food, food.baseAmount, food.portions[0].label === `${food.baseAmount} ${food.unitType}` ? `${food.baseAmount} ${food.unitType}` : `${food.portions[0].label} (${food.baseAmount} ${food.unitType})`, 'base');
-  return { ...it, created, keepInFoods, ...(created === 'ia' ? { note: 'Estimado IA' } : created === 'foto' ? { note: 'Leído de la foto' } : {}) };
+  return { ...it, created, keepInFoods, ...(note ? { note } : created === 'ia' ? { note: 'Estimado IA' } : created === 'foto' ? { note: 'Leído de la foto' } : {}) };
 }
 
 /**

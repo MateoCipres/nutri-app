@@ -398,3 +398,32 @@ describe('Dieta Recetada: la foto de la etiqueta nunca aprueba sola', () => {
     expect(quickFoodError(r.input)).toMatch(/obligatorias/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Dieta Recetada: ninguna comida dicha se pierde (el semáforo la evalúa) y la estimación ciega sigue bloqueada
+// ---------------------------------------------------------------------------------------------------------------
+import { estimatePhrase } from '../services/parseLogClient';
+
+describe('Dieta Recetada: "cené 4 triples de verdura y una porción de tarta de pollo"', () => {
+  const FRASE = 'Merendé una porcion de tarta bombon y cené 4 triples de verdura y una porcion de tarta de pollo';
+  const none: SemanticParse = { meals: [], liquids: [], medications: [], moodAndSymptoms: null, activities: [], vitals: { weightKg: null, sleepHours: null, steps: null }, engine: 'gemini' };
+  const meal = (slot: 'merienda' | 'cena', base: string, quantity = 1) => ({ slot, displayName: base, baseFoodQuery: base, baseCategory: null, quantity, unit: quantity === 1 ? 'porcion' : 'unidad', explicitGrams: null, components: [] });
+  it('si la IA omite la tarta de pollo, se recupera y pasa por el semáforo como cualquier otra', () => {
+    const log = voiceLogFromSemantic({ ...none, meals: [meal('merienda', 'tarta bombón'), meal('cena', 'triple de verdura', 4)] }, vctx(), FRASE);
+    const texts = log.foods.map((f) => f.text);
+    expect(texts.filter((t) => /tarta de pollo/i.test(t))).toHaveLength(1);
+    expect(texts.filter((t) => /triple/i.test(t))).toHaveLength(1);
+    for (const t of texts) expect(check(t)).toBeTruthy();
+  });
+  it('sin la frase o con la IA vacía no se agrega nada (no se completa con palabras clave)', () => {
+    expect(voiceLogFromSemantic({ ...none, meals: [meal('cena', 'triple de verdura', 4)] }, vctx()).foods).toHaveLength(1);
+    expect(voiceLogFromSemantic(none, vctx(), FRASE).foods).toEqual([]);
+  });
+  it('la estimación ciega sigue bloqueada aunque el servidor no tenga claves o la frase traiga notas', async () => {
+    const f = vi.fn() as unknown as typeof fetch;
+    const r = await handleParseLog({ estimate: 'Sánguche de miga triple (de Triples de verdura)', mode: 'prescribed' }, '7.7.7.8', {}, f);
+    expect(r.body).toEqual({ fallback: true, fallbackReason: 'prescribed_blocked' });
+    expect(await requestFoodEstimate(estimatePhrase('Sánguche de miga triple (de Triples de verdura)'), 'prescribed', f)).toEqual({ ok: false, reason: 'prescribed_blocked' });
+    expect(f).not.toHaveBeenCalled();
+  });
+});

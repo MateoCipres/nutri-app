@@ -295,7 +295,9 @@ CÓMO ENTENDER (principios, no palabras sueltas):
    - MULTIPLICADORES ("doble", "triple", "x2"): multiplican SÓLO lo que califican. "hamburguesa doble" / "doble carne" / "con doble bife" → quantity 2 del medallón (triple → 3); el pan y cada agregado (lechuga, tomate, huevo, fiambre, queso…) quedan en 1 porción. Un agregado se duplica sólo si la palabra lo acompaña ("doble queso" → queso 40 g; "dos huevos" → huevo 110 g). Nunca dupliques todo el plato por un "doble".
    - "un churrasquito con puré" → base "churrasco" ×1 (carnes, diminutivo = porción chica ~120 g en explicitGrams) + components [{"query":"puré de papa","grams":200}].
    - "café con leche" o "arroz con pollo" (nombres de plato conocidos) → un solo base con ese nombre, sin components.
+   - SÁNDWICHES DE MIGA ARGENTINOS: "triple", "triples", "triple de miga", "sánguche de miga triple", "sánguche/sándwich de miga de jamón y queso", "triples de verdura" son UN alimento de panadería (~70 g y ~180–200 kcal por unidad), NO un plato con components. "4 triples de verdura" → UNA comida displayName "Triples de verdura", baseFoodQuery "triple de verdura" (categoría panaderia), quantity 4, unit "unidad", components []. "un triple de jamón y queso" → baseFoodQuery "triple de jamón y queso" ×1. Un triple NUNCA lleva papas fritas ni se parte en pan + relleno.
    - BATIDOS / LICUADOS / SHAKES ARMADOS: "me hice un batido con 250 ml de leche, un scoop de whey, avena y una cucharada de pasta de maní" → UNA comida displayName "Batido" (unit "unidad", quantity 1) con base = el primer ingrediente con calorías (la leche, con sus gramos/ml) y TODO el resto como components con sus gramos (whey 30 g por scoop, avena 30 g por scoop, pasta de maní 15 g por cucharada, miel 20 g por cucharada). El agua que se le agrega va en "liquids" (ml dichos) y NO como componente. Cada ingrediente aparece UNA sola vez.
+   - VARIAS COSAS EN EL MISMO MOMENTO: cada cosa separada por "y", coma o "después" es OTRO objeto en meals con el mismo slot. "cené 4 triples de verdura y una porción de tarta de pollo" → DOS comidas en cena: triples de verdura ×4 y tarta de pollo ×1 (unit "porcion"). Nunca metas la segunda dentro de la primera ni la omitas.
    - LO QUE SIGUE DESPUÉS DE UNA LISTA LARGA: si al final dice otra cosa que comió aparte ("…una cucharada de miel y me hice un huevo"), es OTRA comida del mismo momento del día (otro objeto en meals, mismo slot), nunca se pierde ni se mete dentro del batido. "me hice un huevo" = 1 huevo (base "huevo", quantity 1, categoría huevos).
 6. explicitGrams = gramos TOTALES del alimento base (todas las unidades juntas), sólo si la persona dice el peso o el tamaño cambia la porción; si no, null y la app usa la porción típica. Porciones argentinas realistas de referencia (también para los gramos de cada componente): medialuna 55 g, factura 55 g, galletita de agua 8 g, feta de queso o fiambre 20 g, milanesa 150 g, churrasco 180 g, medallón de hamburguesa 110 g, empanada 110 g, huevo 55 g, porción de puré 200 g, plato de fideos 250 g, cucharada 15 g, puñado 30 g. Diminutivos ("churrasquito", "un poquito") = porción más chica.
 7. Líquidos ("liquids"): bebidas sin calorías relevantes: agua, soda, mate, tereré, té, café solo, infusiones, caldo. 1 mate cebado = 100 ml, 1 vaso = 200 ml, medio vaso = 100 ml, taza = 200 ml, botella = 500 ml, termo = 1000 ml. Si dice la capacidad ("un termo de mate de 800 ml") esa capacidad manda (800, no 1800). "dos mates" = 200 ml. Leche, jugo, gaseosa, yogur bebible, batidos, cerveza y vino van en "meals" con unit "ml" y explicitGrams = ml.
@@ -607,7 +609,7 @@ export interface FoodEstimate {
   fat: number;
 }
 
-export const ESTIMATE_SYSTEM = `Sos nutricionista en Argentina. Te paso el nombre de UN alimento o plato (comprado, de panadería, de restaurante o casero) que no está en ninguna tabla. Estimá UNA porción típica argentina: su peso en gramos (o ml si es bebida), y las kcal, proteínas, carbohidratos y grasas de ESA porción, con valores realistas de productos parecidos. No inventes marcas ni detalles que no se dijeron. Si dice una cantidad ("dos porciones", "media"), estimá esa cantidad. Si no es un alimento, devolvé grams 0. Devolvé sólo el JSON.`;
+export const ESTIMATE_SYSTEM = `Sos nutricionista en Argentina. Te paso el nombre de UN alimento o plato (comprado, de panadería, de restaurante o casero) que no está en ninguna tabla. Estimá UNA porción típica argentina: su peso en gramos (o ml si es bebida), y las kcal, proteínas, carbohidratos y grasas de ESA porción, con valores realistas de productos parecidos. Las kcal TIENEN que cerrar con los macros (proteínas × 4 + carbohidratos × 4 + grasas × 9) y los macros no pueden pesar más que la porción. Referencias: un triple de miga ~70 g y ~190 kcal; una porción de tarta ~150 g y ~330 kcal; una porción de torta ~100 g y ~380 kcal; una empanada ~90 g y ~250 kcal; una factura ~50 g y ~200 kcal. No inventes marcas ni detalles que no se dijeron. Si dice una cantidad ("dos porciones", "media"), estimá esa cantidad. Si no es un alimento, devolvé grams 0. Devolvé sólo el JSON.`;
 
 export const ESTIMATE_SCHEMA = {
   type: 'OBJECT',
@@ -636,7 +638,8 @@ export function parseEstimateBody(raw: unknown): { phrase: string; mode: ParseMo
   }
   if (!b || typeof b !== 'object' || !('estimate' in b)) return null;
   const o = b as Record<string, unknown>;
-  const phrase = ctxStr(o.estimate, 120);
+  // Las notas de la revisión ("(de Triples de verdura)") no son parte del alimento.
+  const phrase = ctxStr(typeof o.estimate === 'string' ? o.estimate.replace(/\s*\([^)]*\)\s*/g, ' ') : o.estimate, 120);
   if (phrase.replace(/[^a-záéíóúñü]/gi, '').length < 2) return null;
   return { phrase, mode: o.mode === 'prescribed' ? 'prescribed' : 'standard' };
 }
@@ -671,6 +674,95 @@ export function sanitizeEstimate(raw: unknown): FoodEstimate | null {
   return { name, grams: Math.round(grams), unitType, portionLabel: ctxStr(r.portionLabel, 40) || `1 porción (${Math.round(grams)} ${unitType})`, kcal: Math.round(kcal), protein, carbs, fat };
 }
 
+/**
+ * Lo que devolvió el modelo, arreglado si se puede en vez de descartarlo: kcal que no salen de los macros se recalculan
+ * con 4/4/9, una porción más liviana que sus macros se agranda, números como texto ("190") se leen. null si no hay forma.
+ */
+export function repairEstimate(raw: unknown): FoodEstimate | null {
+  const direct = sanitizeEstimate(raw);
+  if (direct) return direct;
+  let o = raw;
+  if (typeof o === 'string') {
+    try {
+      o = JSON.parse(o.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(o)) o = o[0];
+  if (!o || typeof o !== 'object') return null;
+  const r = o as Record<string, unknown>;
+  const num = (v: unknown) => {
+    const x = typeof v === 'string' ? Number(v.replace(',', '.').replace(/[^\d.]/g, '')) : v;
+    return typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null;
+  };
+  const protein = num(r.protein) ?? 0;
+  const carbs = num(r.carbs) ?? 0;
+  const fat = num(r.fat) ?? 0;
+  const macroKcal = protein * 4 + carbs * 4 + fat * 9;
+  let grams = num(r.grams);
+  let kcal = num(r.kcal);
+  if (grams == null || grams < 5) return null;
+  grams = Math.max(grams, Math.ceil((protein + carbs + fat) * 1.15));
+  if (macroKcal > 20 && (kcal == null || Math.abs(macroKcal - kcal) > Math.max(40, kcal * 0.35))) kcal = macroKcal;
+  if (kcal == null) return null;
+  return sanitizeEstimate({ ...r, grams, kcal, protein, carbs, fat });
+}
+
+/** [palabras, porción (g/ml), kcal, P, C, G, etiqueta, ml?] de UNA unidad o porción típica argentina (4/4/9 cierran). */
+const LOCAL_ESTIMATES: [RegExp, number, number, number, number, number, string, boolean?][] = [
+  [/\b(miga|triples?)\b/, 70, 190, 7, 20, 9, '1 triple'],
+  [/\bempanadas?\b/, 90, 250, 9, 25, 13, '1 empanada'],
+  [/\b(tortas?|bomb[oó]n|pastel|lemon pie|cheesecake|chocotorta|tiramis[uú]|postre)\b/, 100, 380, 5, 45, 20, '1 porción'],
+  [/\b(tartas?|pascualina|quiche)\b/, 150, 330, 12, 28, 19, '1 porción'],
+  [/\b(facturas?|medialunas?|croissants?|bolas? de fraile|vigilantes?|cuernitos?|ca[nñ]oncitos?)\b/, 50, 200, 3.5, 24, 10, '1 unidad'],
+  [/\balfajor(es)?\b/, 50, 220, 3, 32, 9, '1 alfajor'],
+  [/\b(galletit|galleta|cookies?|bud[ií]n|bizcochuelo|brownies?|muffins?|magdalenas?)/, 60, 250, 3.5, 34, 11, '1 porción'],
+  [/\bpizzas?\b|\bfugazz/, 120, 300, 12, 34, 13, '1 porción'],
+  [/\bmilanesas?\b|\bmilanga/, 150, 380, 25, 20, 22, '1 milanesa'],
+  [/\bhamburguesas?\b/, 200, 520, 26, 40, 28, '1 hamburguesa'],
+  [/\b(s[aá]n(d|g)(w)?i(ch|gu)\w*|sanguche|tostados?|lomitos?|chorip[aá]n|pancho|bondiola)\b/, 150, 380, 18, 38, 17, '1 sándwich'],
+  [/\bensaladas?\b/, 200, 150, 4, 12, 10, '1 plato'],
+  [/\b(guisos?|locro|estofado|cazuela|puchero)\b/, 300, 360, 18, 38, 15, '1 plato'],
+  [/\b(pastas?|fideos|[nñ]oquis|ravioles|sorrentinos|lasa[gñ]n?a|canelones|tallarines)\b/, 250, 400, 15, 58, 12, '1 plato'],
+  [/\bhelados?\b/, 100, 200, 3.5, 25, 10, '1 bocha'],
+  [/\b(licuados?|batidos?|smoothies?)\b/, 300, 210, 8, 32, 5, '1 vaso', true],
+  [/\b(jugos?|gaseosas?|limonadas?)\b/, 300, 120, 1, 29, 0, '1 vaso', true],
+];
+const WORD_QTY: Record<string, number> = { un: 1, una: 1, uno: 1, media: 0.5, medio: 0.5, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12 };
+
+/**
+ * Último recurso (modo Normal): sin respuesta válida de la IA, una porción típica por tipo de comida (panadería,
+ * tarta, sándwich, plato casero…). Queda como "Estimado" y editable en la revisión; nunca se usa en Dieta Recetada.
+ */
+export function localEstimate(phrase: string): FoodEstimate {
+  const t = phrase
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const q = /^\s*(\d+(?:[.,]\d+)?)/.exec(t);
+  const w = /^\s*(\w+)/.exec(t)?.[1] ?? '';
+  const said = q ? Number(q[1].replace(',', '.')) : Object.prototype.hasOwnProperty.call(WORD_QTY, w) ? WORD_QTY[w] : 1;
+  const qty = Number.isFinite(said) ? Math.min(12, Math.max(0.5, said)) : 1;
+  const row = LOCAL_ESTIMATES.find(([re]) => re.test(t));
+  const [, g, kcal0, p, c, f, label, isMl] = row ?? [/./, 250, 375, 18, 40, 15, '1 plato'];
+  // Nunca más de 2.000 g ni de 3.000 kcal de una vez (los topes de la revisión).
+  const k = Math.min(qty, 2000 / g, 3000 / kcal0);
+  const kcal = kcal0;
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const name = ctxStr(phrase.replace(/^\s*(\d+(?:[.,]\d+)?|un|una|uno|media|medio|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce)\s+(porci[oó]n(es)?\s+de\s+|unidad(es)?\s+de\s+)?/i, ''), 80) || ctxStr(phrase, 80);
+  return {
+    name: name.charAt(0).toUpperCase() + name.slice(1),
+    grams: Math.round(g * k),
+    unitType: isMl ? 'ml' : 'g',
+    portionLabel: k === 1 ? label : `${String(r1(k)).replace('.', ',')} × ${label}`,
+    kcal: Math.round(kcal * k),
+    protein: r1(p * k),
+    carbs: r1(c * k),
+    fat: r1(f * k),
+  };
+}
+
 async function handleEstimate(e: { phrase: string; mode: ParseMode }, ip: string, gemini: string | undefined, groq: string | undefined, f: Fetch) {
   const fb = (fallbackReason: string) => ({ status: 200, body: { fallback: true, fallbackReason } });
   // Dieta Recetada: nunca se aprueba a ciegas una estimación de panadería o restaurante (se elige de la indicación o
@@ -694,9 +786,18 @@ async function handleEstimate(e: { phrase: string; mode: ParseMode }, ip: string
       engine = 'groq';
     } else if (!gemini) reason = 'groq_error';
   }
-  if (!text) return fb(reason);
-  const est = sanitizeEstimate(text);
-  if (!est) return fb('schema_error');
+  let est = text ? repairEstimate(text) : null;
+  // Gemini respondió algo que no cierra: se le pregunta a Groq antes de rendirse.
+  if (!est && text && engine === 'gemini' && groq) {
+    const g = await askGroq(b, groq, f, req).catch(() => null);
+    const fixed = g ? repairEstimate(g) : null;
+    if (fixed) {
+      est = fixed;
+      engine = 'groq';
+    }
+  }
+  // Ninguna IA dio un número usable (clave, cupo, red o formato): porción típica por tipo de comida, editable.
+  if (!est) return { status: 200, body: { estimate: localEstimate(e.phrase), engine: 'local', fallbackReason: text ? 'schema_error' : reason } };
   return { status: 200, body: { estimate: est, engine } };
 }
 
@@ -705,9 +806,10 @@ export async function handleParseLog(raw: unknown, ip: string, env: Record<strin
   const fb = (fallbackReason: string) => ({ status: 200, body: { fallback: true, fallbackReason } });
   const groq = env.GROQ_API_KEY?.trim();
   const gemini = env.GEMINI_API_KEY?.trim();
-  if (!groq && !gemini) return fb('missing_key');
+  // La estimación responde siempre en modo Normal (aun sin claves: porción típica); en Dieta Recetada, nunca.
   const est = parseEstimateBody(raw);
-  if (est) return handleEstimate(est, ip, gemini, groq, f).catch(() => fb('server_error'));
+  if (est) return handleEstimate(est, ip, gemini, groq, f).catch(() => (est.mode === 'prescribed' ? fb('prescribed_blocked') : { status: 200, body: { estimate: localEstimate(est.phrase), engine: 'local', fallbackReason: 'server_error' } }));
+  if (!groq && !gemini) return fb('missing_key');
   const b = parseBody(raw);
   if (!b) return fb('invalid_body');
   if (!rateLimit(ip)) return fb('rate_limit');
