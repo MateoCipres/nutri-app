@@ -473,7 +473,7 @@ async function withTimeout<T>(p: (signal: AbortSignal) => Promise<T>, ms: number
   }
 }
 
-export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch): Promise<string | null> {
+export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch, req?: CustomAsk): Promise<string | null> {
   return withTimeout(async (signal) => {
     const res = await f('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -485,8 +485,8 @@ export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch): P
         max_tokens: MAX_TOKENS,
         response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: systemPrompt(b.mode) },
-          { role: 'user', content: userPrompt(b) },
+          { role: 'system', content: req?.system ?? systemPrompt(b.mode) },
+          { role: 'user', content: req?.user ?? userPrompt(b) },
         ],
       }),
     });
@@ -494,6 +494,13 @@ export async function askGroq(b: ParseLogBody, key: string, f: Fetch = fetch): P
     const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     return j.choices?.[0]?.message?.content?.trim() || null;
   }, 8000);
+}
+
+/** Pedido distinto del de comprensión (la estimación de un alimento): su propio prompt y esquema. */
+export interface CustomAsk {
+  system: string;
+  user: string;
+  schema: unknown;
 }
 
 /** Resultado de un proveedor: el texto o por qué falló (se devuelve como fallbackReason). */
@@ -532,11 +539,11 @@ export async function geminiHttpReason(res: Response): Promise<string> {
   return base;
 }
 
-export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, perModelMs = 10000, budgetMs = 22000): Promise<Ask> {
+export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, perModelMs = 10000, budgetMs = 22000, req?: CustomAsk): Promise<Ask> {
   const models = [...new Set([process.env.GEMINI_MODEL, ...GEMINI_MODELS].filter(Boolean) as string[])];
   const start = Date.now();
   let last: string | null = null;
-  const parts: Record<string, unknown>[] = [{ text: userPrompt(b) }];
+  const parts: Record<string, unknown>[] = [{ text: req?.user ?? userPrompt(b) }];
   if (b.audio) parts.push({ inlineData: { mimeType: b.audio.mimeType, data: b.audio.data } });
   for (const model of models) {
     for (const thinking of thinkingVariants(model)) {
@@ -551,13 +558,13 @@ export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, 
           signal: c.signal,
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt(b.mode) }] },
+            systemInstruction: { parts: [{ text: req?.system ?? systemPrompt(b.mode) }] },
             contents: [{ role: 'user', parts }],
             generationConfig: {
               temperature: TEMPERATURE,
               maxOutputTokens: MAX_TOKENS,
               responseMimeType: 'application/json',
-              responseSchema: b.audio ? RESPONSE_SCHEMA_AUDIO : RESPONSE_SCHEMA,
+              responseSchema: req?.schema ?? (b.audio ? RESPONSE_SCHEMA_AUDIO : RESPONSE_SCHEMA),
               ...(thinking ? { thinkingConfig: thinking } : {}),
             },
           }),
@@ -583,12 +590,124 @@ export async function askGemini(b: ParseLogBody, key: string, f: Fetch = fetch, 
   return { error: last ?? 'gemini_error' };
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Estimación de un alimento que no está en ninguna base ("Torta bombón"): SÓLO modo Normal.
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface FoodEstimate {
+  name: string;
+  /** Porción típica en gramos (o ml). */
+  grams: number;
+  unitType: 'g' | 'ml';
+  portionLabel: string;
+  /** kcal y macros de ESA porción. */
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export const ESTIMATE_SYSTEM = `Sos nutricionista en Argentina. Te paso el nombre de UN alimento o plato (comprado, de panadería, de restaurante o casero) que no está en ninguna tabla. Estimá UNA porción típica argentina: su peso en gramos (o ml si es bebida), y las kcal, proteínas, carbohidratos y grasas de ESA porción, con valores realistas de productos parecidos. No inventes marcas ni detalles que no se dijeron. Si dice una cantidad ("dos porciones", "media"), estimá esa cantidad. Si no es un alimento, devolvé grams 0. Devolvé sólo el JSON.`;
+
+export const ESTIMATE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    name: { type: 'STRING' },
+    grams: { type: 'NUMBER' },
+    unitType: { type: 'STRING', enum: ['g', 'ml'] },
+    portionLabel: { type: 'STRING' },
+    kcal: { type: 'NUMBER' },
+    protein: { type: 'NUMBER' },
+    carbs: { type: 'NUMBER' },
+    fat: { type: 'NUMBER' },
+  },
+  required: ['name', 'grams', 'unitType', 'portionLabel', 'kcal', 'protein', 'carbs', 'fat'],
+};
+
+/** Pedido de estimación: { estimate: "Torta bombón", mode }. null si no es uno. */
+export function parseEstimateBody(raw: unknown): { phrase: string; mode: ParseMode } | null {
+  let b = raw;
+  if (typeof b === 'string') {
+    try {
+      b = JSON.parse(b);
+    } catch {
+      return null;
+    }
+  }
+  if (!b || typeof b !== 'object' || !('estimate' in b)) return null;
+  const o = b as Record<string, unknown>;
+  const phrase = ctxStr(o.estimate, 120);
+  if (phrase.replace(/[^a-záéíóúñü]/gi, '').length < 2) return null;
+  return { phrase, mode: o.mode === 'prescribed' ? 'prescribed' : 'standard' };
+}
+
+/**
+ * Valida lo que estimó el modelo: porción de 5 a 2.000 g, kcal de 0 a 3.000, macros que no pesan más que la porción y
+ * kcal coherentes con los macros (4/4/9, con margen). Si no cierra, null: mejor cargarlo a mano que guardar un disparate.
+ */
+export function sanitizeEstimate(raw: unknown): FoodEstimate | null {
+  let o = raw;
+  if (typeof o === 'string') {
+    try {
+      o = JSON.parse(o.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    } catch {
+      return null;
+    }
+  }
+  if (!o || typeof o !== 'object') return null;
+  const r = o as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null);
+  const grams = n(r.grams);
+  const kcal = n(r.kcal);
+  const protein = n(r.protein) ?? 0;
+  const carbs = n(r.carbs) ?? 0;
+  const fat = n(r.fat) ?? 0;
+  const name = ctxStr(r.name, 80);
+  if (!name || grams == null || kcal == null || grams < 5 || grams > 2000 || kcal > 3000) return null;
+  if (protein + carbs + fat > grams * 1.02) return null;
+  const fromMacros = protein * 4 + carbs * 4 + fat * 9;
+  if (kcal > 20 && Math.abs(fromMacros - kcal) > Math.max(40, kcal * 0.35)) return null;
+  const unitType = r.unitType === 'ml' ? 'ml' : 'g';
+  return { name, grams: Math.round(grams), unitType, portionLabel: ctxStr(r.portionLabel, 40) || `1 porción (${Math.round(grams)} ${unitType})`, kcal: Math.round(kcal), protein, carbs, fat };
+}
+
+async function handleEstimate(e: { phrase: string; mode: ParseMode }, ip: string, gemini: string | undefined, groq: string | undefined, f: Fetch) {
+  const fb = (fallbackReason: string) => ({ status: 200, body: { fallback: true, fallbackReason } });
+  // Dieta Recetada: nunca se aprueba a ciegas una estimación de panadería o restaurante (se elige de la indicación o
+  // se cargan los valores de la etiqueta).
+  if (e.mode === 'prescribed') return fb('prescribed_blocked');
+  if (!rateLimit(ip)) return fb('rate_limit');
+  const b: ParseLogBody = { text: e.phrase, mode: 'standard', savedMeals: [], medications: [], localTime: null };
+  const req: CustomAsk = { system: ESTIMATE_SYSTEM, user: `Alimento: «${e.phrase}»`, schema: ESTIMATE_SCHEMA };
+  let text: string | null = null;
+  let reason = 'missing_key';
+  let engine: SemanticParse['engine'] = 'gemini';
+  if (gemini) {
+    const r = await askGemini(b, gemini, f, 8000, 15000, req).catch(() => ({ error: 'gemini_error' }) as Ask);
+    if ('text' in r) text = r.text;
+    else reason = r.error;
+  }
+  if (!text && groq) {
+    const g = await askGroq(b, groq, f, req).catch(() => null);
+    if (g) {
+      text = g;
+      engine = 'groq';
+    } else if (!gemini) reason = 'groq_error';
+  }
+  if (!text) return fb(reason);
+  const est = sanitizeEstimate(text);
+  if (!est) return fb('schema_error');
+  return { status: 200, body: { estimate: est, engine } };
+}
+
 /** Lógica completa sin depender de Vercel (se testea con fetch simulado). */
 export async function handleParseLog(raw: unknown, ip: string, env: Record<string, string | undefined> = process.env, f: Fetch = fetch): Promise<{ status: number; body: Record<string, unknown> }> {
   const fb = (fallbackReason: string) => ({ status: 200, body: { fallback: true, fallbackReason } });
   const groq = env.GROQ_API_KEY?.trim();
   const gemini = env.GEMINI_API_KEY?.trim();
   if (!groq && !gemini) return fb('missing_key');
+  const est = parseEstimateBody(raw);
+  if (est) return handleEstimate(est, ip, gemini, groq, f).catch(() => fb('server_error'));
   const b = parseBody(raw);
   if (!b) return fb('invalid_body');
   if (!rateLimit(ip)) return fb('rate_limit');

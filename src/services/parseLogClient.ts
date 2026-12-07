@@ -1,4 +1,4 @@
-import type { ParseMode, SavedComboCtx, SemanticParse, UserFoodCtx } from '../../api/parse-log';
+import type { FoodEstimate, ParseMode, SavedComboCtx, SemanticParse, UserFoodCtx } from '../../api/parse-log';
 import type { FoodItem, SavedRecipe } from '../types/nutrition';
 import { normalizeText } from '../utils/foodSearch';
 import { parseFullDayConversationalLog, type DayLogContext, type DayLogParse } from '../utils/fullDayParser';
@@ -152,4 +152,33 @@ export async function understandDayLog(text: string, ctx: DayLogContext, mode: P
   const r = await requestSemanticParse({ text, mode, ...semanticContext(ctx) }, f);
   if (!r.ok) return { ...parseFullDayConversationalLog(text, ctx), engine: 'local', fallbackReason: r.detail ?? r.reason };
   return groundSemanticParse(r.parse, ctx, text);
+}
+
+/**
+ * ✨ Estimar con IA un alimento que no está en ninguna base ("Torta bombón"). SÓLO modo Normal y con conexión: en
+ * Dieta Recetada nunca se aprueba a ciegas una estimación de panadería o restaurante (ni se pregunta al servidor).
+ */
+export const aiEstimateAllowed = (mode: ParseMode, online = typeof navigator === 'undefined' || navigator.onLine !== false) => mode === 'standard' && online;
+
+export type EstimateResult = { ok: true; estimate: FoodEstimate } | { ok: false; reason: FallbackReason | 'prescribed_blocked'; detail?: string };
+
+export async function requestFoodEstimate(phrase: string, mode: ParseMode, f: Fetch = fetch, timeoutMs = 18000): Promise<EstimateResult> {
+  if (mode === 'prescribed') return { ok: false, reason: 'prescribed_blocked' };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, reason: 'offline' };
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeoutMs);
+  try {
+    const res = await f('/api/parse-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estimate: phrase.trim().slice(0, 120), mode }), signal: c.signal });
+    if (!res.ok) return { ok: false, reason: 'http', detail: `http_${res.status}` };
+    const j = (await res.json().catch(() => null)) as { estimate?: FoodEstimate; fallback?: boolean; fallbackReason?: string } | null;
+    if (j?.fallback) return { ok: false, reason: 'fallback', detail: j.fallbackReason?.slice(0, 60) };
+    const e = j?.estimate;
+    const okNum = (v: unknown, max: number) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
+    if (!e || typeof e.name !== 'string' || !okNum(e.grams, 2000) || e.grams < 5 || !okNum(e.kcal, 3000) || !okNum(e.protein, 2000) || !okNum(e.carbs, 2000) || !okNum(e.fat, 2000)) return { ok: false, reason: 'invalid' };
+    return { ok: true, estimate: { ...e, unitType: e.unitType === 'ml' ? 'ml' : 'g' } };
+  } catch {
+    return { ok: false, reason: 'network' };
+  } finally {
+    clearTimeout(t);
+  }
 }

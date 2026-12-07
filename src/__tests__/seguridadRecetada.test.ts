@@ -318,3 +318,35 @@ describe('Cambiar un alimento en la revisión (Dieta Recetada)', () => {
     if (firstRed >= 0) expect(c.slice(firstRed).every((x) => x.status === 'prohibido')).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lo que no figura en la indicación: nunca se estima con IA; se elige de la indicación o se cargan los valores
+// de la etiqueta (y el semáforo lo sigue controlando)
+// ---------------------------------------------------------------------------------------------------------------
+import { vi } from 'vitest';
+import { aiEstimateAllowed, requestFoodEstimate } from '../services/parseLogClient';
+import { handleParseLog } from '../../api/parse-log';
+import { clinicalQuickFood, quickFoodError } from '../utils/quickFood';
+
+describe('Dieta Recetada: sin estimaciones a ciegas de panadería o restaurante', () => {
+  it('la app no ofrece "Estimar con IA" ni le pregunta al servidor', async () => {
+    expect(aiEstimateAllowed('prescribed', true)).toBe(false);
+    const f = vi.fn() as unknown as typeof fetch;
+    expect(await requestFoodEstimate('Torta bombón', 'prescribed', f)).toEqual({ ok: false, reason: 'prescribed_blocked' });
+    expect(f).not.toHaveBeenCalled();
+  });
+  it('y aunque alguien lo pida directo al servidor, lo rechaza sin llamar a la IA', async () => {
+    const f = vi.fn() as unknown as typeof fetch;
+    const r = await handleParseLog({ estimate: 'Torta bombón', mode: 'prescribed' }, '7.7.7.7', { GEMINI_API_KEY: 'k' }, f);
+    expect(r.body).toEqual({ fallback: true, fallbackReason: 'prescribed_blocked' });
+    expect(f).not.toHaveBeenCalled();
+  });
+  it('con los valores de la etiqueta queda registrado con su cantidad y el semáforo no lo aprueba solo', () => {
+    const input = { name: 'Torta bombón', amount: 120, unitType: 'g' as const, kcal: 460, protein: 6, carbs: 52, fat: 25 };
+    expect(quickFoodError(input)).toBeNull();
+    const q = clinicalQuickFood(input);
+    expect(q.text).toBe('120 g de torta bombón');
+    expect(q.label).toBe('📋 Etiqueta: 460 kcal en 120 g · P 6 g · C 52 g · G 25 g');
+    expect(check(q.text).status).not.toBe('permitido');
+  });
+});

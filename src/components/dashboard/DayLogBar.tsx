@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2, Mic, MicOff, Pencil, Send, X } from 'lucide-react';
 import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
-import { swapCandidates, swapInParse } from '../../utils/reviewSwap';
+import { foodNameOf, swapCandidates, swapInParse } from '../../utils/reviewSwap';
+import { QuickFoodForm } from '../layout/QuickFoodForm';
+import { estimateToInput, itemToInput, replaceItem, resolveUnknown } from '../../utils/quickFood';
+import { aiEstimateAllowed, requestFoodEstimate } from '../../services/parseLogClient';
+import { useOnline } from '../../hooks/useOnline';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
 import { shiftDateKey } from '../../utils/helpers';
@@ -187,6 +191,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, onToast }:
       <DayLogPreviewSheet
         parse={preview}
         foods={foods}
+        allowAiEstimate={aiEstimateAllowed(clinical ? 'prescribed' : 'standard')}
         medications={meds ?? []}
         onClose={() => setPreview(null)}
         onSave={async (p) => {
@@ -279,8 +284,44 @@ function RemoveBtn({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 /** "⚠️ No reconocido" + buscador en 1 toque: elegir el alimento no contamina las calorías hasta que se confirma. */
-function UnknownRow({ raw, open, foods, onOpen, onPick, onRemove }: { raw: string; open: boolean; foods: FoodItem[]; onOpen: () => void; onPick: (f: FoodItem) => void; onRemove: () => void }) {
+function UnknownRow({
+  raw,
+  open,
+  foods,
+  canEstimate,
+  onOpen,
+  onPick,
+  onResolve,
+  onRemove,
+}: {
+  raw: string;
+  open: boolean;
+  foods: FoodItem[];
+  /** ✨ Estimar con IA: sólo modo Normal y con conexión. */
+  canEstimate: boolean;
+  onOpen: () => void;
+  onPick: (f: FoodItem) => void;
+  onResolve: (it: ResolvedItem) => void;
+  onRemove: () => void;
+}) {
   const [q, setQ] = useState(() => parseChunk(raw).foodText);
+  const [creating, setCreating] = useState(false);
+  const [estimating, setEstimating] = useState(false);
+  const [estError, setEstError] = useState<string | null>(null);
+  const name = (() => {
+    const n = foodNameOf(raw) || raw.trim();
+    return n.charAt(0).toUpperCase() + n.slice(1);
+  })();
+  const estimate = async () => {
+    setEstimating(true);
+    setEstError(null);
+    const r = await requestFoodEstimate(raw, 'standard').finally(() => setEstimating(false));
+    if (r.ok) onResolve(resolveUnknown(raw, estimateToInput(r.estimate), 'ia', true));
+    else {
+      setEstError('No pude estimarlo con IA. Cargá los valores a mano (están en la etiqueta o en la web del local).');
+      setCreating(true);
+    }
+  };
   const results = useMemo(() => {
     if (!open || q.trim().length < 2) return [] as FoodItem[];
     const mine = searchFoods(foods, q).slice(0, 5);
@@ -300,6 +341,25 @@ function UnknownRow({ raw, open, foods, onOpen, onPick, onRemove }: { raw: strin
       <button type="button" className="btn-secondary min-h-[48px] w-full text-base" onClick={onOpen} aria-expanded={open}>
         🔎 Buscar / elegir alimento
       </button>
+      <div className="flex gap-2">
+        {canEstimate && (
+          <button type="button" className="btn-secondary min-h-[48px] flex-1 text-base" onClick={estimate} disabled={estimating} aria-busy={estimating}>
+            {estimating ? <Loader2 size={18} className="animate-spin" /> : '✨'} Estimar con IA
+          </button>
+        )}
+        <button type="button" className="btn-secondary min-h-[48px] flex-1 text-base" onClick={() => setCreating((v) => !v)} aria-expanded={creating}>
+          ➕ Crear alimento rápido
+        </button>
+      </div>
+      {estError && <p className="text-sm text-caution-ink">{estError}</p>}
+      {creating && (
+        <QuickFoodForm
+          initial={{ name, amount: 100, unitType: 'g', kcal: NaN }}
+          keepDefault
+          onCancel={() => setCreating(false)}
+          onSubmit={(input, keep) => onResolve(resolveUnknown(raw, input, 'manual', keep))}
+        />
+      )}
       {open && (
         <div className="space-y-1.5">
           <input className="field" aria-label={`Buscar alimento para ${raw}`} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
@@ -343,11 +403,14 @@ export function DayLogPreviewSheet({
   parse,
   foods = [],
   medications = [],
+  allowAiEstimate = false,
   onClose,
   onSave,
 }: {
   parse: DayLogParse | null;
   foods?: FoodItem[];
+  /** "✨ Estimar con IA" para lo no reconocido (sólo modo Normal: en Dieta Recetada nunca). */
+  allowAiEstimate?: boolean;
   medications?: { id?: number; name: string; active?: boolean }[];
   onClose: () => void;
   onSave: (p: DayLogParse) => Promise<void>;
@@ -356,6 +419,8 @@ export function DayLogPreviewSheet({
   const [picking, setPicking] = useState<string | null>(null);
   // Cambiar un alimento (o un ingrediente de un plato) sin borrar la comida: "mi-ii" o "mi-ii-gi".
   const [swapping, setSwapping] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const online = useOnline();
   const searchSwap = useCallback(
     (q: string): SwapOption[] =>
       swapCandidates(q, foods).map((f) => ({
@@ -372,6 +437,7 @@ export function DayLogPreviewSheet({
     setP(parse);
     setError(null);
     setSwapping(null);
+    setEditing(null);
   }, [parse]);
   if (!p) return null;
 
@@ -427,7 +493,12 @@ export function DayLogPreviewSheet({
                       raw={it.raw}
                       open={picking === `${mi}-${ii}`}
                       foods={foods}
+                      canEstimate={allowAiEstimate && online}
                       onOpen={() => setPicking(picking === `${mi}-${ii}` ? null : `${mi}-${ii}`)}
+                      onResolve={(next) => {
+                        setPicking(null);
+                        update((d) => replaceItem(d, mi, ii, next));
+                      }}
                       onPick={(food) => {
                         setPicking(null);
                         const g = resolveGrams(parseChunk(it.raw), food);
@@ -439,8 +510,38 @@ export function DayLogPreviewSheet({
                   <Row
                     key={`${ii}-${it.raw}`}
                     below={
-                      (it.parts && it.ingredients) || it.saveAsComboName || swapping === `${mi}-${ii}` ? (
+                      (it.parts && it.ingredients) || it.saveAsComboName || swapping === `${mi}-${ii}` || it.created ? (
                         <>
+                          {it.created && (
+                            <div className="mt-1 space-y-1 border-t border-line pt-1.5" data-testid="created-food">
+                              <label className="flex min-h-[44px] items-center gap-3 text-sm text-cream">
+                                <input
+                                  type="checkbox"
+                                  className="h-6 w-6 shrink-0 accent-golden"
+                                  checked={it.keepInFoods !== false}
+                                  onChange={(e) => update((d) => replaceItem(d, mi, ii, { ...it, keepInFoods: e.target.checked }))}
+                                />
+                                <span>Guardar en mis alimentos{it.created === 'ia' ? ' (✨ Estimado IA)' : ''}</span>
+                              </label>
+                              {editing === `${mi}-${ii}` ? (
+                                <QuickFoodForm
+                                  initial={itemToInput(it)}
+                                  keepDefault={it.keepInFoods !== false}
+                                  badge={it.created === 'ia' ? '✨ Estimado IA · revisá los valores' : undefined}
+                                  submitLabel="Actualizar"
+                                  onCancel={() => setEditing(null)}
+                                  onSubmit={(input, keep) => {
+                                    setEditing(null);
+                                    update((d) => replaceItem(d, mi, ii, resolveUnknown(it.raw, input, it.created!, keep)));
+                                  }}
+                                />
+                              ) : (
+                                <button type="button" className="min-h-[44px] text-sm font-semibold text-accent underline" onClick={() => setEditing(`${mi}-${ii}`)}>
+                                  ✏️ Editar valores (kcal y macros)
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {swapping === `${mi}-${ii}` && (
                             <FoodSwapPicker
                               current={it.food?.name ?? it.name}

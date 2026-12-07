@@ -3,6 +3,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Pencil, Plus, X } from 'lucide-react';
 import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
 import { clinicalSwapCandidates, foodNameOf, swapFoodText } from '../../utils/reviewSwap';
+import { QuickFoodForm } from '../layout/QuickFoodForm';
+import { clinicalQuickFood, quickFoodItem } from '../../utils/quickFood';
+import { ensureFoodId } from '../../services/catalogSearch';
 import { db } from '../../db/database';
 import { addClinicalExtra, removeClinicalExtra, saveDayBalance, setExtraEaten, useDayExtras } from '../../hooks/useClinical';
 import { eatenDishLiquidsMl, planVocabulary, type PhraseResult, type SafetyStatus } from '../../services/clinicalTools';
@@ -366,6 +369,8 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   const [confirmCrowded, setConfirmCrowded] = useState(false);
   // Cambiar una comida por otra sin borrarla (con el semáforo de la indicación en cada opción).
   const [swapKey, setSwapKey] = useState<number | null>(null);
+  // "➕ Crear alimento rápido" con los valores de la etiqueta (en Dieta Recetada nunca se estima con IA).
+  const [labelKey, setLabelKey] = useState<number | null>(null);
   const myFoods = useLiveQuery(() => db.foods.toArray(), []);
   const vocabulary = useMemo(() => planVocabulary(plan), [plan]);
   const searchSwap = useMemo(
@@ -704,7 +709,7 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                           onPick={(o) => {
                             setSwapKey(null);
                             setConfirmRed(false);
-                            setLog({ ...log, foods: log.foods.map((x) => (x.key === f.key ? { ...x, text: swapFoodText(x.text, o.label) } : x)) });
+                            setLog({ ...log, foods: log.foods.map((x) => (x.key === f.key ? { ...x, text: swapFoodText(x.text, o.label), label: undefined } : x)) });
                           }}
                         />
                       )}
@@ -715,6 +720,35 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                         </p>
                       ))}
                       {s === 'no-figura' && <p className="text-sm font-semibold text-cream">{VERDICT_TEXT['no-figura']}</p>}
+                      {f.label && <p className="text-sm text-cream" data-testid="label-values">{f.label}</p>}
+                      {s === 'no-figura' && labelKey !== f.key && (
+                        <div className="mt-1 space-y-1.5" data-testid="unlisted-actions">
+                          <p className="text-sm text-cream">En Dieta Recetada no se estima con IA: elegí lo más parecido de tu indicación o cargá los valores de la etiqueta.</p>
+                          <div className="flex gap-2">
+                            <button type="button" className="btn-secondary min-h-[48px] flex-1 text-base" onClick={() => setSwapKey(f.key)}>
+                              ✏️ Elegir de la indicación
+                            </button>
+                            <button type="button" className="btn-secondary min-h-[48px] flex-1 text-base" onClick={() => setLabelKey(f.key)}>
+                              ➕ Crear alimento rápido
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {labelKey === f.key && (
+                        <QuickFoodForm
+                          initial={{ name: (() => { const n = foodNameOf(f.text) || f.text; return n.charAt(0).toUpperCase() + n.slice(1); })(), amount: 100, unitType: 'g', kcal: NaN }}
+                          keepDefault={false}
+                          badge="📋 Valores de la etiqueta"
+                          onCancel={() => setLabelKey(null)}
+                          onSubmit={async (input, keep) => {
+                            if (keep) await ensureFoodId(quickFoodItem(input, 'manual'));
+                            const q = clinicalQuickFood(input);
+                            setLabelKey(null);
+                            setConfirmRed(false);
+                            setLog((cur) => (cur ? { ...cur, foods: cur.foods.map((x) => (x.key === f.key ? { ...x, text: q.text, label: q.label } : x)) } : cur));
+                          }}
+                        />
+                      )}
                       <label className="mt-1 block">
                         <span className="sr-only">Comida de {f.text}</span>
                         <select
