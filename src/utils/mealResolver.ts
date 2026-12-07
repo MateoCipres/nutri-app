@@ -39,7 +39,7 @@ export interface ResolvedItem {
   /** Casilla "💾 Guardar también en Mis Combinadas" (por defecto, marcada). */
   saveAsCombo?: boolean;
   /** Alimento creado en la revisión: "ia" (✨ Estimado IA) o "manual" (➕ Crear alimento rápido). */
-  created?: 'ia' | 'manual';
+  created?: 'ia' | 'manual' | 'foto';
   /** Casilla "Guardar en mis alimentos": false = sólo se anota en el día, no se agrega a la base. */
   keepInFoods?: boolean;
 }

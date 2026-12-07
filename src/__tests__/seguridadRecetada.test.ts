@@ -350,3 +350,51 @@ describe('Dieta Recetada: sin estimaciones a ciegas de panadería o restaurante'
     expect(check(q.text).status).not.toBe('permitido');
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// 📷 Foto de la etiqueta en Dieta Recetada: sólo precarga los valores; el semáforo sigue mandando
+// ---------------------------------------------------------------------------------------------------------------
+import { keepScanMinerals, scanToInput } from '../utils/quickFood';
+import type { FoodDraft } from '../types/nutrition';
+
+describe('Dieta Recetada: la foto de la etiqueta nunca aprueba sola', () => {
+  const label = (over: Partial<FoodDraft>): FoodDraft => ({
+    name: 'Torta bombón',
+    unitType: 'g',
+    baseAmount: 100,
+    calories: 383,
+    protein: 5,
+    carbs: 43.3,
+    fat: 20.8,
+    sodiumMg: 150,
+    potassiumMg: 90,
+    portions: [{ id: 'p1', label: '1 porción', gramsOrMl: 120 }],
+    source: 'ocr',
+    ...over,
+  });
+  it('lo leído queda con su cantidad, sodio y potasio a la vista, y el semáforo no lo aprueba', () => {
+    const { input, read } = scanToInput(label({}), 'una porción de torta bombón', 'Torta bombón');
+    expect(read).toBe(true);
+    const q = clinicalQuickFood(input);
+    expect(q.text).toBe('120 g de torta bombón');
+    expect(q.label).toBe('📋 Etiqueta: 460 kcal en 120 g · P 6 g · C 52 g · G 25 g · Sodio 180 mg · Potasio 108 mg');
+    expect(check(q.text).status).not.toBe('permitido');
+  });
+  it('si lo fotografiado es algo que el médico indicó evitar, sigue en rojo', () => {
+    expect(check('una banana').status).toBe('prohibido');
+    const { input } = scanToInput(label({ name: 'Banana', calories: 89, protein: 1.1, carbs: 22.8, fat: 0.3, sodiumMg: 1, potassiumMg: 358, portions: [] }), 'una banana', 'Banana');
+    const q = clinicalQuickFood(input);
+    expect(q.text).toMatch(/de banana$/);
+    expect(check(q.text).status).toBe('prohibido');
+  });
+  it('al corregir los gramos a mano, el sodio y el potasio se recalculan (no quedan los de la foto)', () => {
+    const scan = scanToInput(label({}), 'una porción de torta bombón', 'Torta bombón').input;
+    const q = clinicalQuickFood(keepScanMinerals(scan, { ...scan, amount: 60, kcal: 230, protein: 3, carbs: 26, fat: 12.5 }));
+    expect(q.label).toBe('📋 Etiqueta: 230 kcal en 60 g · P 3 g · C 26 g · G 12.5 g · Sodio 90 mg · Potasio 54 mg');
+  });
+  it('una foto ilegible no inventa valores: hay que cargarlos de la etiqueta', () => {
+    const r = scanToInput(label({ calories: 0, protein: 0, carbs: 0, fat: 0, sodiumMg: undefined, potassiumMg: undefined }), 'torta bombón', 'Torta bombón');
+    expect(r.read).toBe(false);
+    expect(quickFoodError(r.input)).toMatch(/obligatorias/);
+  });
+});

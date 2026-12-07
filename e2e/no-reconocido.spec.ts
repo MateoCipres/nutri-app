@@ -102,6 +102,43 @@ async function layoutProblems(page: Page): Promise<string[]> {
 
 const SEMANTIC_NONE = { engine: 'gemini', meals: [], liquids: [], medications: [], moodAndSymptoms: null, activities: [], vitals: { weightKg: null, sleepHours: null, steps: null } };
 
+/** Lo que "lee" Gemini de la etiqueta (simulado): cada 100 g. */
+const LABEL = { name: 'Torta bombón', unitType: 'g', baseAmount: 100, calories: 383, protein: 5, carbs: 43.3, fat: 20.8, fiber: null };
+/** PNG de 1×1 para "sacar la foto". */
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+/** API Key de Gemini en el Perfil (la de la persona, como en la app) y Gemini simulado: nada sale a internet. */
+async function withVisionKey(page: Page) {
+  await page.route('https://generativelanguage.googleapis.com/**', (route) =>
+    route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(LABEL) }] } }] } }),
+  );
+  await page.evaluate(
+    () =>
+      new Promise((res) => {
+        const r = indexedDB.open('nutri-app');
+        r.onsuccess = () => {
+          const st = r.result.transaction('profile', 'readwrite').objectStore('profile');
+          const g = st.get(1);
+          g.onsuccess = () => {
+            st.put({ ...g.result, geminiApiKey: 'clave-de-prueba' });
+            st.transaction.oncomplete = () => res(1);
+          };
+        };
+      }),
+  );
+}
+
+/** Toca "📷 Sacar foto al plato / etiqueta" y "saca" la foto en el escáner de siempre. */
+async function takePhoto(page: Page, scope: ReturnType<Page['locator']>) {
+  await scope.getByRole('button', { name: /Sacar foto al plato \/ etiqueta/ }).click();
+  const scanner = page.getByRole('dialog', { name: 'Escanear' });
+  await expect(scanner.getByRole('button', { name: /Sacar foto/ })).toBeVisible();
+  expect(await layoutProblems(page)).toEqual([]);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/scanner-${Date.now()}.png` });
+  await scanner.locator('input[type="file"][capture]').setInputFiles({ name: 'etiqueta.png', mimeType: 'image/png', buffer: PNG });
+  await expect(scanner).toHaveCount(0);
+}
+
 const EST = { name: 'Torta bombón', grams: 120, unitType: 'g', portionLabel: '1 porción', kcal: 460, protein: 6, carbs: 52, fat: 25 };
 
 for (const vp of VIEWPORTS) {
@@ -209,6 +246,76 @@ for (const vp of VIEWPORTS) {
       if (await sheet.getByRole('button', { name: /Sí, registrar igual/ }).count()) await sheet.getByRole('button', { name: /Sí, registrar igual/ }).click();
       const d = await today(page);
       await expect.poll(async () => (await rows(page, 'clinicalExtras', d)).map((e) => String(e.text)).sort()).toEqual(['120 g de torta bombón', expect.stringMatching(/arroz/i)].sort());
+    });
+
+    test('Normal: 📷 la foto de la etiqueta reemplaza al ⚠️ en la merienda, se ajusta la porción y se guarda como escaneado', async ({ page }) => {
+      await page.route('**/api/parse-log', (route) => route.fulfill({ json: { fallback: true, fallbackReason: 'gemini_http_403' } }));
+      await freshStart(page);
+      await withVisionKey(page);
+      await page.reload();
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      await bar.getByRole('textbox').fill('De merienda comí una porción de torta bombón y un café con leche');
+      await bar.getByRole('button', { name: 'Analizar' }).click();
+      const sheet = page.getByRole('dialog', { name: 'Revisá antes de guardar' });
+      await expect(sheet.getByText(/No reconocido: “.*torta bombon/i)).toBeVisible();
+      await takePhoto(page, sheet);
+      // En el mismo lugar (Merienda), con los valores de la etiqueta (cada 100 g) y "Guardar en mis alimentos" tildado.
+      await expect(sheet.getByText(/No reconocido/)).toHaveCount(0);
+      const qty = sheet.getByRole('textbox', { name: 'Cantidad de Torta bombón' });
+      await expect(qty).toHaveValue('100');
+      await expect(sheet.getByText('Merienda')).toBeVisible();
+      await expect(sheet.getByTestId('created-food')).toContainText('📷 de la foto');
+      await expect(sheet.getByTestId('created-food').getByRole('checkbox')).toBeChecked();
+      await qty.fill('120');
+      await qty.blur();
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/foto-normal-${vp.name}.png` });
+      expect(await layoutProblems(page)).toEqual([]);
+      await sheet.getByRole('button', { name: /Guardar todo en mi día/ }).click();
+      const d = await today(page);
+      await expect.poll(async () => (await rows(page, 'entries', d)).length).toBe(2);
+      expect((await rows(page, 'entries', d)).find((e) => e.foodName === 'Torta bombón')).toMatchObject({ calories: 460, totalGramsOrMl: 120, stage: 'merienda' });
+      await expect.poll(async () => (await rows(page, 'foods')).find((f) => f.name === 'Torta bombón')).toMatchObject({ source: 'ocr' });
+    });
+
+    test('Dieta Recetada: 📷 la foto sólo precarga la etiqueta; hay que revisarla y el semáforo no la aprueba', async ({ page }) => {
+      await fakeMic(page);
+      await page.route('**/api/parse-log', (route) =>
+        route.fulfill({
+          json: {
+            ...SEMANTIC_NONE,
+            transcript: 'comí una porción de torta bombón',
+            meals: [{ slot: 'merienda', displayName: 'Torta bombón', baseFoodQuery: 'torta bombón', baseCategory: 'dulces', quantity: 1, unit: 'porcion', explicitGrams: null, components: [] }],
+          },
+        }),
+      );
+      await prescribedStart(page);
+      await withVisionKey(page);
+      await page.locator('.voice-bar').getByRole('button', { name: /Hablar/ }).click();
+      const sheet = page.locator('[role="dialog"]').last();
+      await page.waitForTimeout(900);
+      await sheet.getByRole('button', { name: /Listo, ya terminé/ }).click();
+      const card = sheet.locator('[data-food-status]').filter({ hasText: /torta/i });
+      await expect(card).toHaveAttribute('data-food-status', 'no-figura');
+      await takePhoto(page, card);
+      // No se usa sola: queda el formulario con lo leído, para revisarlo contra la etiqueta.
+      await expect(card.getByTestId('scan-review')).toContainText('Revisá cada valor');
+      const form = card.getByTestId('quick-food-form');
+      await expect(form).toContainText('Leído de la foto de la etiqueta');
+      await expect(form.getByRole('textbox', { name: 'Calorías (kcal)' })).toHaveValue('383');
+      await expect(form.getByRole('checkbox')).not.toBeChecked();
+      await form.getByRole('textbox', { name: 'Gramos o ml' }).fill('120');
+      await form.getByRole('textbox', { name: 'Calorías (kcal)' }).fill('460');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/foto-recetada-${vp.name}.png` });
+      await form.getByRole('button', { name: 'Usar este alimento' }).click();
+      await expect(card).toContainText('120 g de torta bombón');
+      await expect(card.getByTestId('label-values')).toContainText('460 kcal en 120 g');
+      await expect(card).not.toHaveAttribute('data-food-status', 'permitido');
+      expect(await layoutProblems(page)).toEqual([]);
+      await sheet.getByRole('button', { name: /Guardar todo en mi día|Sí, registrar igual/ }).click();
+      if (await sheet.getByRole('button', { name: /Sí, registrar igual/ }).count()) await sheet.getByRole('button', { name: /Sí, registrar igual/ }).click();
+      const d = await today(page);
+      await expect.poll(async () => (await rows(page, 'clinicalExtras', d)).map((e) => String(e.text))).toEqual(['120 g de torta bombón']);
+      expect((await rows(page, 'foods')).some((f) => f.name === 'Torta bombón')).toBe(false);
     });
   });
 }

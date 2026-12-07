@@ -4,7 +4,8 @@ import { Loader2, Mic, MicOff, Pencil, Send, X } from 'lucide-react';
 import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
 import { foodNameOf, swapCandidates, swapInParse } from '../../utils/reviewSwap';
 import { QuickFoodForm } from '../layout/QuickFoodForm';
-import { estimateToInput, itemToInput, replaceItem, resolveUnknown } from '../../utils/quickFood';
+import { estimateToInput, itemToInput, keepScanMinerals, replaceItem, resolveUnknown, scanToInput, type QuickFoodInput } from '../../utils/quickFood';
+import { ScanForUnknown } from '../foods/ScanForUnknown';
 import { aiEstimateAllowed, requestFoodEstimate } from '../../services/parseLogClient';
 import { useOnline } from '../../hooks/useOnline';
 import { BottomSheet } from '../layout/MobileShell';
@@ -24,7 +25,7 @@ import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
 import { canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import { fallbackLabel } from '../layout/EnginePill';
-import { MEAL_STAGES, type FoodItem, type SavedRecipe } from '../../types/nutrition';
+import { MEAL_STAGES, type FoodDraft, type FoodItem, type SavedRecipe } from '../../types/nutrition';
 import type { ResolvedItem } from '../../utils/mealResolver';
 
 interface DayLogBarProps {
@@ -33,6 +34,8 @@ interface DayLogBarProps {
   foods: FoodItem[];
   recipes: SavedRecipe[];
   weightKg: number;
+  /** API Key de Gemini del Perfil (para leer la foto de la etiqueta desde "⚠️ No reconocido"). */
+  apiKey?: string;
   /** Modo Estándar: lo que queda del día (lo muestra el héroe de Hoy; se conserva por compatibilidad). */
   remaining?: { calories: number; protein: number } | null;
   onToast: (m: string) => void;
@@ -51,7 +54,7 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
 const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
 
 
-export function DayLogBar({ date, clinical, foods, recipes, weightKg, onToast }: DayLogBarProps) {
+export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, onToast }: DayLogBarProps) {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<DayLogParse | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -192,6 +195,7 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, onToast }:
         parse={preview}
         foods={foods}
         allowAiEstimate={aiEstimateAllowed(clinical ? 'prescribed' : 'standard')}
+        apiKey={apiKey}
         medications={meds ?? []}
         onClose={() => setPreview(null)}
         onSave={async (p) => {
@@ -289,6 +293,7 @@ function UnknownRow({
   open,
   foods,
   canEstimate,
+  apiKey,
   onOpen,
   onPick,
   onResolve,
@@ -299,6 +304,7 @@ function UnknownRow({
   foods: FoodItem[];
   /** ✨ Estimar con IA: sólo modo Normal y con conexión. */
   canEstimate: boolean;
+  apiKey?: string;
   onOpen: () => void;
   onPick: (f: FoodItem) => void;
   onResolve: (it: ResolvedItem) => void;
@@ -308,10 +314,23 @@ function UnknownRow({
   const [creating, setCreating] = useState(false);
   const [estimating, setEstimating] = useState(false);
   const [estError, setEstError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  // Lo que dio la foto cuando no alcanzó para resolverlo solo (sin valores): se completa en el formulario.
+  const [fromScan, setFromScan] = useState<{ input: QuickFoodInput; notice?: string } | null>(null);
   const name = (() => {
     const n = foodNameOf(raw) || raw.trim();
     return n.charAt(0).toUpperCase() + n.slice(1);
   })();
+  const scanned = (draft: FoodDraft, notice?: string) => {
+    setScanning(false);
+    const r = scanToInput(draft, raw, name);
+    // Con valores leídos reemplaza al ⚠️ en el lugar (con "Editar valores" y "Guardar en mis alimentos"); si no, a mano.
+    if (r.read) onResolve(resolveUnknown(raw, r.input, 'foto', true));
+    else {
+      setFromScan({ input: r.input, notice });
+      setCreating(true);
+    }
+  };
   const estimate = async () => {
     setEstimating(true);
     setEstError(null);
@@ -351,15 +370,25 @@ function UnknownRow({
           ➕ Crear alimento rápido
         </button>
       </div>
+      <button type="button" className="btn-secondary min-h-[48px] w-full text-base" onClick={() => setScanning(true)}>
+        📷 Sacar foto al plato / etiqueta
+      </button>
       {estError && <p className="text-sm text-caution-ink">{estError}</p>}
+      {fromScan?.notice && creating && <p className="text-sm text-caution-ink">{fromScan.notice}</p>}
       {creating && (
         <QuickFoodForm
-          initial={{ name, amount: 100, unitType: 'g', kcal: NaN }}
+          key={fromScan ? 'foto' : 'manual'}
+          initial={fromScan?.input ?? { name, amount: 100, unitType: 'g', kcal: NaN }}
           keepDefault
-          onCancel={() => setCreating(false)}
-          onSubmit={(input, keep) => onResolve(resolveUnknown(raw, input, 'manual', keep))}
+          badge={fromScan ? '📷 De la foto · completá lo que falta' : undefined}
+          onCancel={() => {
+            setCreating(false);
+            setFromScan(null);
+          }}
+          onSubmit={(input, keep) => onResolve(resolveUnknown(raw, keepScanMinerals(fromScan?.input ?? null, input), fromScan ? 'foto' : 'manual', keep))}
         />
       )}
+      <ScanForUnknown open={scanning} apiKey={apiKey} onClose={() => setScanning(false)} onExtracted={scanned} />
       {open && (
         <div className="space-y-1.5">
           <input className="field" aria-label={`Buscar alimento para ${raw}`} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
@@ -404,6 +433,7 @@ export function DayLogPreviewSheet({
   foods = [],
   medications = [],
   allowAiEstimate = false,
+  apiKey,
   onClose,
   onSave,
 }: {
@@ -411,6 +441,7 @@ export function DayLogPreviewSheet({
   foods?: FoodItem[];
   /** "✨ Estimar con IA" para lo no reconocido (sólo modo Normal: en Dieta Recetada nunca). */
   allowAiEstimate?: boolean;
+  apiKey?: string;
   medications?: { id?: number; name: string; active?: boolean }[];
   onClose: () => void;
   onSave: (p: DayLogParse) => Promise<void>;
@@ -494,6 +525,7 @@ export function DayLogPreviewSheet({
                       open={picking === `${mi}-${ii}`}
                       foods={foods}
                       canEstimate={allowAiEstimate && online}
+                      apiKey={apiKey}
                       onOpen={() => setPicking(picking === `${mi}-${ii}` ? null : `${mi}-${ii}`)}
                       onResolve={(next) => {
                         setPicking(null);
@@ -521,18 +553,18 @@ export function DayLogPreviewSheet({
                                   checked={it.keepInFoods !== false}
                                   onChange={(e) => update((d) => replaceItem(d, mi, ii, { ...it, keepInFoods: e.target.checked }))}
                                 />
-                                <span>Guardar en mis alimentos{it.created === 'ia' ? ' (✨ Estimado IA)' : ''}</span>
+                                <span>Guardar en mis alimentos{it.created === 'ia' ? ' (✨ Estimado IA)' : it.created === 'foto' ? ' (📷 de la foto)' : ''}</span>
                               </label>
                               {editing === `${mi}-${ii}` ? (
                                 <QuickFoodForm
                                   initial={itemToInput(it)}
                                   keepDefault={it.keepInFoods !== false}
-                                  badge={it.created === 'ia' ? '✨ Estimado IA · revisá los valores' : undefined}
+                                  badge={it.created === 'ia' ? '✨ Estimado IA · revisá los valores' : it.created === 'foto' ? '📷 De la foto · revisá porción y valores' : undefined}
                                   submitLabel="Actualizar"
                                   onCancel={() => setEditing(null)}
                                   onSubmit={(input, keep) => {
                                     setEditing(null);
-                                    update((d) => replaceItem(d, mi, ii, resolveUnknown(it.raw, input, it.created!, keep)));
+                                    update((d) => replaceItem(d, mi, ii, resolveUnknown(it.raw, keepScanMinerals(itemToInput(it), input), it.created!, keep)));
                                   }}
                                 />
                               ) : (
