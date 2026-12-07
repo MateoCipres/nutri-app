@@ -483,3 +483,88 @@ describe('✨ Estimar con IA (sólo modo Normal)', () => {
     expect(await requestFoodEstimate('torta bombón', 'standard', f)).toEqual({ ok: false, reason: 'fallback', detail: 'gemini_http_429' });
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// "⚠️ No reconocido" → 📷 Sacar foto al plato / etiqueta (el escáner de siempre) y resolución completa de los 3 caminos
+// ---------------------------------------------------------------------------------------------------------------
+import { keepScanMinerals, scanToInput } from '../utils/quickFood';
+import type { FoodDraft } from '../types/nutrition';
+
+/** Lo que devuelve el escáner al leer la etiqueta: valores cada 100 g y la porción que trae el envase. */
+const TORTA_LABEL: FoodDraft = {
+  name: 'Torta bombón',
+  unitType: 'g',
+  baseAmount: 100,
+  calories: 383,
+  protein: 5,
+  carbs: 43.3,
+  fat: 20.8,
+  sodiumMg: 150,
+  portions: [{ id: 'p1', label: '1 porción', gramsOrMl: 120 }],
+  source: 'ocr',
+};
+
+describe('📷 Foto al plato / etiqueta resuelve el "⚠️ No reconocido" en el lugar', () => {
+  beforeEach(async () => {
+    await Promise.all([db.entries.clear(), db.foods.clear()]);
+  });
+  it('la foto (cada 100 g) se lleva a lo que se comió: "una porción" usa la porción de la etiqueta', () => {
+    const p = parse(TORTA);
+    const { mi, ii } = where(p);
+    const r = scanToInput(TORTA_LABEL, p.meals[mi].items[ii].raw, 'Torta bombon');
+    expect(r.read).toBe(true);
+    expect(r.input).toMatchObject({ name: 'Torta bombón', amount: 120, unitType: 'g', kcal: 460, protein: 6, carbs: 52, fat: 25, sodiumMg: 180 });
+  });
+  it('si se dijeron los gramos, mandan esos; sin porción ni gramos, 100 g', () => {
+    expect(scanToInput(TORTA_LABEL, '200 g de torta bombon', 'x').input).toMatchObject({ amount: 200, kcal: 766 });
+    const sinPorcion = { ...TORTA_LABEL, portions: [] };
+    expect(scanToInput(sinPorcion, 'torta bombon', 'x').input).toMatchObject({ amount: 100, kcal: 383 });
+  });
+  it('una foto sin valores (o "Cargar manualmente") no inventa nada: abre el formulario con el nombre', () => {
+    const vacio: FoodDraft = { name: '', unitType: 'g', baseAmount: 100, calories: 0, protein: 0, carbs: 0, fat: 0, portions: [], source: 'ocr' };
+    const r = scanToInput(vacio, 'una porción de torta bombon', 'Torta bombon');
+    expect(r.read).toBe(false);
+    expect(r.input.name).toBe('Torta bombon');
+    expect(Number.isNaN(r.input.kcal)).toBe(true);
+    expect(quickFoodError(r.input)).toMatch(/obligatorias/);
+  });
+  it('reemplaza al ⚠️ en la misma comida, se guarda y queda en mis alimentos como escaneado', async () => {
+    const p = parse(TORTA);
+    const { mi, ii } = where(p);
+    const raw = p.meals[mi].items[ii].raw;
+    const it = resolveUnknown(raw, scanToInput(TORTA_LABEL, raw, 'Torta bombon').input, 'foto', true);
+    expect(it).toMatchObject({ name: 'Torta bombón', grams: 120, calories: 460, created: 'foto', keepInFoods: true, note: 'Leído de la foto' });
+    const fixed = replaceItem(p, mi, ii, it);
+    expect(unresolvedOf(fixed)).toBe(0);
+    expect(fixed.meals[mi].stage).toBe(p.meals[mi].stage);
+    expect(fixed.meals[mi].items[ii].name).toBe('Torta bombón');
+    await saveDayLog(fixed, { date: DATE, clinical: false, weightKg: 70 });
+    expect((await db.entries.where('date').equals(DATE).toArray()).find((e) => e.foodName === 'Torta bombón')).toMatchObject({ calories: 460, totalGramsOrMl: 120 });
+    const torta = (await db.foods.toArray()).find((f) => f.name === 'Torta bombón')!;
+    expect(torta).toMatchObject({ baseAmount: 120, calories: 460, source: 'ocr', sodiumMg: 180 });
+    expect(torta.brand).toBeUndefined();
+    const again = known(parse('ayer a la tarde comí torta bombón', { foods: await db.foods.toArray() }));
+    expect(again.map((i) => [i.name, i.grams, i.calories])).toEqual([['Torta bombón', 120, 460]]);
+  });
+  it('editar la porción después de la foto recalcula el sodio en proporción', () => {
+    const scan = scanToInput(TORTA_LABEL, 'una porción de torta bombon', 'x').input;
+    expect(keepScanMinerals(scan, { ...scan, amount: 60, kcal: 230 })).toMatchObject({ amount: 60, sodiumMg: 90 });
+    expect(keepScanMinerals(null, { ...scan, amount: 60 }).sodiumMg).toBe(180);
+  });
+  it('los tres caminos (foto, IA y a mano) dejan la revisión sin ⚠️ y en la misma comida', () => {
+    const p = parse(TORTA);
+    const { mi, ii } = where(p);
+    const raw = p.meals[mi].items[ii].raw;
+    const EST = { name: 'Torta bombón', grams: 120, unitType: 'g' as const, portionLabel: '1 porción', kcal: 460, protein: 6, carbs: 52, fat: 25 };
+    for (const it of [
+      resolveUnknown(raw, scanToInput(TORTA_LABEL, raw, 'x').input, 'foto', true),
+      resolveUnknown(raw, estimateToInput(EST), 'ia', true),
+      resolveUnknown(raw, { name: 'Torta bombón', amount: 120, unitType: 'g', kcal: 460 }, 'manual', false),
+    ]) {
+      const fixed = replaceItem(p, mi, ii, it);
+      expect(unresolvedOf(fixed)).toBe(0);
+      expect(fixed.meals.map((m) => m.stage)).toEqual(p.meals.map((m) => m.stage));
+      expect(fixed.meals[mi].items[ii].calories).toBe(460);
+    }
+  });
+});

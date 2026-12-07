@@ -4,7 +4,9 @@ import { Pencil, Plus, X } from 'lucide-react';
 import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
 import { clinicalSwapCandidates, foodNameOf, swapFoodText } from '../../utils/reviewSwap';
 import { QuickFoodForm } from '../layout/QuickFoodForm';
-import { clinicalQuickFood, quickFoodItem } from '../../utils/quickFood';
+import { clinicalQuickFood, keepScanMinerals, quickFoodItem, scanToInput, type QuickFoodInput } from '../../utils/quickFood';
+import { ScanForUnknown } from '../foods/ScanForUnknown';
+import { resolveGeminiApiKey } from '../../db/seedData';
 import { ensureFoodId } from '../../services/catalogSearch';
 import { db } from '../../db/database';
 import { addClinicalExtra, removeClinicalExtra, saveDayBalance, setExtraEaten, useDayExtras } from '../../hooks/useClinical';
@@ -371,6 +373,10 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
   const [swapKey, setSwapKey] = useState<number | null>(null);
   // "➕ Crear alimento rápido" con los valores de la etiqueta (en Dieta Recetada nunca se estima con IA).
   const [labelKey, setLabelKey] = useState<number | null>(null);
+  // 📷 Foto de la etiqueta: lo leído sólo precarga el formulario (en Dieta Recetada nada se aprueba sin revisarlo).
+  const [scanKey, setScanKey] = useState<number | null>(null);
+  const [labelScan, setLabelScan] = useState<{ key: number; input: QuickFoodInput; notice?: string } | null>(null);
+  const profile = useLiveQuery(() => db.profile.get(1), []);
   const myFoods = useLiveQuery(() => db.foods.toArray(), []);
   const vocabulary = useMemo(() => planVocabulary(plan), [plan]);
   const searchSwap = useMemo(
@@ -728,22 +734,47 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
                             <button type="button" className="btn-secondary min-h-[48px] flex-1 text-base" onClick={() => setSwapKey(f.key)}>
                               ✏️ Elegir de la indicación
                             </button>
-                            <button type="button" className="btn-secondary min-h-[48px] flex-1 text-base" onClick={() => setLabelKey(f.key)}>
+                            <button
+                              type="button"
+                              className="btn-secondary min-h-[48px] flex-1 text-base"
+                              onClick={() => {
+                                setLabelScan(null);
+                                setLabelKey(f.key);
+                              }}
+                            >
                               ➕ Crear alimento rápido
                             </button>
                           </div>
+                          <button type="button" className="btn-secondary min-h-[48px] w-full text-base" onClick={() => setScanKey(f.key)}>
+                            📷 Sacar foto al plato / etiqueta
+                          </button>
                         </div>
+                      )}
+                      {labelKey === f.key && labelScan?.key === f.key && (
+                        <p className="text-sm font-semibold text-cream" data-testid="scan-review">
+                          Revisá cada valor con la etiqueta antes de usarlo{labelScan.notice ? `. ${labelScan.notice}` : '.'}
+                        </p>
                       )}
                       {labelKey === f.key && (
                         <QuickFoodForm
-                          initial={{ name: (() => { const n = foodNameOf(f.text) || f.text; return n.charAt(0).toUpperCase() + n.slice(1); })(), amount: 100, unitType: 'g', kcal: NaN }}
+                          initial={
+                            labelScan?.key === f.key
+                              ? labelScan.input
+                              : { name: (() => { const n = foodNameOf(f.text) || f.text; return n.charAt(0).toUpperCase() + n.slice(1); })(), amount: 100, unitType: 'g', kcal: NaN }
+                          }
                           keepDefault={false}
-                          badge="📋 Valores de la etiqueta"
-                          onCancel={() => setLabelKey(null)}
-                          onSubmit={async (input, keep) => {
-                            if (keep) await ensureFoodId(quickFoodItem(input, 'manual'));
+                          badge={labelScan?.key === f.key ? '📋 Leído de la foto de la etiqueta' : '📋 Valores de la etiqueta'}
+                          onCancel={() => {
+                            setLabelKey(null);
+                            setLabelScan(null);
+                          }}
+                          onSubmit={async (edited, keep) => {
+                            const scan = labelScan?.key === f.key ? labelScan.input : null;
+                            const input = keepScanMinerals(scan, edited);
+                            if (keep) await ensureFoodId(quickFoodItem(input, scan ? 'foto' : 'manual'));
                             const q = clinicalQuickFood(input);
                             setLabelKey(null);
+                            setLabelScan(null);
                             setConfirmRed(false);
                             setLog((cur) => (cur ? { ...cur, foods: cur.foods.map((x) => (x.key === f.key ? { ...x, text: q.text, label: q.label } : x)) } : cur));
                           }}
@@ -876,6 +907,21 @@ export function VoiceLogSheet({ plan, date, voice, onClose }: { plan: Nutritioni
           </div>
         )}
       </div>
+      <ScanForUnknown
+        open={scanKey !== null}
+        apiKey={resolveGeminiApiKey(profile)}
+        onClose={() => setScanKey(null)}
+        onExtracted={(draft, notice) => {
+          const key = scanKey;
+          setScanKey(null);
+          const f = log?.foods.find((x) => x.key === key);
+          if (key === null || !f) return;
+          const n = foodNameOf(f.text) || f.text;
+          const { input } = scanToInput(draft, f.text, n.charAt(0).toUpperCase() + n.slice(1));
+          setLabelScan({ key, input, notice });
+          setLabelKey(key);
+        }}
+      />
     </BottomSheet>
   );
 }

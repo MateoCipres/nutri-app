@@ -451,6 +451,7 @@ export default function App() {
             foods={foods}
             recipes={recipes}
             weightKg={lastWeight?.weightKg ?? profile.weightKg}
+            apiKey={resolveGeminiApiKey(profile)}
             remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
             onToast={setToast}
             onOpenAssistant={() => setAssistantOpen(true)}
