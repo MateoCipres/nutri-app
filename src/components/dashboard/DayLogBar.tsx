@@ -396,7 +396,7 @@ function UnknownRow({
           onSubmit={(input, keep) => onResolve(resolveUnknown(raw, keepScanMinerals(fromScan?.input ?? null, input), fromScan ? 'foto' : 'manual', keep))}
         />
       )}
-      <ScanForUnknown open={scanning} apiKey={apiKey} onClose={() => setScanning(false)} onExtracted={scanned} />
+      <ScanForUnknown open={scanning} apiKey={apiKey} name={name} plates={canEstimate} onClose={() => setScanning(false)} onExtracted={scanned} />
       {open && (
         <div className="space-y-1.5">
           <input className="field" aria-label={`Buscar alimento para ${raw}`} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
