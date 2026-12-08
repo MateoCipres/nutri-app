@@ -141,6 +141,32 @@ for (const vp of [
       expect(stages).toEqual(Array(4).fill('almuerzo 12:00'));
     });
 
+    test('Gemini saturado (503): reintenta solo; si sigue, "Reintentar la foto" sin volver a sacarla', async ({ page }) => {
+      await start(page);
+      // Saturado las primeras 13 llamadas (3 vueltas × 4 modelos, más una): la app se rinde con el botón; después responde.
+      let n = 0;
+      await page.route('https://generativelanguage.googleapis.com/**', (route) => {
+        n++;
+        if (n <= 13) return route.fulfill({ status: 503, json: {} });
+        return route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(PLATE) }] } }] } });
+      });
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), bar.getByRole('button', { name: 'Foto del plato' }).click()]);
+      await chooser.setFiles({ name: 'plato.jpg', mimeType: 'image/png', buffer: PNG });
+      const sheet = page.getByRole('dialog', { name: /^Agregar a / });
+      await expect(sheet.getByText(/saturado en este momento: reintento solo/)).toBeVisible();
+      const retry = sheet.getByRole('button', { name: /Reintentar la foto/ });
+      await expect(retry).toBeVisible({ timeout: 20000 });
+      await expect(sheet.getByText(/sigue saturado/)).toBeVisible();
+      // 3 vueltas × 4 modelos = 12 llamadas y se rindió.
+      expect(n).toBe(12);
+      await retry.click();
+      // La llamada 13 vuelve a fallar: espera 2,5 s y la 14 responde.
+      await expect(sheet.getByRole('checkbox', { name: 'Incluir Palta' })).toBeChecked({ timeout: 15000 });
+      await expect(retry).toHaveCount(0);
+      await expect(sheet.getByText(/saturado/)).toHaveCount(0);
+    });
+
     test('pestaña Foto: "Foto del plato de comida" va primero y reconoce cada alimento', async ({ page }) => {
       await start(page);
       await page.getByRole('button', { name: 'Foto', exact: true }).click();

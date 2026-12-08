@@ -161,7 +161,13 @@ Reglas: baseAmount es la porción de referencia de la tabla (ej. 30 o 100). Si h
  * Modelos de visión en orden de preferencia. gemini-2.5-flash ya no está disponible para claves nuevas;
  * si uno está saturado (503), con límite (429) o retirado (404), se prueba el siguiente.
  */
-export const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'] as const;
+export const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.5-flash-lite'] as const;
+
+/**
+ * "Servicio saturado" (503) suele durar unos segundos: si todos los modelos están saturados, se vuelve a probar la cadena
+ * después de esperar. Con 429 (límite de la clave) no sirve esperar: no se reintenta.
+ */
+export const GEMINI_RETRY_DELAYS_MS = [2500, 6000] as const;
 
 class GeminiHttpError extends Error {
   constructor(public status: number, message: string) {
@@ -174,7 +180,12 @@ type GeminiMedia = { mime: string; data: string };
 /** Opciones de generación. temperature 0 = extracción fiel, sin creatividad (indicaciones médicas). */
 export interface GeminiOptions {
   temperature?: number;
+  /** Aviso mientras se espera para reintentar (Gemini saturado). */
+  onRetry?: (attempt: number) => void;
 }
+
+/** Para los tests: la espera entre vueltas. */
+export const geminiRetryDeps = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
 
 async function callGeminiModel(model: string, prompt: string, media: GeminiMedia[], apiKey: string, opts: GeminiOptions = {}): Promise<unknown> {
   const controller = new AbortController();
@@ -200,7 +211,7 @@ async function callGeminiModel(model: string, prompt: string, media: GeminiMedia
           : res.status === 429
             ? 'límite gratuito alcanzado'
             : res.status === 503
-              ? 'servicio saturado'
+              ? 'Gemini está saturado'
               : `HTTP ${res.status}`;
       throw new GeminiHttpError(res.status, detail);
     }
@@ -218,8 +229,8 @@ async function callGeminiModel(model: string, prompt: string, media: GeminiMedia
 }
 
 /** Llama a Gemini con un prompt + imagen y devuelve el JSON parseado, probando los modelos en orden. */
-export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: string): Promise<unknown> {
-  return askGeminiMedia(prompt, dataUrl ? [dataUrl] : [], apiKey);
+export async function askGeminiJson(prompt: string, dataUrl: string, apiKey: string, opts: GeminiOptions = {}): Promise<unknown> {
+  return askGeminiMedia(prompt, dataUrl ? [dataUrl] : [], apiKey, opts);
 }
 
 /** Igual que askGeminiJson, con varios archivos (fotos o un PDF) como data URLs. */
@@ -233,14 +244,27 @@ async function askGeminiMediaNow(prompt: string, dataUrls: string[], apiKey: str
     .map((u) => ({ mime: /^data:([^;,]+)/.exec(u)?.[1] ?? 'image/jpeg', data: u.split(',')[1] ?? '' }))
     .filter((m) => m.data);
   let lastError: Error = new Error('sin modelos disponibles');
-  for (const model of GEMINI_MODELS) {
-    try {
-      return await callGeminiModel(model, prompt, media, apiKey, opts);
-    } catch (err) {
-      lastError = err as Error;
-      const retryable = err instanceof GeminiHttpError && [404, 429, 500, 503].includes(err.status);
-      if (!retryable) throw err;
+  // Los modelos que no existen para esta clave (404) no se vuelven a probar.
+  let models: string[] = [...GEMINI_MODELS];
+  for (let round = 0; ; round++) {
+    let overloaded = false;
+    const next: string[] = [];
+    for (const model of models) {
+      try {
+        return await callGeminiModel(model, prompt, media, apiKey, opts);
+      } catch (err) {
+        lastError = err as Error;
+        const status = err instanceof GeminiHttpError ? err.status : 0;
+        const retryable = [404, 429, 500, 503].includes(status);
+        if (!retryable) throw err;
+        if (status === 500 || status === 503) overloaded = true;
+        if (status !== 404) next.push(model);
+      }
     }
+    if (!overloaded || round >= GEMINI_RETRY_DELAYS_MS.length || !next.length) break;
+    opts.onRetry?.(round + 1);
+    await geminiRetryDeps.sleep(GEMINI_RETRY_DELAYS_MS[round]);
+    models = next;
   }
   throw lastError;
 }
