@@ -87,6 +87,8 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // La última foto que no se pudo analizar (Gemini saturado / sin red): se reintenta sin volver a sacarla.
+  const [failedPhoto, setFailedPhoto] = useState<File | null>(null);
 
   async function analyze() {
     let t = text.trim();
@@ -142,13 +144,24 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       return;
     }
     setBusy(true);
+    setFailedPhoto(null);
     try {
       const dataUrl = await compressImageToBase64(file, 'longest');
-      const items = itemsFromAi(await askGeminiJson(PLATE_PROMPT, dataUrl, apiKey), foods);
+      const json = await askGeminiJson(PLATE_PROMPT, dataUrl, apiKey, {
+        onRetry: () => setNotice('Gemini está saturado en este momento: reintento solo en unos segundos…'),
+      });
+      const items = itemsFromAi(json, foods);
+      setNotice(null);
       setRows(toRows(items));
       if (!items.length) setNotice('No reconocí comida en la foto. Probá con otra toma, desde arriba y con buena luz.');
     } catch (err) {
-      setNotice(`No se pudo analizar la foto (${(err as Error).message}). Probá "A ojo 🍽️" o describilo con texto.`);
+      const msg = (err as Error).message;
+      setFailedPhoto(file);
+      setNotice(
+        /saturado/.test(msg)
+          ? 'Gemini sigue saturado (es de Google y suele pasar en pocos minutos). Tocá "Reintentar la foto": no hace falta sacarla de nuevo.'
+          : `No se pudo analizar la foto (${msg}). Tocá "Reintentar la foto", probá "A ojo 🍽️" o describilo con texto.`,
+      );
     } finally {
       setBusy(false);
     }
@@ -270,7 +283,12 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       <p className="flex items-center gap-1.5 text-xs text-creamMuted">
         <Mic size={14} /> {apiKey ? 'Se interpreta con Gemini; si falla, offline con tu base y el catálogo.' : 'Se interpreta offline con tu base, tus combos y el catálogo KCALA.'}
       </p>
-      {notice && <p className="text-sm text-caution-ink">{notice}</p>}
+      {notice && <p className="text-sm text-caution-ink" role="status">{notice}</p>}
+      {failedPhoto && !busy && (
+        <button type="button" className="btn-secondary min-h-[48px] w-full" onClick={() => void analyzePhoto(failedPhoto)}>
+          🔄 Reintentar la foto
+        </button>
+      )}
 
       {rows && rows.length > 0 && (
         <>
