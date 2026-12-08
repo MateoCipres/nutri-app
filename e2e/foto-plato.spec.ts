@@ -86,6 +86,21 @@ for (const vp of [
   test.describe(`Foto del plato · ${vp.width}x${vp.height}`, () => {
     test.use({ viewport: vp, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
 
+    test('en Hoy, el 📷 de "Contame tu día" saca la foto del plato y reconoce cada alimento (sin desbordar)', async ({ page }) => {
+      await start(page);
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      const cam = bar.getByRole('button', { name: 'Foto del plato' });
+      await expect(cam).toBeVisible();
+      const box = (await cam.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/hoy-camara-${vp.width}.png` });
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), cam.click()]);
+      await chooser.setFiles({ name: 'plato.jpg', mimeType: 'image/png', buffer: PNG });
+      await expectPlateRecognized(page);
+    });
+
     test('pestaña Foto: "Foto del plato de comida" va primero y reconoce cada alimento', async ({ page }) => {
       await start(page);
       await page.getByRole('button', { name: 'Foto', exact: true }).click();

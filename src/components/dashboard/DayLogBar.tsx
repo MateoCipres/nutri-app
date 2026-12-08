@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Loader2, Mic, MicOff, Pencil, Send, X } from 'lucide-react';
+import { Camera, Loader2, Mic, MicOff, Pencil, Send, X } from 'lucide-react';
 import { FoodSwapPicker, type SwapOption } from '../layout/FoodSwapPicker';
 import { foodNameOf, swapCandidates, swapInParse } from '../../utils/reviewSwap';
 import { QuickFoodForm } from '../layout/QuickFoodForm';
@@ -41,6 +41,8 @@ interface DayLogBarProps {
   onToast: (m: string) => void;
   /** El Asistente se abre desde la cabecera; se conserva por compatibilidad. */
   onOpenAssistant?: () => void;
+  /** Modo Normal: 📷 foto del plato (la IA reconoce cada alimento). */
+  onPlatePhoto?: (file: File) => void;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -54,7 +56,8 @@ const fmt = (n: number) => String(r1(n)).replace('.', ',');
 const shortUnknown = (u: string) => (u.length > 40 ? `${u.slice(0, 40)}…` : u);
 
 
-export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, onToast }: DayLogBarProps) {
+export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, onToast, onPlatePhoto }: DayLogBarProps) {
+  const plateInput = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<DayLogParse | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -185,6 +188,33 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
         >
           {busy || audioBusy ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
         </button>
+        {onPlatePhoto && !clinical && (
+          <>
+            <button
+              type="button"
+              onClick={() => plateInput.current?.click()}
+              aria-label="Foto del plato"
+              data-testid="dock-plate-photo"
+              className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-charcoal text-accent"
+            >
+              <Camera size={20} />
+            </button>
+            {/* Sin "capture": el celular ofrece sacar la foto o elegirla de la galería. */}
+            <input
+              ref={plateInput}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-hidden
+              tabIndex={-1}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) onPlatePhoto(f);
+              }}
+            />
+          </>
+        )}
         <button
           type="button"
           onClick={micTap}

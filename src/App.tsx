@@ -463,6 +463,7 @@ export default function App() {
             remaining={{ calories: Math.round(dayGoals.targetCalories - consumed.calories), protein: Math.round(dayGoals.targetProtein - consumed.protein) }}
             onToast={setToast}
             onOpenAssistant={() => setAssistantOpen(true)}
+            onPlatePhoto={openPlatePhoto}
           />
         </div>
       )}
