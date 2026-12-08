@@ -16,6 +16,8 @@ interface PhotoScannerModalProps {
   onExtracted: (draft: FoodDraft, notice?: string) => void;
   /** Imagen recibida desde "Compartir" (Web Share Target): se procesa al abrir. */
   initialFile?: File | null;
+  /** La foto no tenía tabla nutricional (Gemini no leyó ningún valor): se analiza como plato de comida. */
+  onPlate?: (file: File) => Promise<void> | void;
 }
 
 const manualDraft: FoodDraft = {
@@ -44,7 +46,7 @@ async function createFileReader() {
 
 const FILE_READER_ID = 'barcode-file-reader';
 
-export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose, onExtracted, initialFile }: PhotoScannerModalProps) {
+export function PhotoScannerModal({ onPlate, open, initialMode = 'foto', apiKey, onClose, onExtracted, initialFile }: PhotoScannerModalProps) {
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const barcodeFileRef = useRef<HTMLInputElement>(null);
@@ -157,6 +159,11 @@ export function PhotoScannerModal({ open, initialMode = 'foto', apiKey, onClose,
     });
     try {
       const result = await scanNutritionLabel(file, apiKey, setProgress);
+      if (result.empty && result.engine === 'gemini' && onPlate) {
+        setProgress('No es una etiqueta: analizando el plato…');
+        await onPlate(file);
+        return;
+      }
       onExtracted(result.draft, result.notice ?? (result.engine === 'gemini' ? 'Datos leídos con Gemini. Revisalos y agregá porciones.' : undefined));
     } catch (err) {
       setError((err as Error).message);

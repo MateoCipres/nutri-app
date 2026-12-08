@@ -20,7 +20,13 @@ export interface ScanResult {
   draft: FoodDraft;
   engine: 'gemini' | 'tesseract';
   notice?: string;
+  /** No se leyó ningún valor: probablemente no es una etiqueta (por ejemplo, la foto de un plato). */
+  empty?: boolean;
 }
+
+/** Sin calorías ni macros leídos. */
+export const draftIsEmpty = (d: { calories?: number; protein?: number; carbs?: number; fat?: number }): boolean =>
+  ![d.calories, d.protein, d.carbs, d.fat].some((v) => Number.isFinite(v) && (v as number) > 0);
 
 // ---------------------------------------------------------------------------
 // Imagen
@@ -297,7 +303,8 @@ export async function scanNutritionLabel(file: File, apiKey?: string, onProgress
     try {
       onProgress?.('Analizando con Gemini…');
       const data = await extractWithGemini(dataUrl, key);
-      return { draft: toDraft(data), engine: 'gemini' };
+      const draft = toDraft(data);
+      return { draft, engine: 'gemini', ...(draftIsEmpty(draft) ? { empty: true } : {}) };
     } catch (err) {
       notice = `Gemini falló (${(err as Error).message}). Se usó el lector offline: revisá los valores.`;
     }
@@ -311,7 +318,7 @@ export async function scanNutritionLabel(file: File, apiKey?: string, onProgress
     const data = await extractWithTesseract(dataUrl, onProgress);
     const empty = !data.calories && !data.protein && !data.carbs && !data.fat;
     if (empty) notice = 'No se pudieron leer valores en la foto. Completalos a mano o probá con una foto más nítida.';
-    return { draft: toDraft(data), engine: 'tesseract', notice };
+    return { draft: toDraft(data), engine: 'tesseract', notice, ...(empty ? { empty: true } : {}) };
   } catch (err) {
     throw new Error(
       `No se pudo leer la etiqueta (${(err as Error).message}). La primera vez el lector offline necesita internet para descargar el idioma.`,

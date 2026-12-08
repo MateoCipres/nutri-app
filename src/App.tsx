@@ -20,9 +20,9 @@ import { ImportedPlanNotice } from './components/clinical/ImportedPlanNotice';
 import { ReceivePlanSheet } from './components/clinical/ReceivePlan';
 import type { ReceivedPlan } from './services/clinicalTransfer';
 import { SharedImageSheet } from './components/dashboard/SharedImageSheet';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils } from 'lucide-react';
+import { Barcode, Camera, Check, ChevronLeft, ChevronRight, Loader2, Pill, Plus, ScanLine, Utensils, UtensilsCrossed } from 'lucide-react';
 import { UpdateBanner } from './components/layout/UpdateBanner';
 import { AutoBackupNotice } from './components/layout/AutoBackupNotice';
 import { DayLogBar } from './components/dashboard/DayLogBar';
@@ -108,6 +108,14 @@ export default function App() {
   // Contenido compartido desde otra app (Web Share Target).
   const [sharedInput, setSharedInput] = useState<{ text?: string; photo?: File | null } | null>(null);
   const [sharedImage, setSharedImage] = useState<File | null>(null);
+  const plateInput = useRef<HTMLInputElement>(null);
+  /** Foto de un plato: se abre "Agregar" de la comida de esta hora y la IA reconoce cada alimento. */
+  const openPlatePhoto = (file: File) => {
+    setTab('diario');
+    setDate(toDateKey());
+    setSharedInput({ photo: file });
+    setAddStage(stageForHour());
+  };
   const [sharedLabel, setSharedLabel] = useState<File | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -479,9 +487,25 @@ export default function App() {
               <ScanLine size={40} />
             </span>
             <p className="text-sm text-creamMuted">
-              Sacale una foto a la tabla nutricional o escaneá el código de barras del paquete: los valores se cargan solos en el formulario.
+              Sacale una foto a tu plato y la IA reconoce cada alimento con sus gramos. Para un paquete, foto de la tabla nutricional o el código de barras.
             </p>
-            <button type="button" className="btn-primary min-h-[56px] w-full text-base" onClick={() => setScanner('foto')}>
+            <button type="button" className="btn-primary min-h-[56px] w-full text-base" onClick={() => plateInput.current?.click()} data-testid="scan-plate">
+              <UtensilsCrossed size={22} /> Foto del plato de comida
+            </button>
+            {/* Sin "capture": el celular ofrece cámara o galería. */}
+            <input
+              ref={plateInput}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-label="Foto del plato"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) openPlatePhoto(f);
+              }}
+            />
+            <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setScanner('foto')}>
               <Camera size={22} /> Foto de la etiqueta
             </button>
             <button type="button" className="btn-secondary min-h-[56px] w-full text-base" onClick={() => setScanner('barcode')}>
@@ -556,8 +580,7 @@ export default function App() {
         onClose={() => setSharedImage(null)}
         onPlate={(file) => {
           setSharedImage(null);
-          setSharedInput({ photo: file });
-          setAddStage(stageForHour());
+          openPlatePhoto(file);
         }}
         onLabel={(file) => {
           setSharedImage(null);
@@ -586,6 +609,15 @@ export default function App() {
           setSharedLabel(null);
           setFoodForm({ draft, notice });
         }}
+        onPlate={
+          clinical
+            ? undefined
+            : (file) => {
+                setScanner(null);
+                setSharedLabel(null);
+                openPlatePhoto(file);
+              }
+        }
       />
       <AssistantSheet
         open={assistantOpen}

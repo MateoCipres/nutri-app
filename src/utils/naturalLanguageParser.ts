@@ -1,4 +1,4 @@
-import type { FoodItem } from '../types/nutrition';
+import type { FoodDraft, FoodItem } from '../types/nutrition';
 import { normalizeText, scoreFoodMatch, searchFoods } from './foodSearch';
 
 /**
@@ -287,4 +287,27 @@ export function itemsFromAi(json: unknown, foods: FoodItem[]): ExpressItem[] {
         source: 'ia' as const,
       };
     });
+}
+
+/** Los ítems de la foto de un plato sumados en un solo alimento (para "⚠️ No reconocido"): base = gramos del plato. */
+export function plateToDraft(items: ExpressItem[], fallbackName: string): FoodDraft | null {
+  const it = items.filter((x) => x.calories > 0 || x.protein > 0 || x.carbs > 0 || x.fat > 0);
+  if (!it.length) return null;
+  const sum = (k: 'calories' | 'protein' | 'carbs' | 'fat' | 'fiber') => it.reduce((a, x) => a + (x[k] ?? 0), 0);
+  const grams = it.reduce((a, x) => a + (x.grams > 0 ? x.grams : 0), 0);
+  const names = it.map((x) => x.food?.name ?? x.foodText);
+  const name = names.length <= 4 ? names.join(', ') : fallbackName;
+  const fiber = sum('fiber');
+  return {
+    name: name.charAt(0).toUpperCase() + name.slice(1),
+    unitType: 'g',
+    baseAmount: grams > 0 ? grams : 100,
+    calories: Math.round(sum('calories')),
+    protein: r1(sum('protein')),
+    carbs: r1(sum('carbs')),
+    fat: r1(sum('fat')),
+    ...(fiber > 0 ? { fiber: r1(fiber) } : {}),
+    portions: [],
+    source: 'ocr',
+  };
 }
