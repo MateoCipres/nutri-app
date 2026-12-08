@@ -210,6 +210,10 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   }
 
   const stageLabel = MEAL_STAGES.find((s) => s.id === stageSel)?.label ?? '';
+  const pickStage = (next: MealStage) => {
+    setStageSel(next);
+    if (!timeTouched) setTime(defaultTimeForStage(next));
+  };
   const multipliers = recipe ? RECIPE_MULTIPLIERS : FOOD_MULTIPLIERS;
 
   const multiplierPicker = (
@@ -281,8 +285,24 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
               </button>
             ))}
           </div>
+          {(kind === 'express' || kind === 'ojo') && (
+            <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label="¿A qué comida va?">
+              {MEAL_STAGES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={stageSel === s.id}
+                  onClick={() => pickStage(s.id)}
+                  className={`min-h-[48px] rounded-lg border px-0.5 text-[12px] font-bold leading-tight ${stageSel === s.id ? 'border-golden bg-golden/20 text-cream' : 'border-line text-creamMuted'}`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
           {kind === 'express' && (
-            <ExpressAddPanel key={expressText ?? 'express'} foods={foods} recipes={recipes} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={expressText ?? shared?.text} autoAnalyze={expressText != null} initialPhoto={shared?.photo ?? null} />
+            <ExpressAddPanel onStageChange={pickStage} key={expressText ?? 'express'} foods={foods} recipes={recipes} date={date} stage={stageSel} stageLabel={stageLabel} time={time} apiKey={apiKey} onDone={onClose} initialText={expressText ?? shared?.text} autoAnalyze={expressText != null} initialPhoto={shared?.photo ?? null} />
           )}
           {kind === 'ojo' && <VisualPortionsPanel date={date} stage={stageSel} stageLabel={stageLabel} time={time} onDone={onClose} />}
           {(kind === 'food' || kind === 'recipe') && (
@@ -521,11 +541,7 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="field-label">Comida</span>
-              <select className="field" value={stageSel} onChange={(e) => {
-                  const next = e.target.value as MealStage;
-                  setStageSel(next);
-                  if (!timeTouched) setTime(defaultTimeForStage(next));
-                }}>
+              <select className="field" value={stageSel} onChange={(e) => pickStage(e.target.value as MealStage)}>
                 {MEAL_STAGES.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.label}

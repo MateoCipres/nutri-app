@@ -101,6 +101,46 @@ for (const vp of [
       await expectPlateRecognized(page);
     });
 
+    test('la foto de las 12 cargada a la tarde: se elige Almuerzo con un toque o escribiendo "agregalo a almuerzo"', async ({ page }) => {
+      await start(page);
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), bar.getByRole('button', { name: 'Foto del plato' }).click()]);
+      await chooser.setFiles({ name: 'plato.jpg', mimeType: 'image/png', buffer: PNG });
+      const sheet = page.getByRole('dialog', { name: /^Agregar a / });
+      await expect(sheet.getByRole('checkbox', { name: 'Incluir Palta' })).toBeChecked();
+      const meals = sheet.getByRole('radiogroup', { name: '¿A qué comida va?' });
+      for (const n of ['Desayuno', 'Almuerzo', 'Merienda', 'Cena', 'Snacks']) {
+        const b = (await meals.getByRole('radio', { name: n }).boundingBox())!;
+        expect(b.height).toBeGreaterThanOrEqual(44);
+        expect(b.x + b.width).toBeLessThanOrEqual(vp.width);
+      }
+      // Escrito: no se busca como alimento y no se pierde lo de la foto.
+      await sheet.getByRole('textbox', { name: 'Describí lo que comiste' }).fill('agregalo a almuerzo');
+      await sheet.getByRole('button', { name: 'Analizar' }).click();
+      await expect(page.getByRole('dialog', { name: 'Agregar a Almuerzo' })).toBeVisible();
+      await expect(meals.getByRole('radio', { name: 'Almuerzo' })).toHaveAttribute('aria-checked', 'true');
+      await expect(sheet.getByText(/no encontrado/)).toHaveCount(0);
+      await expect(sheet.getByRole('checkbox', { name: 'Incluir Palta' })).toBeChecked();
+      // Con un toque también (y se puede volver).
+      await meals.getByRole('radio', { name: 'Cena' }).click();
+      await expect(page.getByRole('dialog', { name: 'Agregar a Cena' })).toBeVisible();
+      await meals.getByRole('radio', { name: 'Almuerzo' }).click();
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/comida-${vp.width}.png` });
+      await sheet.getByRole('button', { name: /^Agregar todo a Almuerzo/ }).click();
+      await expect(sheet).toHaveCount(0);
+      const stages = await page.evaluate(
+        () =>
+          new Promise<string[]>((res) => {
+            const r = indexedDB.open('nutri-app');
+            r.onsuccess = () => {
+              const g = r.result.transaction('entries').objectStore('entries').getAll();
+              g.onsuccess = () => res((g.result as { stage: string; time: string }[]).map((e) => `${e.stage} ${e.time}`));
+            };
+          }),
+      );
+      expect(stages).toEqual(Array(4).fill('almuerzo 12:00'));
+    });
+
     test('pestaña Foto: "Foto del plato de comida" va primero y reconoce cada alimento', async ({ page }) => {
       await start(page);
       await page.getByRole('button', { name: 'Foto', exact: true }).click();

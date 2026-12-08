@@ -5,7 +5,8 @@ import { askGeminiJson, askGeminiTextJson, compressImageToBase64 } from '../../s
 import { EXPRESS_PROMPT, itemsFromAi, macrosFor, PLATE_PROMPT, type ExpressItem } from '../../utils/naturalLanguageParser';
 import { resolveMealText, type ResolvedItem } from '../../utils/mealResolver';
 import { ensureFoodId } from '../../services/catalogSearch';
-import type { FoodItem, MealEntry, MealStage, RecipeIngredient, SavedRecipe } from '../../types/nutrition';
+import { MEAL_STAGES, type FoodItem, type MealEntry, type MealStage, type RecipeIngredient, type SavedRecipe } from '../../types/nutrition';
+import { mealStageCommand } from '../../utils/mealStageCommand';
 
 interface Row extends Omit<ExpressItem, 'source'> {
   source: ExpressItem['source'] | ResolvedItem['source'];
@@ -35,6 +36,8 @@ interface ExpressAddPanelProps {
   autoAnalyze?: boolean;
   /** Foto compartida desde otra app: se analiza apenas se abre. */
   initialPhoto?: File | null;
+  /** "agregalo al almuerzo": cambia la comida a la que va (sin buscarlo como alimento). */
+  onStageChange?: (stage: MealStage) => void;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -77,7 +80,7 @@ function toRows(items: ExpressItem[]): Row[] {
 }
 
 /** Carga Express: una frase → varios alimentos. Con API Key usa Gemini; sin ella, el parser local con tu base. */
-export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto, autoAnalyze = false }: ExpressAddPanelProps) {
+export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto, autoAnalyze = false, onStageChange }: ExpressAddPanelProps) {
   const [text, setText] = useState(initialText ?? '');
   const photoInput = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -86,8 +89,19 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
   const [saving, setSaving] = useState(false);
 
   async function analyze() {
-    const t = text.trim();
+    let t = text.trim();
     if (!t) return;
+    const cmd = onStageChange ? mealStageCommand(t) : null;
+    if (cmd) {
+      onStageChange?.(cmd.stage);
+      const label = MEAL_STAGES.find((x) => x.id === cmd.stage)?.label ?? cmd.stage;
+      if (!cmd.rest) {
+        setText('');
+        setNotice(rows?.length ? `Listo: va a ${label}.` : `Listo: va a ${label}. Ahora contá qué comiste o sacá la foto.`);
+        return;
+      }
+      t = cmd.rest;
+    }
     setBusy(true);
     setNotice(null);
     try {
