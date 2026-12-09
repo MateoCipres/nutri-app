@@ -42,6 +42,15 @@ interface ExpressAddPanelProps {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
+/** Cantidad de platos de la foto: la mitad, uno, uno y medio, repetí, tres. */
+const PLATE_COUNTS: [number, string, string][] = [
+  [0.5, '½', 'Medio plato'],
+  [1, '1', '1 plato'],
+  [1.5, '1½', '1 plato y medio'],
+  [2, '2', '2 platos'],
+  [3, '3', '3 platos'],
+];
+
 /** Ítems del resolvedor offline (tu base + catálogo mundial + combos + platos compuestos) → filas editables. */
 function fromResolved(items: ResolvedItem[]): Row[] {
   return items.map((it, i) => ({
@@ -89,6 +98,8 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
   const [saving, setSaving] = useState(false);
   // La última foto que no se pudo analizar (Gemini saturado / sin red): se reintenta sin volver a sacarla.
   const [failedPhoto, setFailedPhoto] = useState<File | null>(null);
+  // Foto de un plato: "¿Cuántos platos comiste?" multiplica todo (repetir el plato, o comer la mitad).
+  const [plates, setPlates] = useState<number | null>(null);
 
   async function analyze() {
     let t = text.trim();
@@ -112,6 +123,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
           const items = itemsFromAi(await askGeminiTextJson(EXPRESS_PROMPT(t), apiKey), foods);
           if (items.length) {
             setRows(toRows(items));
+            setPlates(null);
             return;
           }
         } catch (err) {
@@ -120,6 +132,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       }
       const items = resolveMealText(t, { foods, recipes });
       setRows(fromResolved(items));
+      setPlates(null);
       if (!items.length) setNotice('No encontré alimentos en el texto.');
     } finally {
       setBusy(false);
@@ -152,7 +165,10 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       });
       const items = itemsFromAi(json, foods);
       setNotice(null);
-      setRows(toRows(items));
+      const photoRows = toRows(items);
+      perPlate.current = new Map(photoRows.map((r) => [r.key, r.grams]));
+      setRows(photoRows);
+      setPlates(items.length ? 1 : null);
       if (!items.length) setNotice('No reconocí comida en la foto. Probá con otra toma, desde arriba y con buena luz.');
     } catch (err) {
       const msg = (err as Error).message;
@@ -176,10 +192,22 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPhoto]);
 
+  // Gramos de cada alimento para UN plato: así ½ → 1 → 2 → 1 vuelve exacto (sin redondeos acumulados).
+  const perPlate = useRef(new Map<string, number>());
   function setGrams(key: string, grams: number) {
-    setRows((rs) =>
-      (rs ?? []).map((r) => {
-        if (r.key !== key) return r;
+    if (plates != null) perPlate.current.set(key, grams / plates);
+    setRows((rs) => (rs ?? []).map((r) => (r.key === key ? withGrams(r, grams) : r)));
+  }
+
+  /** Cambia la cantidad de platos: cada alimento se multiplica (respeta los gramos que hayas corregido a mano). */
+  function pickPlates(next: number) {
+    const prev = plates ?? 1;
+    if (next === prev) return;
+    setPlates(next);
+    setRows((rs) => (rs ?? []).map((r) => withGrams(r, (perPlate.current.get(r.key) ?? r.grams / prev) * next)));
+  }
+
+  function withGrams(r: Row, grams: number): Row {
         const g = Math.max(0, Math.round(grams));
         const pg = r.perGram;
         const m = r.food
@@ -187,9 +215,8 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
           : pg
             ? { calories: Math.round(pg.calories * g), protein: r1(pg.protein * g), carbs: r1(pg.carbs * g), fat: r1(pg.fat * g), ...(pg.fiber != null ? { fiber: r1(pg.fiber * g) } : {}) }
             : null;
-        return { ...r, grams: g, ...(m ?? {}) };
-      }),
-    );
+        // "1 unidad (150 g)" → "1 unidad (300 g)": la etiqueta que se guarda dice los gramos reales.
+        return { ...r, grams: g, portionLabel: r.portionLabel.replace(/\(\d+(?:[.,]\d+)? ?(g|ml)\)/, `(${g} $1)`), ...(m ?? {}) };
   }
 
   const chosen = (rows ?? []).filter((r) => r.checked && r.grams > 0 && (r.food || r.source === 'ia' || r.ingredients));
@@ -292,6 +319,27 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
 
       {rows && rows.length > 0 && (
         <>
+          {plates != null && (
+            <div>
+              <p className="field-label" id="plates-label">¿Cuántos platos comiste?</p>
+              <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-labelledby="plates-label">
+                {PLATE_COUNTS.map(([n, label, spoken]) => (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={plates === n}
+                    aria-label={spoken}
+                    onClick={() => pickPlates(n)}
+                    className={`min-h-[48px] rounded-lg border text-base font-bold ${plates === n ? 'border-golden bg-golden/20 text-cream' : 'border-line text-creamMuted'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {plates !== 1 && <p className="mt-1 text-xs text-creamMuted">Gramos de cada alimento × {String(plates).replace('.', ',')}.</p>}
+            </div>
+          )}
           <ul className="space-y-2">
             {rows.map((r) => {
               const usable = !!r.food || r.source === 'ia' || !!r.ingredients;

@@ -110,7 +110,7 @@ for (const vp of [
       await expect(sheet.getByRole('checkbox', { name: 'Incluir Palta' })).toBeChecked();
       const meals = sheet.getByRole('radiogroup', { name: '¿A qué comida va?' });
       for (const n of ['Desayuno', 'Almuerzo', 'Merienda', 'Cena', 'Snacks']) {
-        const b = (await meals.getByRole('radio', { name: n }).boundingBox())!;
+        const b = (await meals.getByRole('radio', { name: n, exact: true }).boundingBox())!;
         expect(b.height).toBeGreaterThanOrEqual(44);
         expect(b.x + b.width).toBeLessThanOrEqual(vp.width);
       }
@@ -165,6 +165,51 @@ for (const vp of [
       await expect(sheet.getByRole('checkbox', { name: 'Incluir Palta' })).toBeChecked({ timeout: 15000 });
       await expect(retry).toHaveCount(0);
       await expect(sheet.getByText(/saturado/)).toHaveCount(0);
+    });
+
+    test('"¿Cuántos platos comiste?": repetir el plato duplica cada alimento (y se guarda así)', async ({ page }) => {
+      await start(page);
+      const bar = page.getByRole('region', { name: 'Contame tu día' });
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), bar.getByRole('button', { name: 'Foto del plato' }).click()]);
+      await chooser.setFiles({ name: 'plato.jpg', mimeType: 'image/png', buffer: PNG });
+      const sheet = page.getByRole('dialog', { name: /^Agregar a / });
+      const plates = sheet.getByRole('radiogroup', { name: '¿Cuántos platos comiste?' });
+      await expect(plates.getByRole('radio', { name: '1 plato', exact: true })).toHaveAttribute('aria-checked', 'true');
+      for (const n of ['Medio plato', '1 plato', '1 plato y medio', '2 platos', '3 platos']) {
+        const b = (await plates.getByRole('radio', { name: n, exact: true }).boundingBox())!;
+        expect(b.height).toBeGreaterThanOrEqual(44);
+        expect(b.x + b.width).toBeLessThanOrEqual(vp.width);
+      }
+      const grams = (n: string) => sheet.getByRole('textbox', { name: `Gramos de ${n}` });
+      const names = ['Milanesa de pollo (al horno)', 'Puré de papas', 'Tomate redondo / perita', 'Palta'];
+      const read = async () => Promise.all(names.map((n) => grams(n).inputValue()));
+      const kcal1 = Number(/\((\d+) kcal\)/.exec((await sheet.getByRole('button', { name: /^Agregar todo a / }).textContent())!)![1]);
+      await plates.getByRole('radio', { name: '2 platos' }).click();
+      expect(await read()).toEqual(['300', '400', '240', '120']);
+      await expect(sheet.getByText('Gramos de cada alimento × 2.')).toBeVisible();
+      // La mitad y de vuelta: sin redondeos acumulados.
+      await plates.getByRole('radio', { name: 'Medio plato' }).click();
+      expect(await read()).toEqual(['75', '100', '60', '30']);
+      await plates.getByRole('radio', { name: '2 platos' }).click();
+      expect(await read()).toEqual(['300', '400', '240', '120']);
+      const kcal2 = Number(/\((\d+) kcal\)/.exec((await sheet.getByRole('button', { name: /^Agregar todo a / }).textContent())!)![1]);
+      expect(Math.abs(kcal2 - 2 * kcal1)).toBeLessThanOrEqual(2);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/platos-${vp.width}.png` });
+      await sheet.getByRole('button', { name: /^Agregar todo a / }).click();
+      await expect(sheet).toHaveCount(0);
+      const saved = await page.evaluate(
+        () =>
+          new Promise<string[]>((res) => {
+            const r = indexedDB.open('nutri-app');
+            r.onsuccess = () => {
+              const g = r.result.transaction('entries').objectStore('entries').getAll();
+              g.onsuccess = () => res((g.result as { foodName: string; totalGramsOrMl: number; portionLabel: string }[]).map((e) => `${e.foodName}: ${e.totalGramsOrMl} · ${e.portionLabel}`).sort());
+            };
+          }),
+      );
+      expect(saved.map((x) => x.split(' · ')[0])).toEqual(['Milanesa de pollo (al horno): 300', 'Palta: 120', 'Puré de papas: 400', 'Tomate redondo / perita: 240']);
+      // La etiqueta que queda guardada dice los gramos reales, no los de un plato.
+      for (const x of saved) expect(x).not.toMatch(/\((150|200|60) g\)/);
     });
 
     test('pestaña Foto: "Foto del plato de comida" va primero y reconoce cada alimento', async ({ page }) => {
