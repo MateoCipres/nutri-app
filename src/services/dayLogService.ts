@@ -78,7 +78,7 @@ export async function saveDayLog(p: DayLogParse, opt: SaveDayLogOptions): Promis
     const entries: MealEntry[] = [];
     const clinicalLiquids: { label: string; ml: number }[] = [];
     for (const meal of p.meals) {
-      const time = defaultTimeForStage(meal.stage);
+      const time = meal.time && /^\d{2}:\d{2}$/.test(meal.time) ? meal.time : defaultTimeForStage(meal.stage);
       for (const it of meal.items) {
         if (it.grams <= 0 && !it.ingredients) continue;
         const base = {

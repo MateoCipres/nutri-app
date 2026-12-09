@@ -189,11 +189,41 @@ function wholeDishFood(m: SemanticMeal, pool: FoodPool): { food: FoodItem; from:
   return null;
 }
 
+const COMBO_FILLER = new Set(['mi', 'mis', 'de', 'del', 'con', 'la', 'el', 'los', 'las', 'y', 'en', 'al']);
+
+/**
+ * ¿La persona nombró la combinada? Su título completo, o alguna palabra propia de él ("batido" de "Batido",
+ * "hamburguesa" de "Mi hamburguesa"). Que coincidan los ingredientes no alcanza: "en una taza nestum, avena y leche"
+ * no es "Batido" (09/12).
+ */
+export function comboNamed(name: string, text: string): boolean {
+  const t = ` ${normalizeText(text)} `;
+  const words = normalizeText(name).split(' ').filter((w) => w.length >= 4 && !COMBO_FILLER.has(w));
+  if (t.includes(` ${normalizeText(name)} `)) return true;
+  return words.some((w) => new RegExp(`\\b${w.replace(/[^a-z0-9]/g, '')}(s|es)?\\b`).test(t));
+}
+
+/** "Nestum, avena, granola, leche y miel": nombre de una comida suelta armada con lo que dijo. */
+function listName(parts: string[]): string {
+  const ps = parts.map((x) => x.trim()).filter(Boolean);
+  if (ps.length <= 1) return cap(ps[0] ?? 'Comida');
+  return cap(`${ps.slice(0, -1).join(', ')} y ${ps[ps.length - 1]}`.toLowerCase());
+}
+
 /** Un plato tal como lo entendió la IA: base × cantidad + todos sus componentes, en UN solo ítem. */
-function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
+function groundMeal(meal: SemanticMeal, pool: FoodPool, text = ''): ResolvedItem[] {
+  let m = meal;
+  // 1) Combo guardado: sus componentes son cambios ("con leche descremada"). Sólo si la persona lo nombró.
+  let combo = findSavedMeal(m.baseFoodQuery, pool.recipes);
+  if (combo && text.trim() && !comboNamed(combo.recipe.name, text)) {
+    const comboName = combo.recipe.name;
+    combo = null;
+    if (m.components.length) {
+      const own = normalizeText(m.displayName).includes(normalizeText(comboName));
+      m = { ...m, baseFoodQuery: '', displayName: own || !m.displayName ? listName(m.components.map((c) => c.query)) : m.displayName };
+    }
+  }
   const display = cap(m.displayName || m.baseFoodQuery);
-  // 1) Combo guardado: sus componentes son cambios ("con leche descremada").
-  const combo = findSavedMeal(m.baseFoodQuery, pool.recipes);
   if (combo) {
     // Lo que dijo de la combinada ("con leche entera 250 ml, un scoop y un cuarto de Nestum") reemplaza a lo que tenía,
     // con los gramos dichos; lo que no se reconoce se aplica como antes ("sin banana", "doble scoop").
@@ -224,10 +254,12 @@ function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
     const g = baseGrams(m, whole.food);
     return [itemFor(display, whole.food, g.grams, g.label, whole.from)];
   }
-  const base = groundFood(m.baseFoodQuery, m.baseCategory, pool);
+  // Sin base (una comida suelta de varios alimentos, sin combinada): sólo sus componentes.
+  const noBase = !m.baseFoodQuery.trim() && m.components.length > 0;
+  const base = noBase ? null : groundFood(m.baseFoodQuery, m.baseCategory, pool);
   // Plato cuya base no se reconoce: UN solo "⚠️ No reconocido" con la frase entera (y su cantidad). Nunca un plato
   // armado con los componentes y, aparte, el mismo plato como ⚠️.
-  if (!base && m.components.length) return [unknownItem(m.quantity !== 1 ? `${fmt(m.quantity)} ${display.toLowerCase()}` : display)];
+  if (!base && !noBase && m.components.length) return [unknownItem(m.quantity !== 1 ? `${fmt(m.quantity)} ${display.toLowerCase()}` : display)];
   // 3) Alimento solo.
   if (!m.components.length) {
     if (!base) return [unknownItem(display)];
@@ -246,7 +278,7 @@ function groundMeal(m: SemanticMeal, pool: FoodPool): ResolvedItem[] {
     ings.push(ingredientFrom(base.food, g.grams, g.label));
     parts.push({ food: base.food, grams: g.grams });
     if (base.approx) approx.push(m.baseFoodQuery);
-  } else unknown.push(unknownItem(`${cap(m.baseFoodQuery)} (de ${display})`));
+  } else if (!noBase) unknown.push(unknownItem(`${cap(m.baseFoodQuery)} (de ${display})`));
   for (const c of m.components as SemanticComponent[]) {
     const hit = groundFood(c.query, c.category, pool);
     if (!hit) {
@@ -328,7 +360,7 @@ function groundSemanticRaw(sp: SemanticParse, ctx: DayLogContext, _text = ''): D
 
   for (const m of sp.meals) {
     if (!(m.quantity > 0)) continue;
-    const items = groundMeal(m, pool);
+    const items = groundMeal(m, pool, _text);
     // "Guardala como combinada X": se ofrece sobre la comida reconocida (no sobre lo "No reconocido").
     const target = m.saveAsComboName ? items.find((x) => x.food || x.ingredients) : undefined;
     for (const it of items) push(m.slot, it === target ? { ...it, saveAsComboName: m.saveAsComboName!, saveAsCombo: true } : it);

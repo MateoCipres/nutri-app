@@ -21,6 +21,10 @@ export interface ParsedMeal {
   /** "Colación" se guarda como Snack pero se muestra con su nombre. */
   stageLabel: string;
   items: ResolvedItem[];
+  /** Hora elegida en la revisión ("HH:mm"); sin ella, la de siempre de esa comida. */
+  time?: string;
+  /** La hora la puso la persona: al cambiar de comida no se pisa. */
+  timeTouched?: boolean;
 }
 
 export interface ParsedLiquid {
