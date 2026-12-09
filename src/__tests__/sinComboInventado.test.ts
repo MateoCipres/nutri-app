@@ -58,6 +58,13 @@ describe('combinada sólo si se nombra (09/12: "no me hice un batido, era en una
     expect(ings.reduce((a, x) => a + x.totalGramsOrMl, 0)).toBe(93);
   });
 
+  it('Gemini lo llama "Batido casero" con base avena: el nombre sale de lo que dijo, no de su combinada', () => {
+    const sp = gemini('Batido casero');
+    (sp.meals[0] as { baseFoodQuery: string }).baseFoodQuery = 'avena';
+    const items = groundSemanticParse(sp, ctx, TAZA).meals.flatMap((m) => m.items);
+    expect(items.map((i) => i.name)).toEqual(['Avena, leche, nestum y miel']);
+  });
+
   it('si dice "batido", sí es su Batido', () => {
     const p = groundSemanticParse(gemini('Batido'), ctx, `me tomé el batido: ${TAZA}`);
     expect(p.meals.flatMap((m) => m.items).map((i) => i.name)).toEqual(['Batido']);
