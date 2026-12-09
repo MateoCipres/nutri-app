@@ -10,7 +10,7 @@ import { aiEstimateAllowed, estimatePhrase, requestFoodEstimate } from '../../se
 import { useOnline } from '../../hooks/useOnline';
 import { BottomSheet } from '../layout/MobileShell';
 import { db } from '../../db/database';
-import { shiftDateKey } from '../../utils/helpers';
+import { defaultTimeForStage, shiftDateKey } from '../../utils/helpers';
 import { urgentHealthReply } from '../../services/localAssistantEngine';
 import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
 import { isEmptyParse, type DayLogParse } from '../../utils/fullDayParser';
@@ -25,7 +25,7 @@ import { macrosFor } from '../../utils/naturalLanguageParser';
 import { useSpeechInput } from '../../hooks/useSpeech';
 import { canRecordAudio, mmss, pauseAudioRecording, useAudioRecorder, type RecordedAudio } from '../../hooks/useAudioRecorder';
 import { fallbackLabel } from '../layout/EnginePill';
-import { MEAL_STAGES, type FoodDraft, type FoodItem, type SavedRecipe } from '../../types/nutrition';
+import { MEAL_STAGES, type FoodDraft, type FoodItem, type MealStage, type SavedRecipe } from '../../types/nutrition';
 import type { ResolvedItem } from '../../utils/mealResolver';
 
 interface DayLogBarProps {
@@ -562,8 +562,42 @@ export function DayLogPreviewSheet({
         {p.meals.length > 0 && (
           <Section title={`🍽️ Comidas · ${totalKcal.toLocaleString('es-AR')} kcal`}>
             {p.meals.map((m, mi) => (
-              <div key={`${m.stage}-${m.stageLabel}`} className="space-y-1.5">
-                <p className="text-sm font-semibold text-creamMuted">{m.stageLabel}</p>
+              <div key={`meal-${mi}`} className="space-y-1.5">
+                {/* A qué comida va y a qué hora: se elige acá (no sólo por la hora en que se escribe). */}
+                <div className="grid grid-cols-[1fr_auto] gap-2" data-testid="meal-when">
+                  <label className="block min-w-0">
+                    <span className="sr-only">Comida</span>
+                    <select
+                      className="field min-h-[48px] py-1.5 text-base font-semibold"
+                      aria-label={`Comida (${m.stageLabel})`}
+                      value={m.stage}
+                      onChange={(e) => {
+                        const next = e.target.value as MealStage;
+                        const label = MEAL_STAGES.find((x) => x.id === next)?.label ?? next;
+                        setP((cur) => (cur ? { ...cur, meals: cur.meals.map((x, xi) => (xi === mi ? { ...x, stage: next, stageLabel: label, time: x.timeTouched ? x.time : undefined } : x)) } : cur));
+                      }}
+                    >
+                      {MEAL_STAGES.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="sr-only">Hora</span>
+                    <input
+                      type="time"
+                      className="field min-h-[48px] w-[7.5rem] py-1.5 text-base"
+                      aria-label={`Hora (${m.stageLabel})`}
+                      value={m.time ?? defaultTimeForStage(m.stage)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setP((cur) => (cur ? { ...cur, meals: cur.meals.map((x, xi) => (xi === mi ? { ...x, time: v || undefined, timeTouched: !!v } : x)) } : cur));
+                      }}
+                    />
+                  </label>
+                </div>
                 {m.items.map((it, ii) =>
                   !it.food && !it.ingredients ? (
                     <UnknownRow

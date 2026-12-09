@@ -274,7 +274,7 @@ export function systemPrompt(mode: ParseMode): string {
 ${mode === 'prescribed' ? PRESCRIBED_RULES : 'Modo estándar (control de comidas y entrenamiento).'}
 
 LO PROPIO DE LA PERSONA PRIMERO (lo más importante):
-0. Te paso sus alimentos propios ("userFoods": cargados a mano, escaneados de una etiqueta o usados hace poco) y sus comidas combinadas ("savedCombos"), con nombre exacto y macros. ANTES de pensar en un alimento genérico, fijate si lo que dice es uno de ésos, aunque lo diga incompleto, en otro orden, con palabras de más o mal transcripto por el dictado ("el yogur de frutilla con proteína que guardé ayer", "el yogur frutilla proteína", "mi batido", "la Ilolay más proteína"). Si lo es, usá su nombre EXACTO como baseFoodQuery (y en displayName), con la cantidad dicha, y sin components que ya estén en el producto.
+0. Te paso sus alimentos propios ("userFoods": cargados a mano, escaneados de una etiqueta o usados hace poco) y sus comidas combinadas ("savedCombos"), con nombre exacto y macros. ANTES de pensar en un alimento genérico, fijate si lo que dice es uno de ésos, aunque lo diga incompleto, en otro orden, con palabras de más o mal transcripto por el dictado ("el yogur de frutilla con proteína que guardé ayer", "el yogur frutilla proteína", "mi batido", "la Ilolay más proteína"). Si lo es, usá su nombre EXACTO como baseFoodQuery (y en displayName), con la cantidad dicha, y sin components que ya estén en el producto. Una combinada (savedCombos) va SÓLO si la nombra ("mi batido", "el batido", "el desayuno de siempre"): que coincidan los ingredientes NO alcanza ("en una taza: nestum, avena, granola, leche y miel" no es su "Batido" si no dice batido); ahí es una comida suelta con esos components.
    - Un producto de marca con "+ proteína", "con proteína", "alto en proteína", "light", "zero", "sin azúcar", "de frutilla" es UN solo alimento: NUNCA lo partas en el genérico + un scoop de proteína (ni + azúcar, ni + fruta) aparte. "Yogur de frutilla con proteína" es un yogur, no yogur + whey.
    - Si no coincide con nada propio, seguí con las reglas de abajo (alimento genérico).
 
@@ -327,7 +327,7 @@ export function userPrompt(b: ParseLogBody): string {
   const combos = (b.savedCombos ?? []).map((c) => `- ${c.name} · ${c.kcal} kcal, P ${c.protein} g, C ${c.carbs} g, G ${c.fat} g · ${c.grams} g en total`);
   const ctx = [
     `Hora local: ${b.localTime ?? 'desconocida'}`,
-    `Combos guardados (si nombra uno, usá ese nombre exacto como baseFoodQuery): ${JSON.stringify(b.savedMeals)}`,
+    `Combos guardados (SÓLO si nombra uno, usá ese nombre exacto como baseFoodQuery; si no lo nombra, aunque los ingredientes se parezcan, no): ${JSON.stringify(b.savedMeals)}`,
     ...(combos.length ? [`savedCombos (Mis Combinadas, con sus totales):\n${combos.join('\n')}`] : []),
     ...(foods.length ? [`userFoods (sus alimentos propios: coincidí con éstos PRIMERO, con su nombre exacto):\n${foods.join('\n')}`] : []),
     `Medicación cargada: ${JSON.stringify(b.medications)}`,

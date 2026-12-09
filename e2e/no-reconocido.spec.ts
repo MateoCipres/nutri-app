@@ -337,7 +337,7 @@ for (const vp of VIEWPORTS) {
       await expect(sheet.getByText(/No reconocido/)).toHaveCount(0);
       const qty = sheet.getByRole('textbox', { name: 'Cantidad de Torta bombón' });
       await expect(qty).toHaveValue('100');
-      await expect(sheet.getByText('Merienda')).toBeVisible();
+      await expect(sheet.getByRole('combobox', { name: /^Comida/ })).toHaveValue('merienda');
       await expect(sheet.getByTestId('created-food')).toContainText('📷 de la foto');
       await expect(sheet.getByTestId('created-food').getByRole('checkbox')).toBeChecked();
       await qty.fill('120');
