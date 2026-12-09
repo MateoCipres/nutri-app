@@ -205,7 +205,8 @@ export function comboNamed(name: string, text: string): boolean {
 
 /** "Nestum, avena, granola, leche y miel": nombre de una comida suelta armada con lo que dijo. */
 function listName(parts: string[]): string {
-  const ps = parts.map((x) => x.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const ps = parts.map((x) => x.trim()).filter((x) => x && !seen.has(normalizeText(x)) && seen.add(normalizeText(x)));
   if (ps.length <= 1) return cap(ps[0] ?? 'Comida');
   return cap(`${ps.slice(0, -1).join(', ')} y ${ps[ps.length - 1]}`.toLowerCase());
 }
@@ -222,6 +223,11 @@ function groundMeal(meal: SemanticMeal, pool: FoodPool, text = ''): ResolvedItem
       const own = normalizeText(m.displayName).includes(normalizeText(comboName));
       m = { ...m, baseFoodQuery: '', displayName: own || !m.displayName ? listName(m.components.map((c) => c.query)) : m.displayName };
     }
+  }
+  // "Batido casero" para una taza de nestum y avena: si el nombre usa una combinada tuya que no nombraste, el nombre
+  // sale de lo que dijiste ("Nestum, avena, granola, leche y miel").
+  if (!combo && text.trim() && m.components.length && (pool.recipes ?? []).some((r) => comboNamed(r.name, m.displayName) && !comboNamed(r.name, text))) {
+    m = { ...m, displayName: listName([m.baseFoodQuery, ...m.components.map((c) => c.query)]) };
   }
   const display = cap(m.displayName || m.baseFoodQuery);
   if (combo) {
