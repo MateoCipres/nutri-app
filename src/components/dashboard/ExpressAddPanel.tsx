@@ -5,6 +5,9 @@ import { askGeminiJson, askGeminiTextJson, compressImageToBase64 } from '../../s
 import { EXPRESS_PROMPT, itemsFromAi, macrosFor, PLATE_PROMPT, type ExpressItem } from '../../utils/naturalLanguageParser';
 import { resolveMealText, type ResolvedItem } from '../../utils/mealResolver';
 import { ensureFoodId } from '../../services/catalogSearch';
+import { useSupplementFoods } from '../../hooks/useSupplementFoods';
+import { matchSupplementFood, supplementGrams } from '../../services/supplementFoods';
+import { markSupplementsFromEntries } from '../../services/supplementIntake';
 import { MEAL_STAGES, type FoodItem, type MealEntry, type MealStage, type RecipeIngredient, type SavedRecipe } from '../../types/nutrition';
 import { mealStageCommand } from '../../utils/mealStageCommand';
 
@@ -91,6 +94,15 @@ function toRows(items: ExpressItem[]): Row[] {
 /** Carga Express: una frase → varios alimentos. Con API Key usa Gemini; sin ella, el parser local con tu base. */
 export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, time, apiKey, onDone, initialText, initialPhoto, autoAnalyze = false, onStageChange }: ExpressAddPanelProps) {
   const [text, setText] = useState(initialText ?? '');
+  // "un scoop de proteína" es TU proteína cargada en suplementos (y al guardar se tilda su toma del día).
+  const supFoods = useSupplementFoods();
+  const withSupplements = (items: ExpressItem[]): ExpressItem[] =>
+    items.map((it) => {
+      const sup = it.food?.supplementId != null ? it.food : matchSupplementFood(it.foodText, supFoods);
+      if (!sup) return it;
+      const g = supplementGrams(sup, it.grams > 0 ? it.grams : sup.baseAmount);
+      return { ...it, food: sup, grams: g.grams, portionLabel: g.label ?? `${g.grams} ${sup.unitType}`, ...macrosFor(sup, g.grams), source: 'base' as const };
+    });
   const photoInput = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -120,7 +132,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
     try {
       if (apiKey) {
         try {
-          const items = itemsFromAi(await askGeminiTextJson(EXPRESS_PROMPT(t), apiKey), foods);
+          const items = withSupplements(itemsFromAi(await askGeminiTextJson(EXPRESS_PROMPT(t), apiKey), foods));
           if (items.length) {
             setRows(toRows(items));
             setPlates(null);
@@ -130,7 +142,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
           setNotice(`Gemini no respondió (${(err as Error).message}). Usé el lector offline con tu base.`);
         }
       }
-      const items = resolveMealText(t, { foods, recipes });
+      const items = resolveMealText(t, { foods, recipes, supplements: supFoods });
       setRows(fromResolved(items));
       setPlates(null);
       if (!items.length) setNotice('No encontré alimentos en el texto.');
@@ -163,7 +175,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       const json = await askGeminiJson(PLATE_PROMPT, dataUrl, apiKey, {
         onRetry: () => setNotice('Gemini está saturado en este momento: reintento solo en unos segundos…'),
       });
-      const items = itemsFromAi(json, foods);
+      const items = withSupplements(itemsFromAi(json, foods));
       setNotice(null);
       const photoRows = toRows(items);
       perPlate.current = new Map(photoRows.map((r) => [r.key, r.grams]));
@@ -227,7 +239,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
     setSaving(true);
     // Los alimentos del catálogo mundial se copian a tu base la primera vez que los usás.
     const ids = new Map<string, number>();
-    for (const r of chosen) if (r.food && r.food.id == null && !r.ingredients) ids.set(r.key, await ensureFoodId(r.food));
+    for (const r of chosen) if (r.food && r.food.id == null && r.food.supplementId == null && !r.ingredients) ids.set(r.key, await ensureFoodId(r.food));
     const entries: MealEntry[] = chosen.map((r) => {
       if (r.ingredients) {
         const k = r.grams && r.ingredients.reduce((a, x) => a + x.totalGramsOrMl, 0) ? r.grams / r.ingredients.reduce((a, x) => a + x.totalGramsOrMl, 0) : 1;
@@ -252,7 +264,8 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
       date,
       stage,
       time,
-      foodId: r.food?.id ?? ids.get(r.key) ?? 0,
+      foodId: r.food?.supplementId != null ? 0 : (r.food?.id ?? ids.get(r.key) ?? 0),
+      ...(r.food?.supplementId != null ? { supplementId: r.food.supplementId } : {}),
       foodName: r.food?.name ?? r.foodText.charAt(0).toUpperCase() + r.foodText.slice(1),
       portionLabel: `${r.portionLabel}${r.portionLabel.includes(' g') ? '' : ` (${r.grams} ${r.food?.unitType ?? 'g'})`}`,
       quantityMultiplier: 1,
@@ -266,6 +279,7 @@ export function ExpressAddPanel({ foods, recipes = [], date, stage, stageLabel, 
     });
     try {
       await db.entries.bulkAdd(entries);
+      await markSupplementsFromEntries(entries, date, time);
       onDone();
     } catch (err) {
       setNotice(`No se pudo guardar: ${(err as Error).message}`);

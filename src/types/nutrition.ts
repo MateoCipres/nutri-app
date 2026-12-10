@@ -38,6 +38,8 @@ export interface FoodItem {
 
 export interface MealEntry {
   id?: number;
+  /** Suplemento cargado (la proteína en polvo elegida como alimento): al guardar se tilda su toma del día. */
+  supplementId?: number;
   date: string;
   stage: MealStage;
   time: string;

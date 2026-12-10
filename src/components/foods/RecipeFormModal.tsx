@@ -8,6 +8,8 @@ import type { FoodItem, RecipeIngredient, SavedRecipe } from '../../types/nutrit
 import { fmt } from '../../utils/helpers';
 import { normalizeText, searchFoods } from '../../utils/foodSearch';
 import { catalogToFood, ensureFoodId, searchCatalog } from '../../services/catalogSearch';
+import { useSupplementFoods } from '../../hooks/useSupplementFoods';
+import { searchSupplementFoods } from '../../services/supplementIntake';
 
 interface RecipeFormModalProps {
   open: boolean;
@@ -48,9 +50,14 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
   }, [open, initial]);
 
   const food = foods.find((f) => f.id === pickFoodId) ?? (pendingFood && pendingFood.id === pickFoodId ? pendingFood : null);
+  // Tus suplementos también son ingredientes (la proteína del batido): primero, con 💪.
+  const supFoods = useSupplementFoods();
   const pickResults = useMemo(() => {
     const q = pickQuery.trim();
-    const mine = (q ? searchFoods(foods, q) : foods).slice(0, 8).map((f) => ({ key: `m-${f.id}`, name: f.name, food: f }));
+    const sups = searchSupplementFoods(supFoods, q)
+      .slice(0, 4)
+      .map((f) => ({ key: `s-${f.supplementId}`, name: `💪 ${f.name} (suplemento)`, food: f }));
+    const mine = [...sups, ...(q ? searchFoods(foods, q) : foods).slice(0, 8).map((f) => ({ key: `m-${f.id}`, name: f.name, food: f }))];
     if (normalizeText(q).length < 2) return mine;
     const own = new Set(foods.map((f) => normalizeText(f.name)));
     const cat = searchCatalog(q, 12)
@@ -58,8 +65,14 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
       .slice(0, 8)
       .map((c) => ({ key: `c-${c.key}`, name: c.name, food: catalogToFood(c) }));
     return [...mine, ...cat].slice(0, 12);
-  }, [pickQuery, foods]);
+  }, [pickQuery, foods, supFoods]);
   async function choose(f: FoodItem) {
+    if (f.supplementId != null) {
+      setPendingFood(f);
+      setPickFoodId(f.id!);
+      setPickQuery('');
+      return;
+    }
     try {
       const id = f.id ?? (await ensureFoodId(f));
       if (f.id == null) setPendingFood({ ...f, id });
@@ -90,7 +103,9 @@ export function RecipeFormModal({ open, initial, foods, onClose }: RecipeFormMod
   function addIngredient() {
     if (!food || !(pickGrams > 0)) return;
     const label = portion ? buildPortionLabel(portion.label, mult) : `${fmt(pickGrams)} ${food.unitType}`;
-    setIngredients((list) => [...list, buildRecipeIngredient(food, pickGrams, label)]);
+    const ing = buildRecipeIngredient(food, pickGrams, label);
+    // Un suplemento no está en la base de alimentos: se guarda cuál es, para tildar su toma al comer la combinada.
+    setIngredients((list) => [...list, food.supplementId != null ? { ...ing, foodId: 0, supplementId: food.supplementId } : ing]);
     setPickFoodId('');
   }
 
