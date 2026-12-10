@@ -3,7 +3,7 @@ import { cleanText, inRange, LIMITS } from '../services/domainLimits';
 import type { FoodItem, MealStage, SavedRecipe, Supplement, WellbeingFeeling, WorkoutActivityId } from '../types/nutrition';
 import { supplementFoods } from '../services/supplementFoods';
 import { foldMealsIntoCombos } from './comboFold';
-import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, fuzzyMatchFood } from './mealResolver';
+import { decomposeDish, findSavedMeal, resolveMealText, type ResolvedItem, type FoodPool, fuzzyMatchFood } from './mealResolver';
 import { macrosFor, splitPhrase } from './naturalLanguageParser';
 import { breakClauses, parseLiquidMeasure } from './dictation';
 import { editDistance, normalizeText } from './foodSearch';
@@ -128,7 +128,9 @@ export function normalizeDayText(text: string): string {
     .replace(/[̀-ͯ]/g, '')
     .replace(/(\d)\.(\d{3})(?!\d)/g, '$1$2')
     .replace(/(\d),(\d)/g, '$1.$2')
-    .replace(/(\d)\s*(ml|cc|kg|hs|h|km|min)\b/g, '$1 $2')
+    .replace(/(\d)\s*(ml|cc|kg|hs|h|km|min|g|gr|grs|gramos)\b/g, '$1 $2')
+    // "unos 200 g" / "unas 3 galletitas": el "unos" delante de un número no es otra cantidad.
+    .replace(/\b(?:unos|unas)\s+(?=\d)/g, '')
     // "un litro y medio" / "2 litros y medio" → "1.5 litros" (así no se corta en la "y").
     // "un scoop y medio de avena" / "un scoop y un cuarto de Nestum" → "1.5 scoop" / "1.25 scoop" (no se corta en la "y").
     .replace(/\b(un|uno|una|dos|tres|\d+(?:\.\d+)?) (scoops?|medidas?|cucharadas?|cucharaditas?|tazas?|vasos?|rodajas?|fetas?|porciones?|unidades?) y (medio|media|un cuarto|cuarto)\b/g, (_m, n: string, u: string, fr: string) => `${(n === 'dos' ? 2 : n === 'tres' ? 3 : /^\d/.test(n) ? Number(n) : 1) + (fr.includes('cuarto') ? 0.25 : 0.5)} ${u}`)
@@ -343,7 +345,7 @@ export function defaultStage(now: Date): MealStage {
 }
 
 const FILLER_RE = /^(?:a eso|a esto|aproximadamente|y|e|mira|bueno|bien|che|hoy|tambien|despues|luego|ademas|entonces|aparte|igual|nada|que|eh|este|ah|ya|mas tarde|al final|por ultimo|y despues|y luego|me|le|se|nos|lo|como|ahi|alli|adentro|y ahi|recien|un poco de|algo de|mi mama|mi papa|mi abuela|mi abuelo|mi hijo|mi hija|mi esposa|mi esposo|mi marido|mi senora|mi viejo|mi vieja|el abuelo|la abuela)\b\s*/;
-const VERB_RE = /^(?:comi|come|comio|comimos|comieron|tome|tomo|tomamos|tomaron|bebi|bebio|me comi|me tome|me clave|me hice|me prepare|prepare|(?:se )?hizo(?=\s+(?:un|una|unos|unas|dos|tres|\d))|hice(?=\s+(?:un|una|unos|unas|dos|tres|\d))|agregue|agrego|sume|sumo|puse|meti|le agregue|le sume|le puse|le meti|almorce|almorzo|almorzamos|cene|ceno|cenamos|desayune|desayuno|desayunamos|merende|merendo|merendamos|probe|probo|pique|pico|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
+const VERB_RE = /^(?:comi|come|comio|comimos|comieron|tome|tomo|tomamos|tomaron|bebi|bebio|me comi|me tome|me clave|clave|baje|morfe|mande|devore|manduque|pedi|me pedi|me hice|me prepare|prepare|(?:se )?hizo(?=\s+(?:un|una|unos|unas|dos|tres|\d))|hice(?=\s+(?:un|una|unos|unas|dos|tres|\d))|agregue|agrego|sume|sumo|puse|meti|le agregue|le sume|le puse|le meti|almorce|almorze|almorse|almorzo|almorzamos|cene|ceno|cenamos|desayune|desayuno|desayunamos|merende|merendo|merendamos|probe|probo|pique|pico|picotee|le di|se comio|se tomo|fue|hubo|un poco de|algo de)\b\s*/;
 
 function stripLead(s: string): string {
   let out = s.trim();
@@ -482,6 +484,15 @@ export function fixDictationPhonetics(t: string): string {
       .replace(/\b1\/4 (?:de )?(?:scoop|medida) de\b/g, '0.25 scoop de')
       .replace(/\bmedio (?:scoop|medida) de\b/g, '0.5 scoop de')
       .replace(/\b(?:un|1) (?:scoop|medida) y medio de\b/g, '1.5 scoop de')
+      // Porciones dichas a la argentina: media pizza = 4 porciones, pizza entera = 8, un cuarto de helado = 250 g.
+      .replace(/\b(?:una |1 )?media pizza\b/g, '4 porciones de pizza')
+      .replace(/\b(?:una |1 )?pizza entera\b/g, '8 porciones de pizza')
+      .replace(/\b(?:una |1 )?pizza (de [a-z ]+?) entera\b/g, '8 porciones de pizza $1')
+      .replace(/\b(?:un|1) cuarto(?: de kilo| kilo| kg)? de helado\b|\b1\/4(?: de kilo| kilo| kg)? de helado\b/g, '250 g de helado')
+      .replace(/\bmedio kilo de helado\b/g, '500 g de helado')
+      .replace(/\b(?:un|1) helado de (una|1|dos|2|tres|3) bochas?\b/g, (_m, n: string) => `${n} bochas de helado`)
+      .replace(/\bmedia docena de\b/g, '6')
+      .replace(/\b(?:una|1) docena de\b/g, '12')
       // "avena en polvo" / "avena molida" = harina de avena (nunca leche en polvo).
       .replace(/\bavena (?:en polvo|molida)\b/g, 'harina de avena')
       // "me hice un batido con 250 ml de leche, …": el batido sólo anuncia los ingredientes que siguen.
@@ -550,8 +561,8 @@ function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
       if (!result.repeatYesterday.includes(seg.stage)) result.repeatYesterday.push(seg.stage);
       seg.text = seg.text.replace(REPEAT_RE, ' , ');
     }
-    for (const rawClause of joinDishToppings(seg.text.split(/\s*(?:[,;]|\.(?!\d))\s*/))) {
-      const clause = stripLead(rawClause.replace(/^[,\s]+|[,\s]+$/g, ''));
+    for (const rawClause of attachTrailingQty(joinDishToppings(seg.text.split(/\s*(?:[,;]|\.(?!\d))\s*/)))) {
+      const clause = breakAfterQty(stripLead(rawClause.replace(/^[,\s]+|[,\s]+$/g, '')));
       if (!clause || clause.replace(/[\s,]/g, '').length < 2 || JUNK_RE.test(clause)) continue;
 
       // Remedios ("tomó la pastilla de la presión", "me tomé el losartán")
@@ -564,16 +575,20 @@ function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
 
       // Plato armado (hamburguesa, lomito, sándwich): la cláusula entera va al constructor, sin cortarla.
       if (isBuiltDish(clause)) {
-        const combo = findSavedMeal(clause, pool.recipes);
-        const dish = combo ? null : decomposeDish(clause, pool);
-        pushItems(seg.stage, seg.label, dish ? [dish] : resolveMealText(clause, pool));
+        // "hamburguesa doble con papas": las papas fritas van aparte (no son un agregado del pan).
+        const side = clause.match(/\s+(?:con|y|mas|e)\s+(?:unas\s+|una porcion de\s+)?(?:papas fritas|papas|fritas|papitas)$/);
+        const dishText = side ? clause.slice(0, side.index) : clause;
+        const combo = findSavedMeal(dishText, pool.recipes);
+        const dish = combo ? null : decomposeDish(dishText, pool);
+        pushItems(seg.stage, seg.label, dish ? [dish] : resolveMealText(dishText, pool));
+        if (side) pushItems(seg.stage, seg.label, resolveMealText('1 porcion de papas fritas', pool));
         continue;
       }
 
       // Cada pedazo: "y" / "con" + cantidad separan ítems ("té con dos galletitas" → té | dos galletitas).
       let lastHead = '';
       for (const p0 of splitPhrase(clause)) {
-        let p = stripLead(p0);
+        let p = postfixToPrefix(stripLead(p0));
         if (!p || JUNK_RE.test(p)) continue;
         // "dos empanadas de carne y una de jamón y queso": el "una de …" hereda el alimento anterior.
         const elided = p.match(/^(un|una|uno|dos|tres|cuatro|cinco|seis|\d+)\s+de\s+(.+)$/);
@@ -605,8 +620,13 @@ function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
         }
         if (liq && bev) {
           // Bebida con calorías ("un litro de leche", "una lata de gaseosa"): va como comida en ml.
-          pushItems(seg.stage, seg.label, resolveMealText(`${liq.ml} ml de ${bev}`, pool).map((it) => (it.food ? it : { ...it, raw: p, name: p })));
-          continue;
+          const asDrink = resolveMealText(`${liq.ml} ml de ${bev}`, pool);
+          // "media taza de avena": la taza es medida casera de un sólido, no 100 ml de avena.
+          const solid = asDrink.length === 1 && asDrink[0].food?.unitType === 'g' && !/\b(?:litros?|ml|cc)\b/.test(p);
+          if (!solid) {
+            pushItems(seg.stage, seg.label, asDrink.map((it) => (it.food ? it : { ...it, raw: p, name: p })));
+            continue;
+          }
         }
         if (plain && isPlainOnly(p.replace(/^(?:un|una|1)\s+/, ''))) {
           // "un té", "un café", "mate": una unidad (mate cebado = 100 ml, taza = 200 ml).
@@ -614,7 +634,7 @@ function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
           result.liquids.push({ raw: p, label: plain, ml: isMate ? 100 : 200, detail: isMate ? '1 mate de 100 ml' : '1 taza de 200 ml' });
           continue;
         }
-        pushItems(seg.stage, seg.label, resolveMealText(p, pool));
+        pushItems(seg.stage, seg.label, resolveOrSplit(p, pool));
       }
     }
   }
@@ -628,6 +648,56 @@ function parseFullDayRaw(text: string, context: DayLogContext): DayLogParse {
 }
 
 const capitalizeFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * ", medio plato" / ", una porción" / ", un plato": la cantidad suelta es del alimento anterior ("arroz con atún, medio
+ * plato" = medio plato de arroz con atún), nunca un ítem aparte.
+ */
+const QTY_ONLY_RE = /^(?:(un|una|uno|medio|media|dos|tres|cuatro|\d+(?:\.\d+)?)\s+)?(platos?|porcion(?:es)?|tazas?|cucharadas?|punados?|vasos?|rodajas?|fetas?|unidad(?:es)?)$/;
+export function attachTrailingQty(clauses: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of clauses) {
+    const c = stripLead(raw.replace(/^[,\s]+|[,\s]+$/g, ''));
+    const m = c.match(QTY_ONLY_RE);
+    const prev = out.length ? stripLead(out[out.length - 1].replace(/^[,\s]+|[,\s]+$/g, '')) : '';
+    if (m && prev && !/^(?:\d|un |una |unos |unas |dos |tres |medio |media )/.test(prev) && !parseLiquidMeasure(prev)) {
+      out[out.length - 1] = `${m[1] ?? 'un'} ${m[2]} de ${prev}`;
+      continue;
+    }
+    out.push(raw);
+  }
+  return out;
+}
+
+/** "bife de chorizo de 300 g con papas fritas": después de una cantidad en gramos, "con"/"y" empiezan otro ítem. */
+const breakAfterQty = (s: string) => s.replace(/(\d+(?:\.\d+)? (?:g|gr|grs|gramos|ml|cc|kg))\s+(?:y|con|e)\s+/g, '$1, ');
+
+/** "pechuga a la plancha 180 g" / "bife de chorizo de 300 g" → "180 g de pechuga a la plancha". */
+const POSTFIX_RE = /^([a-z][a-z ]*?[a-z])\s+(?:de\s+)?(\d+(?:\.\d+)?) (g|gr|grs|gramos|ml|cc|kg)$/;
+export function postfixToPrefix(p: string): string {
+  const m = p.match(POSTFIX_RE);
+  if (!m || /^(?:un|una|unos|unas|dos|tres|medio|media)\b/.test(m[1])) return p;
+  return `${m[2]} ${m[3]} de ${m[1]}`;
+}
+
+const resolvedOk = (it: ResolvedItem) => !!(it.food || it.ingredients);
+
+/**
+ * "pechuga a la plancha y calabaza": si el pedazo entero no se reconoce, se prueba cortarlo en cada "y" (sin cantidad
+ * delante). Sólo se corta si TODAS las partes se reconocen; si no, queda como estaba (nunca se inventa).
+ */
+function resolveOrSplit(p: string, pool: FoodPool, depth = 0): ResolvedItem[] {
+  const whole = resolveMealText(p, pool);
+  if (whole.every(resolvedOk) || depth > 2 || !/\s(?:y|e)\s/.test(p)) return whole;
+  const parts = p.split(/\s+(?:y|e)\s+/);
+  for (let i = 1; i < parts.length; i++) {
+    const left = resolveMealText(postfixToPrefix(parts.slice(0, i).join(' y ')), pool);
+    if (!left.every(resolvedOk)) continue;
+    const right = resolveOrSplit(postfixToPrefix(parts.slice(i).join(' y ')), pool, depth + 1);
+    if (right.every(resolvedOk)) return [...left, ...right];
+  }
+  return whole;
+}
 
 /**
  * "hamburguesa doble con tomate, lechuga, huevo, paleta y queso": las comas de la lista de ingredientes no cortan el

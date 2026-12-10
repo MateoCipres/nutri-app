@@ -13,10 +13,12 @@ import { db } from '../../db/database';
 import { defaultTimeForStage, shiftDateKey } from '../../utils/helpers';
 import { urgentHealthReply } from '../../services/localAssistantEngine';
 import { saveDayLog, undoDayLog, type DayLogUndo } from '../../services/dayLogService';
+import { applyEditCommand, parseEditCommand } from '../../services/dayLogEdit';
 import { isEmptyParse, type DayLogParse } from '../../utils/fullDayParser';
 import { understandDayLog, understandDayLogAudio } from '../../services/parseLogClient';
 import { searchFoods } from '../../utils/foodSearch';
 import { catalogToFood, searchCatalog } from '../../utils/catalogFoods';
+import { unknownCandidates } from '../../utils/unknownCandidates';
 import { itemFor } from '../../utils/mealResolver';
 import { ENERGY_LABEL, moodSummary, setPartGrams } from '../../utils/llmGrounding';
 import { EnginePill } from '../layout/EnginePill';
@@ -62,6 +64,8 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
   const [preview, setPreview] = useState<DayLogParse | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [undo, setUndo] = useState<DayLogUndo | null>(null);
+  // "sacá la banana de la merienda" / "cambiá el arroz por 150 g": cambio ya hecho, con su deshacer.
+  const [editUndo, setEditUndo] = useState<{ label: string; run: () => Promise<void> } | null>(null);
   // Signos de alarma ("me duele el pecho", "me falta el aire"): el aviso del 107 / 911 aparece apenas se escriben o dicen.
   const alarm = useMemo(() => {
     const r = text.trim() ? urgentHealthReply(text, { mode: clinical ? 'prescribed' : 'standard', fluidsMl: 0, hasMeds: false }) : null;
@@ -75,6 +79,11 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
     const t = setTimeout(() => setUndo(null), 8000);
     return () => clearTimeout(t);
   }, [undo]);
+  useEffect(() => {
+    if (!editUndo) return;
+    const t = setTimeout(() => setEditUndo(null), 8000);
+    return () => clearTimeout(t);
+  }, [editUndo]);
 
   const meds = useLiveQuery(() => db.medications.toArray(), []);
   // Suplementos cargados: "un scoop de la proteína que cargué" es ESA proteína, y al guardar se marca la toma del día.
@@ -124,6 +133,27 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
     if (speech.listening) speech.stop();
     const t = text.trim();
     if (!t || busy) return;
+    // Comandos sobre lo ya anotado hoy (sin internet): sacar, cambiar gramos o alimento, agregar a una comida.
+    const cmd = parseEditCommand(t);
+    if (cmd) {
+      setBusy(true);
+      const r = await applyEditCommand(cmd, date, { foods, recipes }).finally(() => setBusy(false));
+      if (!r.ok) {
+        setNotice(r.message);
+        return;
+      }
+      if ('preview' in r) {
+        setNotice(null);
+        setPreview(r.preview);
+        return;
+      }
+      setNotice(null);
+      setText('');
+      setUndo(null);
+      setEditUndo({ label: r.message, run: r.undo });
+      onToast(r.message);
+      return;
+    }
     setBusy(true);
     // Nivel 1 (IA del servidor, si hay clave e internet) → Nivel 2 (parser offline) sin mostrar errores.
     const p = await understandDayLog(t, { foods, recipes, medications: meds ?? [], recentFoodNames: recentFoodNames ?? [], supplements: supplements ?? [] }, clinical ? 'prescribed' : 'standard').finally(() => setBusy(false));
@@ -243,6 +273,25 @@ export function DayLogBar({ date, clinical, foods, recipes, weightKg, apiKey, on
           onToast(u.recipeIds?.length ? '✅ Guardado en tu día y en Mis Combinadas' : '✅ Guardado en tu día');
         }}
       />
+      {editUndo && !undo && (
+        <div className="fixed inset-x-0 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
+          <div className="flex max-w-full items-center gap-3 rounded-full bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-backdrop/15">
+            <span className="min-w-0 truncate">{editUndo.label}</span>
+            <button
+              type="button"
+              className="min-h-[44px] shrink-0 rounded-full bg-golden px-4 text-sm font-bold text-ink"
+              onClick={async () => {
+                const u = editUndo;
+                setEditUndo(null);
+                await u.run();
+                onToast('↩️ Listo, lo deshice');
+              }}
+            >
+              ↩️ Deshacer
+            </button>
+          </div>
+        </div>
+      )}
       {undo && (
         <div className="fixed inset-x-0 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] z-[45] flex justify-center px-4" role="status" aria-live="polite">
           <div className="flex items-center gap-3 rounded-full bg-surface py-1.5 pl-4 pr-1.5 text-sm text-cream shadow-lg shadow-backdrop/15">
@@ -379,6 +428,8 @@ function UnknownRow({
       setCreating(true);
     }
   };
+  // Nunca se inventa: hasta 3 parecidos para elegir de un toque.
+  const candidates = useMemo(() => unknownCandidates(raw, foods), [raw, foods]);
   const results = useMemo(() => {
     if (!open || q.trim().length < 2) return [] as FoodItem[];
     const mine = searchFoods(foods, q).slice(0, 5);
@@ -395,6 +446,18 @@ function UnknownRow({
         </p>
         <RemoveBtn label={raw} onClick={onRemove} />
       </div>
+      {candidates.length > 0 && (
+        <div className="space-y-1.5" data-testid="unknown-candidates">
+          <p className="text-sm text-cream">¿Quisiste decir…?</p>
+          <div className="flex flex-wrap gap-2">
+            {candidates.map((f) => (
+              <button key={f.name} type="button" className="min-h-[48px] max-w-full rounded-full border border-cream/20 bg-surface px-4 text-left text-sm font-semibold text-cream" onClick={() => onPick(f)}>
+                {f.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <button type="button" className="btn-secondary min-h-[48px] w-full text-base" onClick={onOpen} aria-expanded={open}>
         🔎 Buscar / elegir alimento
       </button>

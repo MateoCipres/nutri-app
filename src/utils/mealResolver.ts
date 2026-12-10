@@ -157,7 +157,60 @@ const GENERIC_DEFAULTS: Record<string, string> = {
   'galletitas sin sal': 'Galletitas de agua sin sal',
   'galletita sin sal': 'Galletitas de agua sin sal',
   mate: 'Mate amargo',
-  'tostada con manteca': 'Tostadas de pan francés',
+  // Bloque 1: lo genérico y simple antes que platos compuestos o variantes raras.
+  'queso crema': 'Queso crema para untar',
+  'queso blanco': 'Queso crema para untar',
+  'pollo al horno': 'Pechuga de pollo al horno',
+  'pollo a la plancha': 'Pechuga de pollo a la plancha',
+  'pollo a la parrilla': 'Pechuga de pollo a la parrilla',
+  'pollo grillado': 'Pechuga de pollo a la plancha',
+  'pollo hervido': 'Pechuga de pollo a la plancha',
+  pechuga: 'Pechuga de pollo a la plancha',
+  'pechuga de pollo': 'Pechuga de pollo a la plancha',
+  'pechuga a la plancha': 'Pechuga de pollo a la plancha',
+  'pechuga al horno': 'Pechuga de pollo al horno',
+  carne: 'Carne vacuna cocida (promedio)',
+  'carne vacuna': 'Carne vacuna cocida (promedio)',
+  'carne cocida': 'Carne vacuna cocida (promedio)',
+  'carne asada': 'Carne vacuna cocida (promedio)',
+  'carne a la plancha': 'Carne vacuna cocida (promedio)',
+  'carne al horno': 'Carne vacuna cocida (promedio)',
+  bife: 'Bife de chorizo a la parrilla',
+  'bife de chorizo': 'Bife de chorizo a la parrilla',
+  'bife de lomo': 'Lomo a la parrilla',
+  lomo: 'Lomo a la parrilla',
+  'bife angosto': 'Bife angosto a la parrilla',
+  'ojo de bife': 'Ojo de bife a la parrilla',
+  salmon: 'Salmón rosado a la plancha',
+  brocoli: 'Brócoli hervido',
+  mani: 'Maní tostado salado',
+  torta: 'Torta (porción promedio)',
+  'sandwich de miga': 'Sándwich de miga triple de jamón y queso',
+  'sanguche de miga': 'Sándwich de miga triple de jamón y queso',
+  'sanguchito de miga': 'Sándwich de miga triple de jamón y queso',
+  'sandwichito de miga': 'Sándwich de miga triple de jamón y queso',
+  salsa: 'Salsa de tomate (tuco)',
+  'salsa de tomate': 'Salsa de tomate (tuco)',
+  coca: 'Gaseosa cola',
+  'coca cola': 'Gaseosa cola',
+  cocacola: 'Gaseosa cola',
+  aceituna: 'Aceitunas verdes',
+  lenteja: 'Lentejas cocidas',
+  'papas fritas': 'Papas fritas',
+  'papa frita': 'Papas fritas',
+  'mantequilla de mani': 'Pasta de maní',
+  'pasta de mani': 'Pasta de maní',
+  'pizza de muzza': 'Pizza de muzzarella',
+  'pizza muzza': 'Pizza de muzzarella',
+  'pizza de muzzarella': 'Pizza de muzzarella',
+  'pizza de mozzarella': 'Pizza de muzzarella',
+  ravioles: 'Ravioles de ricota (solos, cocidos)',
+  raviol: 'Ravioles de ricota (solos, cocidos)',
+  'ravioles con salsa': 'Ravioles de ricota con tuco',
+  'fideos con salsa': 'Fideos secos con tuco',
+  'noquis con salsa': 'Ñoquis de papa con tuco',
+  noquis: 'Ñoquis de papa (solos, cocidos)',
+  'sorrentinos con salsa': 'Sorrentinos de jamón y queso con tuco',
 };
 const singular = (w: string) => w.replace(/es$/, '').replace(/s$/, '');
 
@@ -264,17 +317,27 @@ export function semanticSimilarity(name: string, query: string): number {
   return Math.round(((2 * hit) / (q.length + n.length)) * 1000) / 1000;
 }
 
+/** Variantes que sólo cuentan si se dijeron: "con …" (plato compuesto), frito, rebozado, inflado, saborizado, light. */
+const ODD_WORDS = ['con', 'frito', 'frita', 'fritos', 'fritas', 'rebozado', 'rebozada', 'inflado', 'saborizado', 'saborizada', 'light', 'diet', 'relleno', 'rellena'];
+function oddPenalty(name: string, query: string): number {
+  const n = ` ${normalizeText(name)} `;
+  const q = ` ${normalizeText(query)} `;
+  return ODD_WORDS.reduce((acc, w) => acc + (n.includes(` ${w} `) && !q.includes(` ${w} `) ? 0.03 : 0), 0);
+}
+
 /** Mejor alimento de una lista por confianza (empates: el nombre más corto, o sea el más genérico). */
 export function bestStrict<T extends { name: string }>(items: T[], query: string, aliasesOf?: (item: T) => string[] | undefined): { item: T; conf: number } | null {
-  let best: { item: T; conf: number } | null = null;
+  let best: { item: T; conf: number; rank: number } | null = null;
   for (const item of items) {
     let conf = matchConfidence(item.name, query);
     const al = aliasesOf?.(item);
     if (al) for (const a of al) conf = Math.max(conf, Math.min(0.92, matchConfidence(a, query)));
     if (conf < STRICT_MIN) continue;
-    if (!best || conf > best.conf || (conf === best.conf && item.name.length < best.item.name.length)) best = { item, conf };
+    // Lo simple antes que el plato compuesto o la variante rara cuando no se la nombró ("ravioles" ≠ "con tuco").
+    const rank = conf - oddPenalty(item.name, query);
+    if (!best || rank > best.rank || (rank === best.rank && item.name.length < best.item.name.length)) best = { item, conf, rank };
   }
-  return best;
+  return best ? { item: best.item, conf: best.conf } : null;
 }
 
 const CATALOG_ALIASES = new Map<string, string[]>(WORLD_CATALOG.filter((c) => c.aliases?.length).map((c) => [c.name, c.aliases!]));
@@ -379,7 +442,9 @@ export function itemFor(raw: string, food: FoodItem, grams: number, portionLabel
 /** Un alimento simple ("2 medialunas", "150 g de pollo", "dos pedacitos de chocolate") → ítem con gramos y macros. */
 export function resolveSimple(raw: string, pool: FoodPool): ResolvedItem {
   const chunk = parseChunk(cleanFoodText(raw));
-  const hit = fuzzyMatchFood(cleanFoodText(chunk.foodText), pool);
+  // "un paquete de papas fritas": primero la versión de paquete ("Papas fritas de paquete").
+  const packed = chunk.unit === 'paquete' && !/paquete/.test(chunk.foodText) ? fuzzyMatchFood(`${cleanFoodText(chunk.foodText)} de paquete`, pool) : null;
+  const hit = packed ?? fuzzyMatchFood(cleanFoodText(chunk.foodText), pool);
   if (!hit) return resolveSalad(raw, pool) ?? unknownItem(raw);
   const { grams, label } = resolveGrams(chunk, hit.food);
   return itemFor(raw, hit.food, grams, label, hit.from);
@@ -522,6 +587,8 @@ const DISH_WORDS = new Set([
 /** Plato armado ("hamburguesa con doble bife completa con huevo lechuga tomate…") → componentes reales. */
 export function decomposeDish(raw: string, pool: FoodPool): ResolvedItem | null {
   const t = normalizeText(raw);
+  // "sándwich de miga" / "triple": es un alimento del catálogo, no un pan francés con agregados.
+  if (/\bmiga\b|^(?:(?:un|una|dos|tres|cuatro|\d+) )?triples?\b/.test(t)) return null;
   const base = DISH_BASES.find((d) => d.re.test(t));
   if (!base) return null;
   const qty = Math.max(1, Math.min(10, parseChunk(raw).quantity || 1));
@@ -602,6 +669,12 @@ export function resolveWithAddons(raw: string, pool: FoodPool): ResolvedItem[] {
   const perUnit = baseChunk.unit == null || baseChunk.unit === 'unidad' ? Math.max(1, Math.min(6, Math.round(baseChunk.quantity))) : 1;
   const out: ResolvedItem[] = [base];
   for (const part of listParts(tail.join(' con '))) {
+    // "queso crema", "dulce de leche": si el agregado tiene nombre propio en el catálogo, va ese (no "queso" = tybo).
+    const direct = normalizeText(part).split(' ').length > 1 ? fuzzyMatchFood(parseChunk(part).foodText, pool) : null;
+    if (direct && direct.score >= 100) {
+      out.push(resolveSimple(part, pool));
+      continue;
+    }
     const tops = scanToppings(part);
     if (tops.length) {
       for (const { top, count } of tops) {
