@@ -21,6 +21,9 @@ const NUMBER_WORDS: Record<string, number> = {
   diez: 10,
   medio: 0.5,
   media: 0.5,
+  // "unos mates" / "unas aceitunas": cantidad vaga (una porción típica), pero corta la frase como cualquier cantidad.
+  unos: 1,
+  unas: 1,
 };
 
 /** Unidad canónica → sinónimos y gramos/ml por unidad cuando el alimento no trae esa porción. */
@@ -41,8 +44,10 @@ export const UNITS: Record<string, { words: string[]; grams?: number; fixed?: bo
   punado: { words: ['punado', 'punados', 'punadito'], grams: 30, fixed: true },
   sorbo: { words: ['sorbo', 'sorbos', 'traguito', 'traguitos'], grams: 30, fixed: true },
   unidad: { words: ['unidad', 'unidades', 'u'] },
-  porcion: { words: ['porcion', 'porciones'] },
+  porcion: { words: ['porcion', 'porciones', 'porcioncita', 'pedazo', 'pedazos', 'trozo', 'trozos'] },
   plato: { words: ['plato', 'platos'], grams: 250 },
+  bocha: { words: ['bocha', 'bochas', 'bochita', 'bochitas'], grams: 80 },
+  paquete: { words: ['paquete', 'paquetes', 'paquetito', 'bolsa', 'bolsita', 'bolsitas'] },
 };
 
 const UNIT_LOOKUP = new Map<string, string>(Object.entries(UNITS).flatMap(([k, v]) => v.words.map((w) => [w, k] as [string, string])));
@@ -66,11 +71,13 @@ export interface ParsedChunk {
   quantity: number;
   unit: string | null;
   foodText: string;
+  /** "unos" / "unas": sin número, se usa una porción típica del alimento. */
+  vague?: boolean;
 }
 
 const QTY_RE = /^(\d+(?:[.,]\d+)?|\d+\/\d+)\s*/;
 
-function parseQuantity(text: string): { qty: number | null; rest: string } {
+function parseQuantity(text: string): { qty: number | null; rest: string; vague?: boolean } {
   let rest = text.trim();
   const m = rest.match(QTY_RE);
   if (m) {
@@ -80,6 +87,7 @@ function parseQuantity(text: string): { qty: number | null; rest: string } {
   const words = rest.split(' ');
   if ((words[0] === 'un' || words[0] === 'una') && words[1] === 'cuarto') return { qty: 0.25, rest: words.slice(2).join(' ').replace(/^de /, '') };
   if ((words[0] === 'un' || words[0] === 'una') && words[1] === 'par') return { qty: 2, rest: words.slice(2).join(' ').replace(/^de /, '') };
+  if (words[0] === 'unos' || words[0] === 'unas') return { qty: 1, rest: words.slice(1).join(' '), vague: true };
   if (words[0] in NUMBER_WORDS) {
     let qty = NUMBER_WORDS[words[0]];
     rest = words.slice(1).join(' ');
@@ -101,6 +109,7 @@ const normalizeQty = (s: string) =>
     .replace(/[̀-ͯ]/g, '')
     .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/(\d)\s*(g|gr|grs|ml|cc|kg)\b/g, '$1 $2')
+    .replace(/\b(?:unos|unas)\s+(?=\d)/g, '')
     .replace(/[^a-z0-9./ ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -135,7 +144,7 @@ export function splitPhrase(text: string): string[] {
 
 export function parseChunk(raw: string): ParsedChunk {
   const text = normalizeQty(raw);
-  const { qty, rest } = parseQuantity(text);
+  const { qty, rest, vague } = parseQuantity(text);
   let quantity = qty ?? 1;
   let remaining = rest;
   let unit: string | null = null;
@@ -149,7 +158,7 @@ export function parseChunk(raw: string): ParsedChunk {
     }
   }
   remaining = remaining.replace(/^de (la |los |las |el )?/, '').trim();
-  return { raw: raw.trim(), quantity, unit, foodText: remaining || text };
+  return { raw: raw.trim(), quantity, unit, foodText: remaining || text, ...(vague && !unit ? { vague: true } : {}) };
 }
 
 export interface ExpressItem {
@@ -181,6 +190,15 @@ export function macrosFor(food: Pick<FoodItem, 'baseAmount' | 'calories' | 'prot
   };
 }
 
+/** Cuántas unidades trae una porción: "2 rodajas" = 2, "1/2 taza" y "Media taza" = 0,5, "1 taza" = 1. */
+function portionCount(label: string): number {
+  const l = label.trim().toLowerCase();
+  const frac = l.match(/^(\d+)\/(\d+)\s/);
+  if (frac && Number(frac[2]) > 0) return Number(frac[1]) / Number(frac[2]) || 1;
+  if (/^media?\s/.test(l) || /^medio\s/.test(l)) return 0.5;
+  return Number(l.match(/^(\d+) /)?.[1] ?? 1) || 1;
+}
+
 /** Gramos para la cantidad: unidad de peso/volumen, porción del alimento que coincide, porción por defecto o peso típico. */
 export function resolveGrams(chunk: ParsedChunk, food: FoodItem | null): { grams: number; label: string } {
   const { quantity: q, unit } = chunk;
@@ -194,11 +212,16 @@ export function resolveGrams(chunk: ParsedChunk, food: FoodItem | null): { grams
     const match = portions.find((p) => words.some((w) => normalizeText(p.label).split(' ').includes(w)));
     if (match) {
       // "2 rebanadas" = 60 g → 30 g por rebanada.
-      const count = Number(normalizeText(match.label).match(/^(\d+) /)?.[1] ?? 1) || 1;
+      const count = portionCount(match.label);
       return { grams: (match.gramsOrMl / count) * q, label: plural(q, unit + (q > 1 ? 's' : '')) };
     }
     const g = UNITS[unit]?.grams;
     if (g) return { grams: g * q, label: plural(q, unit + (q > 1 ? 's' : '')) };
+  }
+  if (chunk.vague) {
+    // "unas aceitunas" / "unas galletitas": la porción de varias unidades si existe ("10 unidades"), si no la primera.
+    const several = portions.find((p) => Number(normalizeText(p.label).match(/^(\d+) /)?.[1] ?? 0) >= 3);
+    if (several) return { grams: several.gramsOrMl, label: several.label };
   }
   if (portions[0]) return { grams: portions[0].gramsOrMl * q, label: plural(q, `× ${portions[0].label}`) };
   const name = normalizeText(`${chunk.foodText} ${food?.name ?? ''}`);

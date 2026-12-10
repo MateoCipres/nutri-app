@@ -1060,8 +1060,8 @@ add(
     ['Agua con gas / soda', 0, 0, 0, 0, 10, 1, 'v250|1 sifón:1000', 'soda'],
     ['Agua saborizada', 20, 0, 5, 0, 15, 5, 'v250|1 botella:500', 'saborizada'],
     ['Agua saborizada sin azúcar', 1, 0, 0.2, 0, 15, 5, 'v250|1 botella:500'],
-    ['Gaseosa cola', 42, 0, 10.6, 0, 4, 2, 'v250|l354|1 botella chica:500|1 botella grande:2250', 'gaseosa,coca'],
-    ['Gaseosa cola zero / light', 0.3, 0, 0, 0, 10, 5, 'v250|l354|1 botella chica:500', 'gaseosa,coca zero'],
+    ['Gaseosa cola', 42, 0, 10.6, 0, 4, 2, 'v250|l354|1 botella chica:500|1 botella grande:2250', 'gaseosa,coca,coca cola,cocacola,manaos,manaos cola'],
+    ['Gaseosa cola zero / light', 0.3, 0, 0, 0, 10, 5, 'v250|l354|1 botella chica:500', 'gaseosa,coca zero,coca cola zero,coca light'],
     ['Gaseosa lima-limón', 40, 0, 10, 0, 10, 1, 'v250|l354|1 botella chica:500', 'gaseosa,sprite'],
     ['Gaseosa lima-limón zero', 0.5, 0, 0, 0, 12, 3, 'v250|l354', 'gaseosa'],
     ['Gaseosa de naranja', 46, 0, 11.5, 0, 10, 2, 'v250|l354', 'gaseosa,fanta'],
@@ -1171,7 +1171,7 @@ for (const [cafe, share, aliases] of CAFES_CON_LECHE) {
 add(
   'alcohol',
   [
-    ['Cerveza rubia', 43, 0.5, 3.6, 0, 4, 27, 'v350|1 lata:473|1 botella (porrón):340|1 litro:1000|1 pinta:500', 'birra,cerveza'],
+    ['Cerveza rubia', 43, 0.5, 3.6, 0, 4, 27, 'v350|1 lata:473|1 botella (porrón):340|1 litro:1000|1 pinta:500', 'birra,cerveza,quilmes,porron'],
     ['Cerveza negra', 53, 0.5, 5.5, 0, 6, 40, 'v350|1 lata:473|1 pinta:500', 'birra,stout'],
     ['Cerveza roja', 48, 0.5, 4.5, 0, 5, 35, 'v350|1 lata:473|1 pinta:500', 'birra'],
     ['Cerveza IPA', 60, 0.6, 5, 0, 5, 40, 'v350|1 pinta:500', 'birra'],
@@ -1603,6 +1603,64 @@ add('internacional', [
   ['Gazpacho', 45, 0.9, 4.5, 2.6, 300, 230, '1 bowl:250'],
   ['Hummus con pan pita', 230, 8, 32, 8, 450, 220, '1 porción:150'],
 ]);
+
+// ===========================================================================
+// Bloque 1 (v13): marcas y genéricos argentinos de todos los días (valores aproximados de etiqueta, por 100 g/ml)
+// ===========================================================================
+add('carnes', [
+  ['Carne vacuna cocida (promedio)', 215, 28, 0, 11, 60, 330, 'p150|1 porción chica:105', 'carne,carne vacuna,carne cocida,carne de vaca'],
+  ['Hamburguesa Paty (cocida)', 280, 15, 3, 23.5, 650, 250, '1 medallón:80|2 medallones:160', 'paty,medallon paty'],
+  ['Salchichas Vienissima', 260, 11, 4, 22, 1000, 150, '1 unidad:38|2 unidades:76', 'vienissima,salchichas'],
+]);
+add('panaderia', [
+  ['Torta (porción promedio)', 380, 5, 52, 17, 250, 150, 'p100', 'torta,tortas,torta de cumpleanos'],
+  ['Bizcochitos Don Satur', 470, 8, 58, 23, 900, 110, '1 unidad:8|10 unidades:80', 'don satur,bizcochitos don satur'],
+]);
+add('dulces', [
+  ['Alfajor Jorgito de chocolate', 430, 5, 64, 17, 190, 150, 'u55', 'jorgito,alfajor jorgito'],
+  ['Alfajor Guaymallén de dulce de leche', 400, 4, 70, 11.5, 150, 100, 'u38', 'guaymallen,alfajor guaymallen'],
+  ['Alfajor Havanna de chocolate', 445, 6, 58, 21, 140, 200, 'u55', 'havanna,alfajor havanna'],
+  ['Alfajor Fantoche triple', 445, 5, 63, 19, 200, 150, 'u80', 'fantoche,alfajor fantoche'],
+  ['Alfajor Capitán del Espacio', 440, 5, 63, 18.5, 180, 150, 'u70', 'capitan del espacio'],
+  ['Alfajor Milka mousse', 470, 6, 57, 24, 150, 200, 'u42', 'alfajor milka'],
+  ['Oblea Tita', 487, 5, 63, 23.5, 180, 150, 'u36', 'tita'],
+  ['Oblea Rhodesia', 510, 5.5, 57, 29, 120, 150, 'u22', 'rhodesia'],
+  ['Bon o Bon', 540, 8, 54, 32, 60, 300, '1 unidad:15|3 unidades:45', 'bon o bon,bonobon,bombon'],
+  ['Chocolate Block (con maní)', 545, 11, 46, 35, 60, 400, '1 barra:38|1 tableta:110', 'block,chocolate block'],
+  ['Chocolate Shot (con maní)', 540, 9, 52, 33, 60, 350, '1 barra:35', 'shot,chocolate shot'],
+  ['Bananita Dolca', 470, 4, 66, 21, 60, 250, 'u18', 'bananita,dolca'],
+  ['Rocklets', 480, 5, 70, 20, 50, 250, '1 paquete:40', 'rocklets,confites'],
+  ['Gomitas Mogul', 330, 4, 78, 0, 30, 5, '1 paquete:30', 'mogul,gomitas'],
+  ['Galletitas Oreo', 470, 5, 69, 20, 380, 170, '1 unidad:11|3 unidades:36', 'oreo,oreos'],
+  ['Galletitas Pepitos', 490, 6, 66, 22, 300, 200, '1 unidad:12|3 unidades:36', 'pepitos'],
+  ['Galletitas Chocolinas', 450, 7, 70, 15.5, 330, 250, '1 unidad:7|5 unidades:35', 'chocolinas'],
+  ['Galletitas Criollitas', 420, 10, 67, 12.5, 800, 130, '1 unidad:8|5 unidades:40', 'criollitas'],
+  ['Galletitas Express', 430, 10, 68, 13, 750, 130, '1 unidad:8|5 unidades:40', 'express'],
+  ['Galletitas Lincoln', 460, 6.5, 70, 17, 350, 100, '1 unidad:8|5 unidades:40', 'lincoln'],
+  ['Galletitas Serranitas', 450, 9, 64, 17, 700, 130, '1 unidad:6|5 unidades:30', 'serranitas'],
+]);
+add('lacteos', [
+  ['Serenito', 120, 3.3, 19, 3.3, 70, 160, '1 pote:120', 'serenito,postrecito'],
+  ['Danette', 130, 3, 20, 4, 80, 170, '1 pote:100', 'danette'],
+  ['Yogurísimo firme', 95, 3, 14, 2.8, 50, 140, '1 pote:120', 'yogurisimo'],
+  ['Queso crema Casancrem', 215, 7, 4, 19, 350, 140, 'c15|1 pote chico:290', 'casancrem'],
+  ['Queso crema Finlandia', 210, 9, 4, 17.5, 650, 120, 'c15|1 pote chico:290', 'finlandia'],
+]);
+add('snacks', [
+  ['Papas fritas Lays', 536, 6.6, 53, 34, 525, 1275, '1 paquete chico:45|1 puñado:30', 'lays,papas lays'],
+  ['Pringles', 530, 4.5, 52, 33, 500, 500, '1 puñado:30|1 tubo chico:40', 'pringles'],
+  ['Doritos', 500, 7, 62, 25, 650, 200, '1 paquete chico:45|1 puñado:30', 'doritos'],
+  ['Saladix', 470, 9, 62, 20, 1100, 130, '1 paquete:30', 'saladix'],
+]);
+add(
+  'bebidas',
+  [
+    ['Cindor', 72, 3, 11, 1.8, 55, 150, '1 cajita:200|v250', 'cindor,chocolatada cindor'],
+    ['Cepita', 44, 0.3, 10.5, 0, 10, 150, 'v200|1 cajita:200|1 litro:1000', 'cepita,jugo cepita'],
+    ['Speed', 46, 0, 11, 0, 80, 5, 'l250', 'speed,speed energizante'],
+  ],
+  'ml',
+);
 
 /** Catálogo completo (inmutable). */
 export const WORLD_CATALOG: readonly CatalogFood[] = ALL;
