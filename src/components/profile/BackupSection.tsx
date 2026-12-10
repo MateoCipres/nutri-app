@@ -4,7 +4,7 @@ import { AlertTriangle, Download, Share2, ShieldCheck, Upload } from 'lucide-rea
 import { BottomSheet } from '../layout/MobileShell';
 import { createBackup, restoreBackup } from '../../db/database';
 import { backupFileName, parseBackup, type ParsedBackup } from '../../services/backupService';
-import { daysAgoLabel, lastAutoBackupAt, onAutoBackup, runAutoBackup } from '../../services/autoBackup';
+import { daysAgoLabel, lastAutoBackupAt, lastFileBackupAt, markFileBackup, onAutoBackup, runAutoBackup } from '../../services/autoBackup';
 
 function downloadFile(file: File) {
   const url = URL.createObjectURL(file);
@@ -32,12 +32,21 @@ export function BackupSection() {
   const [pending, setPending] = useState<ParsedBackup | null>(null);
   const [busy, setBusy] = useState(false);
   const [autoAt, setAutoAt] = useState<number | null>(() => lastAutoBackupAt());
-  useEffect(() => onAutoBackup((e) => e.kind === 'saved' && setAutoAt(e.at)), []);
+  const [fileAt, setFileAt] = useState<number | null>(() => lastFileBackupAt());
+  useEffect(
+    () =>
+      onAutoBackup((e) => {
+        if (e.kind === 'saved') setAutoAt(e.at);
+        if (e.kind === 'file') setFileAt(e.at);
+      }),
+    [],
+  );
 
   async function handleExport() {
     try {
       const { file, total } = await backupFile();
       downloadFile(file);
+      markFileBackup();
       setMessage({ ok: true, text: `Respaldo descargado: ${file.name} (${total} registros).` });
       void runAutoBackup({ force: true }); // de paso, renueva la copia guardada en el celular
     } catch (err) {
@@ -51,13 +60,15 @@ export function BackupSection() {
       if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
         try {
           await navigator.share({ files: [file], title: 'Respaldo de KCALA' });
-          setMessage({ ok: true, text: 'Respaldo compartido. Guardalo en Drive o mandátelo por WhatsApp.' });
+          markFileBackup();
+          setMessage({ ok: true, text: 'Respaldo compartido. Guardalo en Archivos, iCloud o Drive.' });
         } catch (err) {
           if ((err as DOMException)?.name !== 'AbortError') throw err;
         }
         return;
       }
       downloadFile(file);
+      markFileBackup();
       setMessage({ ok: true, text: 'Este navegador no permite compartir archivos: el respaldo se descargó.' });
     } catch (err) {
       setMessage({ ok: false, text: `No se pudo compartir: ${(err as Error).message}` });
@@ -106,7 +117,10 @@ export function BackupSection() {
         Tus datos viven en este celular. Cada 5 días KCALA guarda sola una copia acá mismo y, si un día la app aparece vacía, la recupera
         sin que hagas nada. Para cambiar de teléfono, descargá el respaldo y restauralo en el nuevo. El archivo no incluye tu API Key.
       </p>
-      <p className="text-sm font-semibold text-cream" data-testid="auto-backup-at">
+      <p className="text-sm font-semibold text-cream" data-testid="file-backup-at">
+        Último respaldo guardado fuera del celular: {daysAgoLabel(fileAt)}
+      </p>
+      <p className="text-sm text-creamMuted" data-testid="auto-backup-at">
         Último respaldo automático: {daysAgoLabel(autoAt)}
       </p>
       <div className="grid grid-cols-1 gap-2">
@@ -118,7 +132,7 @@ export function BackupSection() {
         </button>
       </div>
       <button type="button" className="btn-secondary w-full" onClick={handleShare}>
-        <Share2 size={18} /> Compartir respaldo (WhatsApp / Drive)
+        <Share2 size={18} /> Guardar en Archivos / iCloud (compartir)
       </button>
       <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={handlePick} />
       {message && (
