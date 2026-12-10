@@ -15,6 +15,12 @@ export const AUTO_BACKUP_EVERY_MS = 5 * 24 * 60 * 60 * 1000;
 export const KEY_LATEST = 'kcal_auto_backup_latest';
 export const KEY_PREV = 'kcal_auto_backup_prev';
 export const KEY_AT = 'lastAutoBackupAt';
+/** Bloque 2: última copia guardada FUERA del celular (archivo compartido o descargado) y hasta cuándo no se insiste. */
+export const KEY_FILE_AT = 'lastFileBackupAt';
+export const KEY_FILE_SNOOZE = 'fileBackupSnoozeUntil';
+export const FILE_BACKUP_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+/** Con menos registros que esto todavía no vale la pena pedir una copia (recién instalada). */
+export const FILE_BACKUP_MIN_ROWS = 10;
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -171,8 +177,68 @@ export function daysAgoLabel(at: number | null, now = Date.now()): string {
   return d === 1 ? 'hace 1 día' : `hace ${d} días`;
 }
 
+const readTime = (store: Store | null, key: string) => {
+  const n = Number(store?.getItem(key) ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Cuándo se guardó la última copia en archivo (Compartir → Archivos / iCloud / Drive, o descarga). */
+export const lastFileBackupAt = (store: Store | null = local()) => readTime(store, KEY_FILE_AT);
+
+/** Anota que se guardó una copia fuera del celular (y apaga el recordatorio por una semana). */
+export function markFileBackup(now = Date.now(), store: Store | null = local()): void {
+  try {
+    store?.setItem(KEY_FILE_AT, String(now));
+    store?.removeItem(KEY_FILE_SNOOZE);
+  } catch {
+    /* sin almacenamiento: no pasa nada */
+  }
+  emit({ kind: 'file', at: now });
+}
+
+/** "Ahora no": no se vuelve a pedir hasta dentro de `ms` (por defecto, una semana). */
+export function snoozeFileBackup(now = Date.now(), ms = FILE_BACKUP_EVERY_MS, store: Store | null = local()): void {
+  try {
+    store?.setItem(KEY_FILE_SNOOZE, String(now + ms));
+  } catch {
+    /* nada */
+  }
+}
+
+/**
+ * ¿Toca recordar la copia semanal? Sí, si hay datos de verdad, pasó una semana (o nunca se guardó una) y no se pidió
+ * "Ahora no" hace poco. Nunca bloquea: es sólo un aviso.
+ */
+export function fileBackupDue(rows: number, now = Date.now(), store: Store | null = local()): boolean {
+  if (rows < FILE_BACKUP_MIN_ROWS) return false;
+  const snooze = readTime(store, KEY_FILE_SNOOZE);
+  if (snooze && now < snooze) return false;
+  const last = lastFileBackupAt(store);
+  return !last || now - last >= FILE_BACKUP_EVERY_MS;
+}
+
+/** Si toca, avisa (una vez por apertura) con cuántos días pasaron desde la última copia en archivo. */
+let weeklyShown = false;
+export async function checkWeeklyFileBackup(now = Date.now()): Promise<boolean> {
+  if (weeklyShown) return false;
+  try {
+    const store = local();
+    if (!fileBackupDue(await userRowCount(), now, store)) return false;
+    const last = lastFileBackupAt(store);
+    weeklyShown = true;
+    emit({ kind: 'weekly', days: last ? Math.floor((now - last) / (24 * 60 * 60 * 1000)) : null });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Sólo para pruebas. */
+export const resetWeeklyShown = () => {
+  weeklyShown = false;
+};
+
 const listeners = new Set<(e: AutoBackupEvent) => void>();
-export type AutoBackupEvent = { kind: 'saved'; at: number } | { kind: 'restored' };
+export type AutoBackupEvent = { kind: 'saved'; at: number } | { kind: 'restored' } | { kind: 'weekly'; days: number | null } | { kind: 'file'; at: number };
 export function onAutoBackup(fn: (e: AutoBackupEvent) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -184,10 +250,12 @@ export function takeUnseenEvent(): AutoBackupEvent | null {
   unseen = null;
   return e;
 }
+/** Qué aviso gana si hay dos pendientes: recuperado > copia semanal > respaldo hecho. */
+export const rank = (e: AutoBackupEvent) => (e.kind === 'restored' ? 3 : e.kind === 'weekly' ? 2 : e.kind === 'saved' ? 1 : 0);
 const emit = (e: AutoBackupEvent) => {
   if (listeners.size) listeners.forEach((fn) => fn(e));
   // "Se recuperaron tus datos" tiene prioridad sobre "respaldo hecho" si ninguno se mostró aún.
-  else if (!(unseen?.kind === 'restored' && e.kind === 'saved')) unseen = e;
+  else if (!(unseen && rank(unseen) > rank(e))) unseen = e;
 };
 
 let running = false;
@@ -229,6 +297,7 @@ export async function saveBackupFile(): Promise<'compartido' | 'descargado' | 'c
   if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: 'Respaldo de KCALA' });
+      markFileBackup();
       return 'compartido';
     } catch (err) {
       if ((err as DOMException)?.name === 'AbortError') return 'cancelado';
@@ -240,6 +309,7 @@ export async function saveBackupFile(): Promise<'compartido' | 'descargado' | 'c
   a.download = file.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  markFileBackup();
   return 'descargado';
 }
 
@@ -289,8 +359,9 @@ export function startAutoBackup(): void {
     await requestPersistentStorage();
     await autoRestoreIfEmpty();
     await runAutoBackup();
+    await checkWeeklyFileBackup();
   })();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void runAutoBackup();
+    if (document.visibilityState === 'visible') void runAutoBackup().then(() => checkWeeklyFileBackup());
   });
 }

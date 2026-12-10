@@ -6,8 +6,8 @@ cada PR. Al retomar, seguir desde el primer bloque que no esté hecho.
 | Bloque | Tema | Estado |
 | --- | --- | --- |
 | 1 | Parser offline (≥ 90 % sin Gemini) | ✅ Hecho |
-| 2 | Seguridad de datos: respaldo semanal, "último respaldo hace X días", restaurar | ⏭️ Sigue |
-| 3 | Check-in diario, disposición para entrenar y coach offline | Pendiente |
+| 2 | Seguridad de datos: respaldo semanal, "último respaldo hace X días", restaurar | ✅ Hecho |
+| 3 | Check-in diario, disposición para entrenar y coach offline | ⏭️ Sigue |
 | 4 | Progreso con sentido: medidas, promedio semanal, meseta, patrones, alertas | Pendiente |
 | 5 | Fotos corporales (solo en el teléfono, nunca a ninguna API) | Pendiente |
 | 6 | Planificación: "te quedan X kcal", plan semanal, lista de compras | Pendiente |
@@ -35,8 +35,22 @@ cada PR. Al retomar, seguir desde el primer bloque que no esté hecho.
 - "No reconocido" nunca inventa: ofrece hasta 3 candidatos de un toque.
 - Queda pendiente: errores de tipeo en palabras de 4 letras ("tuko"), que se resuelven con los candidatos.
 
+## Bloque 2 — Seguridad de datos ✅
+
+- Recordatorio semanal que no bloquea nada: "Hace X días que no guardás una copia fuera del celular. ¿La guardás en
+  Archivos o iCloud?".
+  - "Guardar copia" usa Compartir del celular (Archivos, iCloud o Drive) y, si el navegador no puede, descarga el
+    archivo.
+  - "Ahora no" lo apaga una semana; si se ignora, vuelve recién al día siguiente.
+  - No aparece con menos de 10 registros (recién instalada).
+- Perfil muestra "Último respaldo guardado fuera del celular: hace X días" y, aparte, el automático interno. Descargar
+  o compartir el respaldo desde Perfil también cuenta.
+- Restaurar desde el archivo (Perfil → Restaurar archivo) queda probado de punta a punta: se descarga, se borra todo
+  (también la copia interna) y se restaura.
+- Sin tablas nuevas: las fechas van en localStorage (`lastFileBackupAt`, `fileBackupSnoozeUntil`).
+
 ## Lo que queda
 
-- Bloque 2: aviso semanal (no bloqueante) para guardar el respaldo con Compartir (Archivos o iCloud), "último
-  respaldo hace X días" en Perfil y restaurar desde un archivo.
-- Bloques 3 a 6: ver la tabla.
+- Bloque 3: check-in diario de 10 segundos (tabla nueva por versión aditiva de Dexie), disposición para entrenar
+  basada en reglas, coach offline con plantillas y motivo de la meta no cumplida.
+- Bloques 4 a 6: ver la tabla.

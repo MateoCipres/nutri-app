@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
-import { onAutoBackup, saveBackupFile, takeUnseenEvent, type AutoBackupEvent } from '../../services/autoBackup';
+import { onAutoBackup, rank, saveBackupFile, snoozeFileBackup, takeUnseenEvent, type AutoBackupEvent } from '../../services/autoBackup';
 
 /**
- * Aviso chico (no bloquea nada): "Tus datos se recuperaron automáticamente" o, después del respaldo de cada 5 días,
- * la opción de guardar una copia del archivo. Se cierra solo o con la cruz. Va debajo del encabezado para no tapar el
+ * Aviso chico (no bloquea nada): "Tus datos se recuperaron automáticamente", después del respaldo de cada 5 días la
+ * opción de guardar una copia del archivo y, una vez por semana, el recordatorio de guardarla fuera del celular
+ * (Compartir → Archivos / iCloud). "Ahora no" lo apaga por una semana. Se cierra solo o con la cruz. Va debajo del encabezado para no tapar el
  * menú ni el Asistente.
  */
 export function AutoBackupNotice() {
@@ -14,12 +15,20 @@ export function AutoBackupNotice() {
   useEffect(() => {
     const first = takeUnseenEvent();
     if (first) setEvent(first);
-    return onAutoBackup((e) => setEvent((cur) => (cur?.kind === 'restored' && e.kind === 'saved' ? cur : e)));
+    return onAutoBackup((e) => {
+      // La copia recién guardada cierra el recordatorio; si no, gana el aviso más importante.
+      if (e.kind === 'file') return setEvent((cur) => (cur?.kind === 'weekly' || cur?.kind === 'saved' ? null : cur));
+      setEvent((cur) => (cur && rank(cur) > rank(e) ? cur : e));
+    });
   }, []);
 
   useEffect(() => {
     if (!event) return;
-    const t = setTimeout(() => setEvent(null), event.kind === 'restored' ? 8000 : 20000);
+    const t = setTimeout(() => {
+      // El recordatorio semanal que se ignora vuelve recién mañana (nunca en cada apertura).
+      if (event.kind === 'weekly') snoozeFileBackup(Date.now(), 24 * 60 * 60 * 1000);
+      setEvent(null);
+    }, event.kind === 'restored' ? 8000 : 20000);
     return () => clearTimeout(t);
   }, [event]);
 
@@ -40,7 +49,11 @@ export function AutoBackupNotice() {
           <p className="min-w-0 flex-1 text-sm font-semibold text-cream">Tus datos se recuperaron automáticamente</p>
         ) : (
           <>
-            <p className="min-w-0 flex-1 text-sm font-semibold text-cream">Tus datos quedaron respaldados en este celular. ¿Guardás también una copia?</p>
+            <p className="min-w-0 flex-1 text-sm font-semibold text-cream" data-testid={event?.kind === 'weekly' ? 'weekly-backup' : undefined}>
+              {event?.kind === 'weekly'
+                ? `${event.days == null ? 'Todavía no guardaste' : `Hace ${event.days} días que no guardás`} una copia fuera del celular. ¿La guardás en Archivos o iCloud?`
+                : 'Tus datos quedaron respaldados en este celular. ¿Guardás también una copia?'}
+            </p>
             <button
               type="button"
               className="btn-primary min-h-[44px] shrink-0 px-3 text-sm"
@@ -56,9 +69,10 @@ export function AutoBackupNotice() {
         )}
         <button
           type="button"
-          aria-label="Cerrar aviso"
+          aria-label={event?.kind === 'weekly' && !done ? 'Ahora no' : 'Cerrar aviso'}
           className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-creamMuted"
           onClick={() => {
+            if (event?.kind === 'weekly') snoozeFileBackup();
             setEvent(null);
             setDone(null);
           }}
