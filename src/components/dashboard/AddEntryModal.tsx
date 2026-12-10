@@ -14,6 +14,8 @@ import { defaultTimeForStage, fmt } from '../../utils/helpers';
 import { scoreFoodMatch, searchFoods } from '../../utils/foodSearch';
 import { ExpressAddPanel } from './ExpressAddPanel';
 import { VisualPortionsPanel } from './VisualPortionsPanel';
+import { useSupplementFoods } from '../../hooks/useSupplementFoods';
+import { markSupplementsFromEntries, searchSupplementFoods } from '../../services/supplementIntake';
 import { isEstimatedPortion, withHouseholdPortions } from '../../utils/householdPortions';
 
 interface AddEntryModalProps {
@@ -101,6 +103,9 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
   }, [recipe?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allMine = useMemo(() => searchFoods(foods, query), [foods, query]);
+  // Tus suplementos (la proteína en polvo, la creatina): se eligen como un alimento y al guardar se tilda la toma del día.
+  const supFoods = useSupplementFoods();
+  const supResults = useMemo(() => (kind === 'food' ? searchSupplementFoods(supFoods, query).slice(0, 4) : []), [kind, supFoods, query]);
   // Catálogo mundial offline (1.500+ comidas con porciones naturales), sin repetir lo que ya está en tu base.
   const catalogResults = useMemo(() => {
     if (kind !== 'food' || normalizeText(query).length < 2) return [];
@@ -173,7 +178,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
         date,
         stage: stageSel,
         time,
-        foodId: food.id,
+        foodId: food.supplementId != null ? 0 : food.id,
+        ...(food.supplementId != null ? { supplementId: food.supplementId } : {}),
         foodName: food.name,
         portionLabel: mode === 'porcion' && portion ? buildPortionLabel(portion.label, multiplier) : `${fmt(totalGramsOrMl)} ${food.unitType}`,
         quantityMultiplier: mode === 'porcion' ? multiplier : 1,
@@ -201,6 +207,8 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
     setError(null);
     try {
       await db.entries.add(entry);
+      // La proteína (o la creatina) que usaste, sola o en la combinada: queda tildada en tus suplementos de hoy.
+      await markSupplementsFromEntries([entry], date, time);
       onClose();
     } catch (err) {
       setError(`No se pudo guardar: ${(err as Error).message}`);
@@ -320,6 +328,34 @@ export function AddEntryModal({ open, stage, date, foods, recipes, onClose, onCr
 
           {kind === 'express' || kind === 'ojo' ? null : kind === 'food' ? (
             <>
+              {supResults.length > 0 && (
+                <>
+                  <p className="text-xs font-bold uppercase tracking-wide text-accent">💪 Mis suplementos</p>
+                  <ul className="space-y-2" data-testid="supplement-results">
+                    {supResults.map((f) => (
+                      <li key={`sup-${f.supplementId}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingFood(f);
+                            setFoodId(f.id ?? null);
+                          }}
+                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-surfaceHover px-3 py-2 text-left"
+                        >
+                          <span className="min-w-0">
+                            <span className="block break-words font-semibold leading-snug text-cream">{f.name}</span>
+                            <span className="block text-xs text-creamMuted tabular-nums">
+                              {f.portions[0]?.label ?? 'toma'} = {fmt(f.baseAmount)} {f.unitType}
+                              {f.calories ? ` · ${f.calories} kcal` : ''} · se tilda en tus suplementos
+                            </span>
+                          </span>
+                          <Plus size={18} className="shrink-0 text-accent" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               <ul className="space-y-2">
                 {filteredFoods.map((f) => (
                   <li key={f.id}>
